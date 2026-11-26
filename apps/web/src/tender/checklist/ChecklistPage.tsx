@@ -1,0 +1,396 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bot, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Download, History, Loader2, Plus, Save, Send, SlidersHorizontal, Trash2, Upload, Users, X,
+} from 'lucide-react';
+import '../tender.css';
+import '../rules-page.css';
+import './checklist.css';
+import type { ChatMsg, Checklist, ChecklistModule, ChecklistOp, CkItem, DeliverableMode, Role, StandardEntry, TrialReport } from './types';
+import { MODE_HINT, MODE_LABEL, ROLES, ROLE_NAME } from './types';
+import { applyOps, describeOp, emptyItem, itemHash, makeSource, newModule, sameChecklist, uid, validate, type Loaded } from './data';
+import { ItemCard, MultiRole, RoleSelect, type TrialState } from './ItemCard';
+import { LibraryPanel, SuggestionsPanel, VersionsPanel } from '../EvolvePanels';
+import { TenderRulesPage } from '../TenderRulesPage';
+
+type Api = (path: string, options?: Record<string, unknown>) => Promise<any>;
+type Tab = 'checklist' | 'pending' | 'standards' | 'system';
+
+/**
+ * 标书解析规则 · 审查清单（新版）。设计稿：Pencil「R5 标书解析规则 · 审查清单（简化版）」。
+ * 模块 → 子类别 → 审查项；改动先暂存为草稿，审查项改过要试跑通过才能发布新版本。
+ * 后端还没升级到新结构时进入预览模式：前端按交接文档做迁移，草稿只存在本机浏览器，试跑是示例数据。
+ */
+export function ChecklistPage({ api }: { api: Api }) {
+  const source = useMemo(() => makeSource(api), [api]);
+  const [L, setL] = useState<Loaded | null>(null);
+  const [draft, setDraft] = useState<Checklist | null>(null);
+  const [saved, setSaved] = useState<Checklist | null>(null);
+  const [draftRev, setDraftRev] = useState(0);
+  const [tab, setTab] = useState<Tab>('checklist');
+  const [sel, setSel] = useState<{ moduleId: string; subId?: string }>({ moduleId: 'technical' });
+  const [open, setOpen] = useState<string[]>([]);
+  const [hashes, setHashes] = useState<Record<string, string>>({});
+  const [baseHashes, setBaseHashes] = useState<Record<string, string>>({});
+  const [trials, setTrials] = useState<Loaded['trials']>({});
+  const [msg, setMsg] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [dock, setDock] = useState(true);
+  const [history, setHistory] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [lib, setLib] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const flash = (tone: 'green' | 'red', text: string) => { setMsg({ tone, text }); setTimeout(() => setMsg(null), 6000); };
+  async function reload() {
+    const l = await source.load();
+    setL(l);
+    const d = l.draft || l.published;
+    setDraft(structuredClone(d)); setSaved(structuredClone(d)); setDraftRev(l.draftRev); setTrials(l.trials);
+    if (!d.modules.some((m) => m.id === sel.moduleId)) setSel({ moduleId: d.modules[0]?.id });
+    const base: Record<string, string> = {};
+    for (const i of l.published.items) base[i.id] = await itemHash(i);
+    setBaseHashes(base);
+  }
+  useEffect(() => { reload().catch((e) => flash('red', e.message)); }, []);
+  useEffect(() => {
+    if (!draft) return;
+    let live = true;
+    Promise.all(draft.items.map(async (i) => [i.id, await itemHash(i)] as const)).then((rows) => live && setHashes(Object.fromEntries(rows)));
+    return () => { live = false; };
+  }, [draft]);
+
+  if (!L || !draft) return <div className="rp-shell"><div className="rp-body"><div className="rp-card cl-pad">{msg?.text || '正在读取审查清单…'}</div></div></div>;
+
+  const canEdit = L.canEdit;
+  const dirty = !sameChecklist(draft, saved);
+  const hasDraft = !!L.draft || dirty || !sameChecklist(draft, L.published);
+  const changed = draft.items.filter((i) => hashes[i.id] && hashes[i.id] !== baseHashes[i.id]);
+  const trialOf = (i: CkItem): TrialState => {
+    const t = trials[i.id];
+    const isChanged = hashes[i.id] && hashes[i.id] !== baseHashes[i.id];
+    if (t && t.itemHash === hashes[i.id]) return { status: t.passed ? 'passed' : 'failed', at: t.at };
+    return { status: isChanged ? 'stale' : t ? 'passed' : 'none', at: t?.at };
+  };
+  const mod = draft.modules.find((m) => m.id === sel.moduleId) || draft.modules[0];
+  const items = draft.items.filter((i) => i.moduleId === mod?.id && (!sel.subId || i.subcategoryId === sel.subId));
+
+  const setItem = (i: CkItem) => setDraft({ ...draft, items: draft.items.map((x) => (x.id === i.id ? i : x)) });
+  const setModule = (m: ChecklistModule) => setDraft({ ...draft, modules: draft.modules.map((x) => (x.id === m.id ? m : x)) });
+  const apply = (ops: ChecklistOp[]) => {
+    const { next, skipped } = applyOps(draft, ops);
+    setDraft(next);
+    if (skipped.length) flash('red', `有 ${skipped.length} 处改动没应用：${skipped.join('；')}`);
+    return skipped;
+  };
+
+  async function stash() {
+    setBusy('save');
+    try { const rev = await source.saveDraft(draft!, L!.version, draftRev); setDraftRev(rev); setSaved(structuredClone(draft!)); flash('green', source.mode === 'preview' ? '已暂存在本机浏览器' : '已暂存，还没有发布'); }
+    catch (e) { flash('red', (e as Error).message); } finally { setBusy(null); }
+  }
+  async function discard() {
+    if (!confirm('放弃暂存的改动，回到当前发布的版本？')) return;
+    await source.discardDraft().catch(() => undefined);
+    await reload();
+  }
+  async function onImport(f: File) {
+    if (hasDraft && !confirm('导入会覆盖当前暂存的内容，确定吗？')) return;
+    setBusy('import');
+    try {
+      const r = await source.importFile(f, draftRev);
+      setDraft(r.draft); setSaved(structuredClone(r.draft)); setDraftRev(r.draftRev);
+      flash('green', `${r.summary}${r.changes.length ? `（${r.changes.slice(0, 4).join('；')}${r.changes.length > 4 ? ' …' : ''}）` : ''}。已存为暂存，检查、试跑后再发布`);
+    } catch (e) { flash('red', (e as Error).message); } finally { setBusy(null); if (fileRef.current) fileRef.current.value = ''; }
+  }
+  function onTrialDone(r: TrialReport) { setTrials((t) => ({ ...t, [r.itemId]: { itemHash: r.itemHash, passed: r.passed, at: r.at } })); }
+
+  const tabs: [Tab, string][] = [['checklist', '审查清单'], ['pending', '待确认'], ['standards', '我方资质'], ...(L.isAdmin ? [['system', '系统设置（管理员）'] as [Tab, string]] : [])];
+  return (
+    <div className="rp-shell cl-shell">
+      <header className="rp-top">
+        <SlidersHorizontal size={16} /><b>标书解析规则</b>
+        <small>当前 v{L.version} · {L.updatedAt.slice(0, 10)} {L.updatedBy.replace(/（.*$/, '')}发布{hasDraft ? ' · 有暂存的改动' : ''}{dirty ? '（未暂存）' : ''}</small>
+        <span className="rp-grow" />
+        {msg && <span className={`rp-msg is-${msg.tone}`}>{msg.text}</span>}
+        {canEdit && <button className="rp-btn" disabled={busy === 'import'} onClick={() => fileRef.current?.click()}>{busy === 'import' ? <Loader2 size={13} className="spin" /> : <Upload size={13} />}上传新版</button>}
+        <input ref={fileRef} type="file" hidden accept=".xlsx,.docx,.csv,.txt" onChange={(e) => e.target.files?.[0] && void onImport(e.target.files[0])} />
+        <button className="rp-btn" onClick={() => void source.exportFile(draft).catch((e) => flash('red', e.message))}><Download size={13} />导出</button>
+        <button className="rp-btn" onClick={() => setHistory(true)}><History size={13} />历史版本</button>
+        {canEdit && hasDraft && <button className="rp-btn" onClick={() => void discard()}>放弃改动</button>}
+        {canEdit && <button className="rp-btn" disabled={!dirty || busy === 'save'} onClick={() => void stash()}>{busy === 'save' ? <Loader2 size={13} className="spin" /> : <Save size={13} />}暂存</button>}
+        {canEdit && <button className="rp-btn primary" disabled={!hasDraft} onClick={() => setPublishing(true)}><Upload size={13} />发布新版本</button>}
+      </header>
+      <nav className="rp-tabs">{tabs.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</nav>
+      {source.mode === 'preview' && <div className="cl-banner">预览模式：后端还没升级到新的审查清单结构。现在看到的是由当前规则自动转换的清单，改动只暂存在本机浏览器，试跑为示例数据，暂时不能发布。</div>}
+
+      {tab === 'checklist' && (
+        <div className={'cl-layout' + (dock ? ' has-dock' : '')}>
+          <ModuleNav cl={draft} sel={sel} setSel={setSel} canEdit={canEdit} onChange={setDraft} />
+          <div className="rp-card cl-main">
+            <div className="cl-main-head"><b>{mod?.name}</b>{sel.subId && <span className="rp-tag is-gray">{mod?.subcategories.find((s) => s.id === sel.subId)?.name}</span>}</div>
+            {mod && <Defaults m={mod} onChange={setModule} disabled={!canEdit} />}
+            <div className="cl-part-head"><span className="cl-no is-solid">1</span><b>审查项与红线</b><small>告诉 AI 这一类要看什么、红线在哪</small><span className="rp-grow" />
+              {canEdit && mod && <button className="rp-btn" onClick={() => { const it = emptyItem(mod.id, sel.subId); setDraft({ ...draft, items: [...draft.items, it] }); setOpen((o) => [...o, it.id]); }}><Plus size={13} />新增审查项</button>}
+            </div>
+            <div className="cl-items">
+              {!items.length && <p className="rp-hint">这里还没有审查项。</p>}
+              {items.map((i) => (
+                <ItemCard key={i.id} item={i} modules={draft.modules} open={open.includes(i.id)} toggle={() => setOpen((o) => (o.includes(i.id) ? o.filter((x) => x !== i.id) : [...o, i.id]))}
+                  onChange={setItem} onRemove={() => setDraft({ ...draft, items: draft.items.filter((x) => x.id !== i.id) })}
+                  source={source} canEdit={canEdit} trial={trialOf(i)} onTrialDone={onTrialDone} onApplyOps={(ops) => void apply(ops)} />
+              ))}
+            </div>
+            {mod && <Deliverables m={mod} onChange={setModule} disabled={!canEdit} />}
+          </div>
+          {dock ? <Assistant source={source} cl={draft} focus={{ moduleId: mod?.id, itemId: open.find((id) => items.some((i) => i.id === id)) }} onApply={apply} onClose={() => setDock(false)} hasDraft={hasDraft} />
+            : <button className="cl-dock-mini" title="打开规则助理" onClick={() => setDock(true)}><Bot size={16} /><ChevronsLeft size={13} /></button>}
+        </div>
+      )}
+      {tab === 'pending' && (
+        <div className="rp-body"><div className="cl-stack">
+          <div className="rp-seg"><button className={lib ? '' : 'on'} onClick={() => setLib(false)}>改进建议</button><button className={lib ? 'on' : ''} onClick={() => setLib(true)}>改进库（人工改判）</button></div>
+          {lib ? <LibraryPanel api={api} canEdit={canEdit} onChanged={() => void reload()} /> : <SuggestionsPanel api={api} canEdit={canEdit} version={L.version} onChanged={() => void reload()} />}
+        </div></div>
+      )}
+      {tab === 'standards' && <div className="rp-body"><Standards rows={draft.standards} disabled={!canEdit} onChange={(s) => setDraft({ ...draft, standards: s })} /></div>}
+      {tab === 'system' && <div className="rp-body cl-system"><p className="rp-hint">系统内部规则：提示词、文件角色、章节、字段、解析参数等。日常不用改。</p><TenderRulesPage api={api} /></div>}
+
+      {history && (
+        <div className="cl-modal-mask" onClick={() => setHistory(false)}>
+          <div className="cl-modal is-wide" onClick={(e) => e.stopPropagation()}>
+            <header><b>历史版本</b><button className="rp-icon" onClick={() => setHistory(false)}><X size={14} /></button></header>
+            <VersionsPanel api={api} canEdit={canEdit} current={L.version} onChanged={() => void reload()} />
+          </div>
+        </div>
+      )}
+      {publishing && <PublishDialog L={L} draft={draft} changed={changed} trialOf={trialOf} dirty={dirty}
+        onCancel={() => setPublishing(false)}
+        onPublish={async (note, override) => {
+          let rev = draftRev;
+          if (dirty) { rev = await source.saveDraft(draft, L.version, draftRev); setDraftRev(rev); setSaved(structuredClone(draft)); }
+          const r = await source.publish(rev, note, override);
+          setPublishing(false); await reload(); flash('green', `已发布为 v${r.version}，下次解析生效`);
+        }} />}
+    </div>
+  );
+}
+
+// ---------- 左侧：模块 / 子类别 ----------
+function ModuleNav({ cl, sel, setSel, canEdit, onChange }: { cl: Checklist; sel: { moduleId: string; subId?: string }; setSel: (s: { moduleId: string; subId?: string }) => void; canEdit: boolean; onChange: (c: Checklist) => void }) {
+  const [adding, setAdding] = useState<string | null>(null); // 'module' 或模块编号（加子类别）
+  const [name, setName] = useState('');
+  const commit = () => {
+    const n = name.trim();
+    if (n && adding === 'module') { const m = newModule(n, cl.modules.length); onChange({ ...cl, modules: [...cl.modules, m] }); setSel({ moduleId: m.id }); }
+    else if (n && adding) onChange({ ...cl, modules: cl.modules.map((m) => (m.id === adding ? { ...m, subcategories: [...m.subcategories, { id: uid('sc'), name: n }] } : m)) });
+    setAdding(null); setName('');
+  };
+  const input = <input autoFocus className="cl-input cl-nav-input" value={name} placeholder="输入名称后回车" onChange={(e) => setName(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') { setAdding(null); setName(''); } }} />;
+  return (
+    <aside className="rp-card cl-nav">
+      <div className="cl-nav-head"><small>模块 / 子类别</small><span className="rp-grow" />{canEdit && <button className="rp-icon cl-blue" title="新增模块" onClick={() => setAdding('module')}><Plus size={13} /></button>}</div>
+      {[...cl.modules].sort((a, b) => a.order - b.order).map((m) => {
+        const on = sel.moduleId === m.id;
+        const count = cl.items.filter((i) => i.moduleId === m.id).length;
+        return (
+          <React.Fragment key={m.id}>
+            <button className={'cl-nav-mod' + (on && !sel.subId ? ' on' : on ? ' in' : '')} onClick={() => setSel({ moduleId: m.id })}>
+              {on ? <ChevronDown size={12} /> : <ChevronRight size={12} />}<b>{m.name}</b><span className="rp-grow" /><i>{count}</i>
+            </button>
+            {on && m.subcategories.map((s) => (
+              <button key={s.id} className={'cl-nav-sub' + (sel.subId === s.id ? ' on' : '')} onClick={() => setSel({ moduleId: m.id, subId: s.id })}>
+                <span>{s.name}</span><span className="rp-grow" /><i>{cl.items.filter((i) => i.subcategoryId === s.id).length}</i>
+              </button>
+            ))}
+            {on && canEdit && (adding === m.id ? <div className="cl-nav-sub">{input}</div> : <button className="cl-nav-sub cl-blue" onClick={() => setAdding(m.id)}><Plus size={11} />新增子类别</button>)}
+          </React.Fragment>
+        );
+      })}
+      {canEdit && (adding === 'module' ? <div className="cl-nav-add">{input}</div> : <button className="cl-nav-add" onClick={() => setAdding('module')}><Plus size={12} />新增模块</button>)}
+    </aside>
+  );
+}
+
+// ---------- 模块默认分工 ----------
+function Defaults({ m, onChange, disabled }: { m: ChecklistModule; onChange: (m: ChecklistModule) => void; disabled: boolean }) {
+  const set = (p: Partial<ChecklistModule['defaults']>) => onChange({ ...m, defaults: { ...m.defaults, ...p } });
+  return (
+    <div className="cl-defaults">
+      <header><Users size={13} /><b>模块默认分工</b><small>审查项没有单独设置时，用这里的分工；工作项截止日按这里倒排</small></header>
+      <div className="cl-fields">
+        <label><small>默认主责人</small><RoleSelect value={m.defaults.owner} disabled={disabled} onChange={(v) => v && set({ owner: v })} /></label>
+        <label><small>默认支持人</small><MultiRole value={m.defaults.supporters} disabled={disabled} onChange={(v) => set({ supporters: v })} /></label>
+        <label><small>复核人</small><RoleSelect value={m.defaults.reviewer} disabled={disabled} onChange={(v) => v && set({ reviewer: v })} /></label>
+        <label><small>默认完成时间</small>
+          <span className="cl-input cl-days">投标截止前<input type="number" min={0} max={60} value={m.defaults.dueOffsetDays} disabled={disabled} onChange={(e) => set({ dueOffsetDays: Math.max(0, Math.min(60, Number(e.target.value) || 0)) })} />天</span></label>
+      </div>
+    </div>
+  );
+}
+
+// ---------- 一般交付物（兜底） ----------
+function Deliverables({ m, onChange, disabled }: { m: ChecklistModule; onChange: (m: ChecklistModule) => void; disabled: boolean }) {
+  const rows = m.deliverables;
+  const set = (id: string, p: Partial<ChecklistModule['deliverables'][number]>) => {
+    let next = rows.map((d) => (d.id === id ? { ...d, ...p } : d));
+    // 承接只能有一个：把别的承接改成「有相关要求时带出」
+    if (p.mode === 'carry') next = next.map((d) => (d.id !== id && d.mode === 'carry' ? { ...d, mode: 'when-related' as DeliverableMode } : d));
+    onChange({ ...m, deliverables: next });
+  };
+  const carry = rows.filter((d) => d.mode === 'carry').length;
+  return (
+    <>
+      <div className="cl-part-head"><span className="cl-no is-solid">2</span><b>一般交付物（兜底）</b><small>客户写了的按客户来，没写但照例要出的由这里补齐</small></div>
+      <div className="cl-table">
+        <div className="cl-tr cl-th"><span style={{ width: 240 }}>交付物</span><span style={{ width: 170 }}>带出方式</span><span className="cl-grow">说明</span><span style={{ width: 120 }}>负责</span><span style={{ width: 16 }} /></div>
+        {rows.map((d) => (
+          <div key={d.id} className="cl-tr">
+            <input className="cl-input" style={{ width: 240 }} value={d.name} disabled={disabled} placeholder="交付物名称" onChange={(e) => set(d.id, { name: e.target.value })} />
+            <span className="cl-level" style={{ width: 170 }}>
+              <span className={`rp-tag ${d.mode === 'carry' ? 'is-purple' : d.mode === 'always' ? 'is-green' : 'cl-tag-blue'}`}>{MODE_LABEL[d.mode]}</span>
+              <select value={d.mode} disabled={disabled} onChange={(e) => set(d.id, { mode: e.target.value as DeliverableMode })}>
+                {(Object.keys(MODE_LABEL) as DeliverableMode[]).map((k) => <option key={k} value={k}>{MODE_LABEL[k]}</option>)}
+              </select><ChevronDown size={12} />
+            </span>
+            <span className="cl-grow rp-muted">{MODE_HINT[d.mode]}</span>
+            <span style={{ width: 120 }}><RoleSelect value={d.owner} disabled={disabled} onChange={(v) => v && set(d.id, { owner: v })} /></span>
+            {!disabled && !(d.mode === 'carry' && carry === 1) ? <button className="rp-icon" title="删除" onClick={() => onChange({ ...m, deliverables: rows.filter((x) => x.id !== d.id) })}><Trash2 size={13} /></button> : <span style={{ width: 16 }} />}
+          </div>
+        ))}
+        {!disabled && <button className="cl-tr cl-add-row" onClick={() => onChange({ ...m, deliverables: [...rows, { id: uid('dl'), name: '', mode: carry ? 'when-related' : 'carry', owner: m.defaults.owner }] })}><Plus size={12} />添加交付物</button>}
+      </div>
+      {carry !== 1 && <p className="rp-msg is-red">每个模块需要恰好一个「承接」交付物</p>}
+    </>
+  );
+}
+
+// ---------- 我方资质 ----------
+const STD_LABEL: Record<StandardEntry['status'], string> = { have: '已具备', missing: '不具备', version: '版本不符' };
+function Standards({ rows, onChange, disabled }: { rows: StandardEntry[]; onChange: (r: StandardEntry[]) => void; disabled: boolean }) {
+  const set = (id: string, p: Partial<StandardEntry>) => onChange(rows.map((r) => (r.id === id ? { ...r, ...p } : r)));
+  return (
+    <div className="rp-card cl-main">
+      <div className="cl-part-head"><b>我方资质</b><small>我方已有的认证和标准。解析时和标书要求的标准号比对，缺的标高风险。改动和审查清单一起暂存、发布</small></div>
+      <div className="cl-table">
+        <div className="cl-tr cl-th"><span style={{ width: 220 }}>标准 / 认证</span><span style={{ width: 120 }}>状态</span><span style={{ width: 140 }}>有效期至</span><span className="cl-grow">备注</span><span style={{ width: 16 }} /></div>
+        {rows.map((r) => (
+          <div key={r.id} className="cl-tr">
+            <input className="cl-input" style={{ width: 220 }} value={r.code} disabled={disabled} onChange={(e) => set(r.id, { code: e.target.value })} />
+            <select className="cl-input" style={{ width: 120 }} value={r.status} disabled={disabled} onChange={(e) => set(r.id, { status: e.target.value as StandardEntry['status'] })}>
+              {(Object.keys(STD_LABEL) as StandardEntry['status'][]).map((k) => <option key={k} value={k}>{STD_LABEL[k]}</option>)}
+            </select>
+            <input className="cl-input" style={{ width: 140 }} type="date" value={r.expires || ''} disabled={disabled} onChange={(e) => set(r.id, { expires: e.target.value || undefined })} />
+            <input className="cl-input cl-grow" value={r.note || ''} disabled={disabled} onChange={(e) => set(r.id, { note: e.target.value || undefined })} />
+            {!disabled ? <button className="rp-icon" onClick={() => onChange(rows.filter((x) => x.id !== r.id))}><Trash2 size={13} /></button> : <span style={{ width: 16 }} />}
+          </div>
+        ))}
+        {!disabled && <button className="cl-tr cl-add-row" onClick={() => onChange([...rows, { id: uid('std'), code: '', status: 'have' }])}><Plus size={12} />添加</button>}
+      </div>
+    </div>
+  );
+}
+
+// ---------- 发布 ----------
+function PublishDialog({ L, draft, changed, trialOf, dirty, onCancel, onPublish }: {
+  L: Loaded; draft: Checklist; changed: CkItem[]; trialOf: (i: CkItem) => TrialState; dirty: boolean;
+  onCancel: () => void; onPublish: (note: string, override?: string) => Promise<void>;
+}) {
+  const [note, setNote] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const problems = validate(draft);
+  const untested = changed.filter((i) => trialOf(i).status === 'stale' || trialOf(i).status === 'none');
+  const failed = changed.filter((i) => trialOf(i).status === 'failed');
+  const blocked = problems.length > 0 || untested.length > 0 || (failed.length > 0 && !reason.trim());
+  return (
+    <div className="cl-modal-mask" onClick={onCancel}>
+      <div className="cl-modal" onClick={(e) => e.stopPropagation()}>
+        <header><b>发布为 v{L.version + 1}</b><button className="rp-icon" onClick={onCancel}><X size={14} /></button></header>
+        <p className="rp-hint">发布后下一次解析按新版本判断。{dirty ? '还没暂存的改动会先暂存。' : ''}</p>
+        {changed.length > 0 && (
+          <div className="cl-pub-list">
+            <small>改过的审查项（{changed.length}）</small>
+            {changed.map((i) => { const t = trialOf(i); return (
+              <div key={i.id} className="cl-pub-row"><span className="cl-grow">{i.name}</span>
+                <span className={`rp-tag ${t.status === 'passed' ? 'is-green' : t.status === 'failed' ? 'is-red' : 'is-orange'}`}>{t.status === 'passed' ? '试跑通过' : t.status === 'failed' ? '试跑没通过' : '还没试跑'}</span></div>
+            ); })}
+          </div>
+        )}
+        {problems.map((p) => <p key={p} className="rp-msg is-red">{p}</p>)}
+        {untested.length > 0 && <p className="rp-msg is-red">还有 {untested.length} 个改过的审查项没试跑，试跑后才能发布。</p>}
+        {failed.length > 0 && <label className="cl-field"><small>有审查项试跑没通过，仍要发布请写明理由</small><input className="cl-input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="例如：漏判的是旧标书的特殊写法，已和 BSD 确认" /></label>}
+        <label className="cl-field"><small>这一版改了什么（选填）</small><input className="cl-input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如：质保年限红线改为 20 年" /></label>
+        {err && <p className="rp-msg is-red">{err}</p>}
+        <footer>
+          <button className="rp-btn" onClick={onCancel}>取消</button>
+          <button className="rp-btn primary" disabled={blocked || busy} onClick={async () => { setBusy(true); setErr(''); try { await onPublish(note, failed.length ? reason : undefined); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } }}>
+            {busy ? <Loader2 size={13} className="spin" /> : <Upload size={13} />}发布新版本
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+// ---------- 规则助理 ----------
+const QUICK: [string, string][] = [['新增一个审查项', '加一个审查项：'], ['改这条红线', '把这个审查项的红线改成：'], ['补全检索词', '帮我补全这个审查项的检索词']];
+function Assistant({ source, cl, focus, onApply, onClose, hasDraft }: {
+  source: ReturnType<typeof makeSource>; cl: Checklist; focus: { moduleId?: string; itemId?: string };
+  onApply: (ops: ChecklistOp[]) => string[]; onClose: () => void; hasDraft: boolean;
+}) {
+  const [msgs, setMsgs] = useState<ChatMsg[]>([{ role: 'assistant', content: '我可以帮你新增或修改审查项。说清楚要审什么、什么情况算风险就行，改动先放进草稿。' }]);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [msgs, busy]);
+  const modName = cl.modules.find((m) => m.id === focus.moduleId)?.name;
+  async function send(t: string) {
+    const content = t.trim();
+    if (!content || busy) return;
+    const next: ChatMsg[] = [...msgs, { role: 'user', content }];
+    setMsgs(next); setText(''); setBusy(true);
+    try { const r = await source.assistant(next, cl, focus); setMsgs([...next, { role: 'assistant', content: r.reply, ops: r.ops }]); }
+    catch (e) { setMsgs([...next, { role: 'assistant', content: `出错了：${(e as Error).message}` }]); }
+    finally { setBusy(false); }
+  }
+  return (
+    <aside className="cl-dock">
+      <header><span className="cl-dock-logo"><Bot size={15} /></span><span className="cl-grow"><b>规则助理</b><small>AI · 可新增或修改审查项</small></span><button className="rp-icon" title="收起" onClick={onClose}><ChevronsRight size={14} /></button></header>
+      <div className="cl-dock-ctx">
+        <span className="rp-tag is-dark">当前：{modName || '全部'}</span>{hasDraft && <span className="rp-tag is-orange">有暂存改动</span>}
+        <small>改动先进草稿，试跑通过后再发布</small>
+      </div>
+      <div className="cl-dock-quick">{QUICK.map(([q, t]) => <button key={q} onClick={() => setText(t)}>{q}</button>)}</div>
+      <div className="cl-dock-body">
+        {msgs.map((m, k) => m.role === 'user' ? <div key={k} className="cl-bubble-me">{m.content}</div> : (
+          <div key={k} className="cl-bubble-ai">
+            <small><Bot size={11} />规则助理</small>
+            <p>{m.content}</p>
+            {!!m.ops?.length && (
+              <div className="cl-ops">
+                {m.ops.map((o, j) => { const [k2, v] = describeOp(o, cl); return <div key={j}><span>{k2}</span><b>{v}</b></div>; })}
+                <div className="cl-ops-act">
+                  {m.applied ? <span className="rp-tag is-green">已应用到草稿</span> : <>
+                    <button className="rp-btn primary cl-xs" onClick={() => { const skipped = onApply(m.ops!); setMsgs((all) => all.map((x, j) => (j === k ? { ...x, applied: true } : x))); if (!skipped.length) setText(''); }}>应用到草稿</button>
+                    <button className="rp-btn cl-xs" onClick={() => setText('再改改：')}>再改改</button>
+                  </>}
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+        {busy && <div className="cl-bubble-ai"><p><Loader2 size={12} className="spin" /> 正在想…</p></div>}
+        <div ref={end} />
+      </div>
+      <div className="cl-dock-input">
+        <textarea value={text} placeholder="说说要加什么审查项，或要怎么改现有的…" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(text); } }} />
+        <button className="cl-send" disabled={!text.trim() || busy} onClick={() => void send(text)}><Send size={13} /></button>
+        <small>AI 只改草稿，不会直接发布</small>
+      </div>
+    </aside>
+  );
+}
+
+export type { Role };
+void ROLES; void ROLE_NAME;
