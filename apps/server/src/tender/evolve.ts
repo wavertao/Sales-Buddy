@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import { get, list, now, put, uid } from '../db.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
-import type { JudgeExample, Strength, TenderCategory, TenderFeedback, TenderRuleSet } from '../../../../packages/contracts/tender.ts';
+import { tenderCategoryLabel } from '../../../../packages/contracts/tender.ts';
+import type { ChecklistModule, JudgeExample, Strength, TenderCategory, TenderFeedback, TenderRuleSet } from '../../../../packages/contracts/tender.ts';
 import { modelStatus } from '../model.ts';
 import { clauseKey, defaultModelCall, makeJudge, type Candidate, type JudgeRunner, type ModelCall, type Verdict } from './judge.ts';
 import { getRules, publishRules, ruleHistory } from './rules.ts';
+import { normalizeChecklistCategory } from './checklist-migration.ts';
 
 /**
  * 自进化：人工改判 → 改进库 → 改进建议 → 回放验证 → 分级发布。
@@ -29,17 +31,16 @@ export type Suggestion = {
 type Gold = { key: string; text: string; ours: boolean; category?: TenderCategory; strength?: Strength };
 
 const STRONG = new Set<Strength | undefined>(['mandatory', 'prohibited']);
-const CAT: Record<string, string> = { technical: '技术', delivery: '交付', price: '价格', commercial: '商务', deviation: '偏差' };
 const STR: Record<string, string> = { prohibited: '否决', mandatory: '强制', required: '一般要求', recommended: '建议' };
 const fid = (f: TenderFeedback) => `${f.bidId}:${f.clauseKey}`;
 const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();
 /** 人工结论是否属于我方要求（归业主、其他承包商的不算） */
 const humanOurs = (f: TenderFeedback) => f.isRequirement && (!f.party || f.party === 'bidder');
-const label = (ours: boolean, category?: string, strength?: string, party?: string) =>
-  !ours ? (party === 'owner' ? '归业主' : party === 'other' ? '归他方' : '不是要求') : `${CAT[category || ''] || '—'} · ${STR[strength || ''] || '无强度'}`;
+const makeLabel = (modules: ChecklistModule[]) => (ours: boolean, category?: string, strength?: string, party?: string) =>
+  !ours ? (party === 'owner' ? '归业主' : party === 'other' ? '归他方' : '不是要求') : `${category ? tenderCategoryLabel(category, modules) : '—'} · ${STR[strength || ''] || '无强度'}`;
 /** 人工有没有改机器的判断（只点确认的不算改判） */
 export const changed = (f: TenderFeedback) =>
-  humanOurs(f) !== f.before.isRequirement || (humanOurs(f) && (f.category !== f.before.category || (f.strength || undefined) !== (f.before.strength || undefined)));
+  humanOurs(f) !== f.before.isRequirement || (humanOurs(f) && (normalizeChecklistCategory(f.category ?? '') !== normalizeChecklistCategory(f.before.category ?? '') || (f.strength || undefined) !== (f.before.strength || undefined)));
 const loosensVeto = (f: TenderFeedback) => f.before.strength === 'prohibited' && (!humanOurs(f) || f.strength !== 'prohibited');
 
 const feedback = () => list<TenderFeedback>('tender_feedback');
@@ -48,14 +49,19 @@ export const suggestions = () => list<Suggestion>('tender_suggestions').sort((a,
 /** 同一条款（按原文归一）被判出不同结论的，算冲突 */
 function conflicts(all: TenderFeedback[]) {
   const by = new Map<string, Set<string>>();
-  for (const f of all) by.set(norm(f.text), (by.get(norm(f.text)) || new Set()).add(label(humanOurs(f), f.category, f.strength, f.party)));
+  for (const f of all) {
+    const answer = humanOurs(f) ? ['bidder', normalizeChecklistCategory(f.category ?? ''), f.strength] : [f.party === 'bidder' ? undefined : f.party];
+    by.set(norm(f.text), (by.get(norm(f.text)) || new Set()).add(JSON.stringify(answer)));
+  }
   return new Set([...by].filter(([, s]) => s.size > 1).map(([k]) => k));
 }
 
 export function library(bidName: (bidId: string) => string = (id) => id) {
   const all = feedback().sort((a, b) => b.at.localeCompare(a.at));
   const bad = conflicts(all);
-  const examples = new Set(getRules().judge.examples.map((e) => norm(e.text)));
+  const rules = getRules();
+  const label = makeLabel(rules.modules);
+  const examples = new Set(rules.judge.examples.map((e) => norm(e.text)));
   const inSug = new Map<string, number>();
   for (const s of suggestions()) if (s.status !== 'rejected') for (const b of s.basis) inSug.set(b, s.no);
   const rows = all.map((f) => {
@@ -88,7 +94,9 @@ const policySchema = z.object({ suggestions: z.array(z.object({ title: z.string(
 export async function generateSuggestions(by: string, call: ModelCall | null = modelStatus().configured ? defaultModelCall : null): Promise<Suggestion[]> {
   const all = feedback();
   const bad = conflicts(all);
-  const examples = new Set(getRules().judge.examples.map((e) => norm(e.text)));
+  const rules = getRules();
+  const label = makeLabel(rules.modules);
+  const examples = new Set(rules.judge.examples.map((e) => norm(e.text)));
   const used = new Set(suggestions().filter((s) => s.status !== 'rejected').flatMap((s) => s.basis));
   const fresh = all.filter((f) => changed(f) && !bad.has(norm(f.text)) && !examples.has(norm(f.text)) && !used.has(fid(f)));
   if (!fresh.length) throw new AppError('CONFLICT', '改进库里没有新的、无冲突的人工改判，暂时没有可生成的建议', 409);
@@ -143,11 +151,11 @@ function metrics(gold: Gold[], pred: Map<string, Verdict>): ReplayMetrics {
   return {
     total: rows.length,
     requirementAcc: pct(rows.filter((x) => x.g.ours === x.p.ours).length, rows.length) ?? 0,
-    categoryAcc: pct(both.filter((x) => x.g.category === x.p.category).length, both.length) ?? 0,
+    categoryAcc: pct(both.filter((x) => normalizeChecklistCategory(x.g.category ?? '') === normalizeChecklistCategory(x.p.category ?? '')).length, both.length) ?? 0,
     vetoRecall: pct(veto.filter((x) => x.p.ours && x.p.strength === 'prohibited').length, veto.length),
     strongRecall: pct(strong.filter((x) => x.p.ours && STRONG.has(x.p.strength)).length, strong.length),
     strongFalse: rows.filter((x) => x.g.ours && !STRONG.has(x.g.strength) && x.p.ours && STRONG.has(x.p.strength)).length,
-    agreement: pct(rows.filter((x) => x.g.ours === x.p.ours && (!x.g.ours || (x.g.category === x.p.category && (x.g.strength || undefined) === (x.p.strength || undefined)))).length, rows.length) ?? 0,
+    agreement: pct(rows.filter((x) => x.g.ours === x.p.ours && (!x.g.ours || (normalizeChecklistCategory(x.g.category ?? '') === normalizeChecklistCategory(x.p.category ?? '') && (x.g.strength || undefined) === (x.p.strength || undefined)))).length, rows.length) ?? 0,
   };
 }
 
@@ -167,8 +175,10 @@ export async function replay(id: string, judge: JudgeRunner | null = modelStatus
   const cands: Candidate[] = gold.map((g) => ({ key: g.key, text: g.text, section: '', fileName: '', fileRole: 'itb', hint: { risks: [] } }));
   const cur = getRules();
   const next = apply(cur, s);
+  const label = makeLabel(cur.modules);
   const quiet = () => undefined;
-  const [a, b] = await Promise.all([judge(cands, cur.judge, quiet), judge(cands, next.judge, quiet)]);
+  const riskLabels = cur.risks.filter((risk) => risk.enabled).map((risk) => risk.label);
+  const [a, b] = await Promise.all([judge(cands, cur.judge, quiet, riskLabels, cur.items), judge(cands, next.judge, quiet, riskLabels, next.items)]);
   const before = metrics(gold, a.verdicts), after = metrics(gold, b.verdicts);
   const gates = [
     { label: '否决召回不下降', ok: before.vetoRecall === null || (after.vetoRecall ?? 0) >= before.vetoRecall, detail: `${before.vetoRecall ?? '—'}% → ${after.vetoRecall ?? '—'}%` },

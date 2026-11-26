@@ -1,3 +1,5 @@
+import { defaultModules } from './checklist-migration.ts';
+import { DEFAULT_ITEMS } from './default-checklist.ts';
 import type { TenderRuleSet } from '../../../../packages/contracts/tender.ts';
 import { DEFAULT_LOCKED } from './judge.ts';
 
@@ -107,13 +109,8 @@ export const DEFAULT_RULES: Omit<TenderRuleSet, 'version' | 'updatedAt' | 'updat
     { id: 'r-fire', label: '消防 / 安全标准', pattern: '(NFPA\\s?855|UL\\s?9540A?|大规模燃烧|热失控)', severity: 'medium', category: 'technical', advice: '确认已有测试报告覆盖要求的版本。', enabled: true },
     { id: 'r-currency', label: '汇率 / 币种风险', pattern: '', keywords: ['exchange rate variation','foreign exchange','汇率风险','以人民币以外'], severity: 'low', category: 'price', advice: '报价注明币种与汇率基准日，争取汇率调整条款。', enabled: true },
   ],
-  owners: [
-    { category: 'technical', role: 'SC', reviewer: 'PM', dueOffsetDays: 7 },
-    { category: 'delivery', role: 'PM', reviewer: 'SLS', dueOffsetDays: 6 },
-    { category: 'price', role: 'SLS', reviewer: 'BSD', dueOffsetDays: 4 },
-    { category: 'commercial', role: 'SLS', reviewer: 'BSD', dueOffsetDays: 5 },
-    { category: 'deviation', role: 'QA', reviewer: 'BSD', dueOffsetDays: 3 },
-  ],
+  modules: defaultModules(),
+  items: DEFAULT_ITEMS,
   options: { minCharsPerPage: 40, maxPagesPerFile: 600, clauseMinLength: 24, clauseMaxLength: 700, minCategoryScore: 2 },
   judge: {
     enabled: true,
@@ -127,7 +124,7 @@ export const DEFAULT_RULES: Omit<TenderRuleSet, 'version' | 'updatedAt' | 'updat
 
 ## 解析方法
 逐条看整句的实际约束，不因为出现某个词就下结论。
-类别：technical 技术参数与认证；delivery 工期、交付、安装调试、运维；price 报价、税费、币种；commercial 资格、保证金、付款、合同责任；deviation 否决、废标和偏差规定。
+类别：technical 技术参数与认证；delivery 工期、交付和安装调试；price 报价、付款、税费及币种；commercial 资格、保证金、合同责任及偏差；quality 检验、验收和质量体系；aftersales 运维、长期服务和质保。
 强度：prohibited 不满足就否决或废标；mandatory 明确必须满足的门槛（must、必须、★、不低于某数值）；required 一般义务（shall、应当）；recommended 建议项。
 数值原样抽出，不换算、不估计；拿不准时给较低置信度，交给人复核。
 

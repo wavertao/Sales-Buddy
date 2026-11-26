@@ -149,12 +149,12 @@ export const parseUpload = (by: string, name: string, files: SourceFile[], onPro
 // ---- 后台解析任务：接入模型后大包要几分钟，不能占着一个 HTTP 请求 ----
 const activeJobs = new Set<string>();
 
-export function startJob(by: string, packageName: string, bidId: string | undefined, work: (onProgress: OnProgress) => Promise<{ runId: string }>): TenderJob {
-  const job: TenderJob = { id: uid('tjob'), status: 'running', bidId, by, packageName, progress: { stage: 'extract', done: 0, total: 1, message: '排队中' }, createdAt: now() };
+export function startJob(by: string, packageName: string, bidId: string | undefined, work: (onProgress: OnProgress) => Promise<{ runId?: string; result?: unknown }>, byUserId?: string): TenderJob {
+  const job: TenderJob = { id: uid('tjob'), status: 'running', bidId, by, byUserId, packageName, progress: { stage: 'extract', done: 0, total: 1, message: '排队中' }, createdAt: now() };
   put('tender_jobs', job.id, job);
   activeJobs.add(job.id);
   void work((progress) => { put('tender_jobs', job.id, { ...job, progress }); })
-    .then(({ runId }) => { put('tender_jobs', job.id, { ...job, status: 'done', runId, progress: { stage: 'summary', done: 1, total: 1, message: '解析完成' } }); })
+    .then(({ runId, result }) => { put('tender_jobs', job.id, { ...job, status: 'done', runId, result, progress: { stage: 'summary', done: 1, total: 1, message: '处理完成' } }); })
     .catch((e: Error) => { put('tender_jobs', job.id, { ...job, status: 'failed', error: e.message }); })
     .finally(() => { activeJobs.delete(job.id); });
   return job;

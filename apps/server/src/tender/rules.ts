@@ -1,11 +1,13 @@
 import { z } from 'zod';
-import { get, list, now, put } from '../db.ts';
+import { db, get, list, now, put } from '../db.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
-import type { TenderRuleSet } from '../../../../packages/contracts/tender.ts';
+import type { ChecklistModule, OwnerRule, ReviewItem, TenderRuleSet, TrialReport } from '../../../../packages/contracts/tender.ts';
 import { DEFAULT_RULES } from './default-rules.ts';
-import { DEFAULT_GUARDS, DEFAULT_ITEMS } from './default-checklist.ts';
-import { DEFAULT_LOCKED } from './judge.ts';
+import { DEFAULT_GUARDS, LEGACY_DEFAULT_ITEMS } from './default-checklist.ts';
+import { DEFAULT_LOCKED, type ModelCall } from './judge.ts';
+import { defaultModules, upgradeChecklist, type LegacyItem } from './checklist-migration.ts';
+import { checklistItemHash, compileChecklistItem, compiledRedLineSchema, riskLevelSchema } from './checklist-redlines.ts';
 
 /** 规则存储：documents 表 tender_rules/active 存当前版本，tender_rules_history/v{n} 留每次保存的快照。 */
 const ACTIVE = 'active';
@@ -13,7 +15,7 @@ const ACTIVE = 'active';
 const id = z.string().min(1).max(60);
 const label = z.string().min(1, '名称不能为空').max(80);
 const words = z.array(z.string().min(1).max(120)).max(200);
-const category = z.enum(['technical', 'delivery', 'price', 'commercial', 'deviation']);
+const category = id;
 const role = z.enum(['SLS', 'PM', 'SC', 'QA', 'AMD', 'BSD']);
 const regex = z.string().min(1, '正则不能为空').max(600).superRefine((s, ctx) => {
   try { new RegExp(s, 'iu'); } catch (e) { ctx.addIssue({ code: 'custom', message: `正则无效：${s}（${(e as Error).message}）` }); }
@@ -27,6 +29,13 @@ const optionalRegex = z.string().max(600).superRefine((s, ctx) => {
 const needsMatcher = (r: { label: string; pattern: string; keywords?: string[] }, ctx: z.RefinementCtx) => {
   if (!r.pattern.trim() && !(r.keywords || []).some((k) => k.trim())) ctx.addIssue({ code: 'custom', message: `规则「${r.label}」至少要填一个关键词` });
 };
+
+export const reviewItemSchema = z.object({
+  id, moduleId: id, subcategoryId: id.optional(), name: label, ask: z.string().max(4000),
+  owner: role.optional(), supporters: z.array(role).max(6), typicalResponses: words, terms: words, enabled: z.boolean(),
+  redLines: z.array(z.object({ id, text: z.string().min(1).max(600).refine((text) => Boolean(text.trim()), '红线描述不能为空'), level: riskLevelSchema,
+    compiled: compiledRedLineSchema.optional(), compiledText: z.string().max(600).optional() })).max(50),
+});
 
 export const ruleSetSchema = z.object({
   version: z.number().int().min(0),
@@ -45,7 +54,6 @@ export const ruleSetSchema = z.object({
     if (!/\((?!\?)/.test(f.pattern)) ctx.addIssue({ code: 'custom', message: `字段「${f.label}」的正则需要一个捕获组 (...) 作为取值` });
   })),
   risks: z.array(z.object({ id, label, pattern: optionalRegex, keywords: words.optional(), severity: z.enum(['high', 'medium', 'low']), category, advice: z.string().max(300), enabled: z.boolean() }).superRefine(needsMatcher)),
-  owners: z.array(z.object({ category, role, reviewer: role, dueOffsetDays: z.number().int().min(0).max(60) })),
   options: z.object({
     minCharsPerPage: z.number().int().min(0).max(2000),
     maxPagesPerFile: z.number().int().min(1).max(2000),
@@ -66,80 +74,182 @@ export const ruleSetSchema = z.object({
     minConfidence: z.number().min(0).max(1),
     locked: z.string().min(1, '锁定段不能为空').max(8000).refine((s) => s.includes('"results"'), '锁定段的输出格式里必须保留 "results" 结构，程序靠它解析结果').optional(),
   }),
-  items: z.array(z.object({
-    id, category, name: label, ask: z.string().max(600), focus: z.array(z.string().min(1).max(300)).max(20),
-    levels: z.array(z.object({ level: z.enum(['prohibited', 'high', 'review']), when: z.string().min(1).max(300) })).max(6),
-    checks: z.array(z.object({
-      id, field: z.string().min(1, '数值名称不能为空').max(60), unit: z.string().max(10).optional(),
-      op: z.enum(['>', '>=', '<', '<=', 'missing']), value: z.number().optional(), result: z.enum(['prohibited', 'high', 'review']),
-    }).superRefine((c, ctx) => { if (c.op !== 'missing' && typeof c.value !== 'number') ctx.addIssue({ code: 'custom', message: `校验「${c.field}」要填阈值` }); })).max(10),
-    terms: words, owner: role.optional(), enabled: z.boolean(),
-  })).max(200).optional(),
+  modules: z.array(z.object({
+    id, name: label, order: z.number().int().min(0), builtin: z.boolean(),
+    defaults: z.object({ owner: role, supporters: z.array(role).max(6), reviewer: role, dueOffsetDays: z.number().int().min(0).max(365) }),
+    subcategories: z.array(z.object({ id, name: label })).max(200),
+    deliverables: z.array(z.object({ id, name: label, mode: z.enum(['carry', 'always', 'when-related']), owner: role })).max(200),
+  })).max(200),
+  items: z.array(reviewItemSchema).max(200),
   guards: z.object({
     mustWords: z.array(z.object({ id, word: z.string().min(2, '必查词至少 2 个字').max(60), level: z.enum(['prohibited', 'mandatory', 'risk']), category: category.optional(), source: z.string().max(80).optional(), enabled: z.boolean() })).max(300),
     standards: z.array(z.object({ id, code: z.string().min(2).max(40), status: z.enum(['have', 'missing', 'version']), expires: z.string().max(20).optional(), note: z.string().max(200).optional() })).max(300),
   }).optional(),
 });
 
-function seedDefault(): TenderRuleSet {
-  return structuredClone({ ...DEFAULT_RULES, items: DEFAULT_ITEMS, guards: DEFAULT_GUARDS, version: 1, updatedAt: now(), updatedBy: '系统默认' });
+type StoredRules = Omit<TenderRuleSet, 'modules' | 'items'> & {
+  owners?: OwnerRule[]; modules?: ChecklistModule[]; items?: ReviewItem[] | LegacyItem[];
+};
+
+export function upgrade(rules: StoredRules): TenderRuleSet {
+  const { owners, modules, items, ...rest } = rules;
+  const checklist = modules && items ? items as ReviewItem[] : upgradeChecklist((items as LegacyItem[]) ?? LEGACY_DEFAULT_ITEMS);
+  return {
+    ...rest, modules: modules ?? defaultModules(owners), items: checklist,
+    judge: rules.judge ? { ...rules.judge, locked: rules.judge.locked || DEFAULT_LOCKED } : structuredClone(DEFAULT_RULES.judge),
+    guards: rules.guards ?? structuredClone(DEFAULT_GUARDS),
+  };
 }
 
-/** 早期保存的规则没有 judge / 审查清单 / 兜底规则，读取时补上默认值。 */
-const withJudge = (r: TenderRuleSet): TenderRuleSet => ({
-  ...r,
-  judge: r.judge ? { ...r.judge, locked: r.judge.locked || DEFAULT_LOCKED } : structuredClone(DEFAULT_RULES.judge),
-  items: r.items || structuredClone(DEFAULT_ITEMS),
-  guards: r.guards || structuredClone(DEFAULT_GUARDS),
-});
+function seedDefault(): TenderRuleSet {
+  return structuredClone({ ...DEFAULT_RULES, guards: DEFAULT_GUARDS, version: 1, updatedAt: now(), updatedBy: '系统默认' });
+}
 
 export function getRules(): TenderRuleSet {
-  const cur = get<TenderRuleSet>('tender_rules', ACTIVE);
-  // 从没人改过的系统默认规则跟着代码里的默认值走（默认规则升级后自动生效）；改过的版本保持不动
-  const body = ({ version: _v, updatedAt: _a, updatedBy: _b, ...r }: TenderRuleSet) => JSON.stringify(r);
-  const stale = cur && cur.updatedBy === '系统默认' && body(cur) !== body(seedDefault());
-  if (cur && !stale) return withJudge(cur);
-  if (stale) { const next = { ...seedDefault(), version: cur.version }; put('tender_rules', ACTIVE, next); put('tender_rules_history', `v${next.version}`, next); return next; }
+  const cur = get<StoredRules>('tender_rules', ACTIVE);
+  if (cur) return upgrade(cur);
   const seeded = seedDefault();
-  put('tender_rules', ACTIVE, seeded);
-  put('tender_rules_history', `v${seeded.version}`, seeded);
+  writeVersion(seeded);
   return seeded;
 }
 
-/** 乐观锁：提交的 version 必须等于当前版本，避免两人同时改互相覆盖。 */
-export function saveRules(user: User, body: unknown): TenderRuleSet {
-  const parsed = ruleSetSchema.parse(body);
-  const cur = getRules();
-  if (parsed.version !== cur.version) throw new AppError('CONFLICT', `规则已被他人更新到 v${cur.version}，请刷新后再改`, 409);
-  // 锁定段（安全约束、适用方、输出格式）程序依赖，只给管理员改
-  if ((parsed.judge.locked ?? '') !== (cur.judge.locked ?? '') && user.role !== 'admin') throw new AppError('FORBIDDEN', '安全约束、适用方、输出格式只有管理员能改', 403);
-  const ids = new Set<string>();
-  for (const group of [parsed.fileRoles, parsed.headings, parsed.categories, parsed.mandatory, parsed.fields, parsed.risks]) {
-    for (const r of group) { if (ids.has(r.id)) throw new AppError('INVALID_ARGUMENT', `规则编号重复：${r.id}`, 400); ids.add(r.id); }
+type DraftState = { draft: TenderRuleSet | null; draftRev: number };
+export function getChecklistDraft(): DraftState {
+  return get<DraftState>('tender_rules', 'draft') ?? { draft: null, draftRev: 0 };
+}
+export function checklistTrialSummaries() {
+  return Object.fromEntries(list<TrialReport>('tender_item_trials').map(({ itemId, itemHash, passed, at }) => [itemId, { itemHash, passed, at }]));
+}
+
+const invalid = (message: string) => new AppError('INVALID_ARGUMENT', message, 400);
+const conflict = (message: string) => new AppError('CONFLICT', message, 409);
+function requireDraftRev(revision: number) {
+  const state = getChecklistDraft();
+  if (state.draftRev !== revision) throw conflict('草稿已被别人改过，请刷新');
+  return state;
+}
+
+function validateRules(rules: TenderRuleSet, forPublish = false) {
+  const unique = (ids: string[], message: string) => {
+    if (new Set(ids).size !== ids.length) throw invalid(message);
+  };
+  unique([rules.fileRoles, rules.headings, rules.categories, rules.mandatory, rules.fields, rules.risks].flatMap((group) => group.map((r) => r.id)), '规则编号重复，请检查后保存');
+  if (rules.options.clauseMinLength >= rules.options.clauseMaxLength) throw invalid('条款最短长度必须小于最长长度');
+  const modules = new Map(rules.modules.map((m) => [m.id, m]));
+  unique(rules.modules.map((m) => m.id), '模块编号重复，请检查后保存');
+  unique(rules.items.map((i) => i.id), '审查项编号重复，请检查后保存');
+  for (const m of rules.modules) {
+    unique(m.subcategories.map((s) => s.id), `「${m.name}」里有重复的子类别编号`);
+    unique(m.deliverables.map((d) => d.id), `「${m.name}」里有重复的交付物编号`);
+    if (!forPublish) continue;
+    if (m.deliverables.filter((d) => d.mode === 'carry').length !== 1) throw invalid(`「${m.name}」需要且只能有一个承接交付物`);
+    const names = rules.items.filter((i) => i.moduleId === m.id).map((i) => i.name.trim().normalize('NFKC').toLowerCase());
+    unique(names, `「${m.name}」里有重名的审查项，请修改名称`);
   }
-  if (parsed.options.clauseMinLength >= parsed.options.clauseMaxLength) throw new AppError('INVALID_ARGUMENT', '条款最短长度必须小于最长长度', 400);
-  const next: TenderRuleSet = { ...parsed, version: cur.version + 1, updatedAt: now(), updatedBy: user.name };
-  put('tender_rules', ACTIVE, next);
-  put('tender_rules_history', `v${next.version}`, next);
+  for (const item of rules.items) {
+    const module = modules.get(item.moduleId);
+    if (!module || (item.subcategoryId && !module.subcategories.some((s) => s.id === item.subcategoryId))) throw invalid(`请选择「${item.name}」所属的模块和子类别`);
+    unique(item.redLines.map((line) => line.id), `「${item.name}」有重复的红线编号`);
+  }
+}
+
+export async function saveChecklistDraft(user: User, body: { baseVersion: number; draftRev: number; rules: unknown }, call?: ModelCall): Promise<DraftState & { draft: TenderRuleSet }> {
+  const state = requireDraftRev(body.draftRev);
+  const cur = getRules();
+  if (body.baseVersion !== cur.version) throw conflict('已发布的规则有更新，请刷新后再保存');
+  const parsed = ruleSetSchema.parse(body.rules);
+  const draft: TenderRuleSet = { ...parsed, version: cur.version, updatedAt: now(), updatedBy: user.name };
+  if ((draft.judge.locked ?? '') !== (cur.judge.locked ?? '') && user.role !== 'admin') throw new AppError('FORBIDDEN', '安全约束、适用方、输出格式只有管理员能改', 403);
+  validateRules(draft);
+  const prior = new Map((state.draft?.items ?? cur.items).map((item) => [item.id, item]));
+  draft.items = await Promise.all(draft.items.map((item) => compileChecklistItem(item, prior.get(item.id), call)));
+  requireDraftRev(body.draftRev);
+  if (getRules().version !== cur.version) throw conflict('已发布的规则有更新，请刷新后再保存');
+  const next = { draft, draftRev: state.draftRev + 1 };
+  put('tender_rules', 'draft', next);
   return next;
+}
+
+export function discardChecklistDraft(revision?: number) {
+  const state = revision === undefined ? getChecklistDraft() : requireDraftRev(revision);
+  const next = { draft: null, draftRev: state.draftRev + 1 };
+  put('tender_rules', 'draft', next);
+  return next;
+}
+
+function validateTrials(cur: TenderRuleSet, draft: TenderRuleSet, override?: { reason: string }) {
+  const before = new Map(cur.items.map((item) => [item.id, checklistItemHash(item)]));
+  const nextIds = new Set(draft.items.map((item) => item.id));
+  const removed = cur.items.filter((item) => !nextIds.has(item.id));
+  if (removed.length) throw invalid(`请停用审查项以保留历史记录：${removed.map((item) => item.name).join('、')}`);
+  const missing: string[] = [], failed: string[] = [];
+  for (const item of draft.items) {
+    const hash = checklistItemHash(item);
+    if (before.get(item.id) === hash) continue;
+    const trial = get<TrialReport>('tender_item_trials', item.id);
+    if (trial?.itemHash !== hash) missing.push(item.name);
+    else if (!trial.passed) failed.push(item.name);
+  }
+  if (missing.length) throw conflict(`请先试跑这些审查项的当前草稿：${missing.join('、')}`);
+  if (failed.length && !override?.reason.trim()) throw conflict(`以下审查项的试跑未通过，请填写发布理由：${failed.join('、')}`);
+}
+
+function writeVersion(next: TenderRuleSet, clearDraftRev?: number) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    put('tender_rules', ACTIVE, next);
+    put('tender_rules_history', `v${next.version}`, next);
+    if (clearDraftRev !== undefined) put('tender_rules', 'draft', { draft: null, draftRev: clearDraftRev });
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+export function publishChecklistDraft(user: User, body: { draftRev: number; note?: string; override?: { reason: string } }) {
+  const { draft, draftRev } = requireDraftRev(body.draftRev);
+  if (!draft) throw conflict('当前没有草稿，请先暂存');
+  const cur = getRules();
+  if (draft.version !== cur.version) throw conflict('已发布的规则有更新，请刷新后再保存草稿');
+  if ((draft.judge.locked ?? '') !== (cur.judge.locked ?? '') && user.role !== 'admin') throw new AppError('FORBIDDEN', '安全约束、适用方、输出格式只有管理员能改', 403);
+  validateRules(draft, true);
+  validateTrials(cur, draft, body.override);
+  const changeNote = [body.note?.trim(), body.override?.reason.trim() && `试跑未通过的发布理由：${body.override.reason.trim()}`].filter(Boolean).join('\n');
+  const next = { ...draft, version: cur.version + 1, updatedAt: now(), updatedBy: user.name, changeNote };
+  writeVersion(next, draftRev + 1);
+  return next;
+}
+
+export async function saveRules(user: User, body: unknown) {
+  const cur = getRules();
+  const version = z.object({ version: z.number().int().min(1) }).parse(body).version;
+  if (version !== cur.version) throw conflict(`规则已被他人更新到 v${cur.version}，请刷新后再改`);
+  const state = getChecklistDraft();
+  if (state.draft) throw conflict('已有暂存草稿，请刷新后继续编辑');
+  const input = body as StoredRules;
+  const rules = input.modules ? input : { ...cur, ...input, ...upgrade(input) };
+  const saved = await saveChecklistDraft(user, { baseVersion: version, draftRev: state.draftRev, rules });
+  return publishChecklistDraft(user, { draftRev: saved.draftRev });
 }
 
 export function resetRules(user: User): TenderRuleSet {
   const cur = getRules();
-  const next: TenderRuleSet = { ...seedDefault(), version: cur.version + 1, updatedBy: `${user.name}（恢复默认）` };
-  put('tender_rules', ACTIVE, next);
-  put('tender_rules_history', `v${next.version}`, next);
+  if (user.role !== 'admin' && cur.judge.locked !== DEFAULT_LOCKED) throw new AppError('FORBIDDEN', '当前安全约束由管理员修改过，请由管理员恢复默认', 403);
+  const next = { ...seedDefault(), version: cur.version + 1, updatedBy: `${user.name}（恢复默认）` };
+  writeVersion(next);
   return next;
 }
 
-/** 程序发布一版（采纳改进建议、示例自动生效）：在当前版本上改，版本号加一，写明改了什么 */
+/** 自进化仅发布系统规则。清单内容通过草稿和试跑发布。 */
 export function publishRules(by: string, note: string, mutate: (r: TenderRuleSet) => TenderRuleSet): TenderRuleSet {
   const cur = getRules();
-  const next: TenderRuleSet = { ...mutate(structuredClone(cur)), version: cur.version + 1, updatedAt: now(), updatedBy: by, changeNote: note };
-  put('tender_rules', ACTIVE, next);
-  put('tender_rules_history', `v${next.version}`, next);
+  const next = { ...mutate(structuredClone(cur)), version: cur.version + 1, updatedAt: now(), updatedBy: by, changeNote: note };
+  if (JSON.stringify([cur.modules, cur.items]) !== JSON.stringify([next.modules, next.items])) throw conflict('请将审查清单的改动暂存并试跑后发布');
+  writeVersion(next);
   return next;
 }
+
 /** 「从原文加词」：把选中的一段原文加进对应的关键词规则（没有就新建一条），直接发布成新版本 */
 export type KeywordKind = 'prohibited' | 'mandatory' | 'required' | 'risk';
 const KW_LABEL: Record<KeywordKind, string> = { prohibited: '从原文添加的否决词', mandatory: '从原文添加的强制词', required: '从原文添加的一般要求词', risk: '从原文添加的风险词' };
@@ -159,7 +269,10 @@ export function addKeyword(user: User, kind: KeywordKind, word: string): TenderR
     return { ...r, mandatory: r.mandatory.some((x) => x.id === id) ? r.mandatory.map((x) => (x.id === id ? next : x)) : [...r.mandatory, next] };
   });
 }
-export const ruleSnapshot = (version: number) => get<TenderRuleSet>('tender_rules_history', `v${version}`);
+export function ruleSnapshot(version: number) {
+  const saved = get<StoredRules>('tender_rules_history', 'v' + version);
+  return saved && upgrade(saved);
+}
 
 export function ruleHistory() {
   return list<TenderRuleSet>('tender_rules_history')
@@ -171,11 +284,11 @@ export function ruleHistory() {
 }
 
 export function restoreRules(user: User, version: number): TenderRuleSet {
-  const old = get<TenderRuleSet>('tender_rules_history', `v${version}`);
+  const old = ruleSnapshot(version);
   if (!old) throw new AppError('NOT_FOUND', `没有 v${version} 的规则快照`, 404);
   const cur = getRules();
-  const next: TenderRuleSet = { ...structuredClone(withJudge(old)), version: cur.version + 1, updatedAt: now(), updatedBy: `${user.name}（回滚到 v${version}）` };
-  put('tender_rules', ACTIVE, next);
-  put('tender_rules_history', `v${next.version}`, next);
+  if (user.role !== 'admin' && old.judge.locked !== cur.judge.locked) throw new AppError('FORBIDDEN', '只有管理员可以恢复含不同安全约束的版本', 403);
+  const next: TenderRuleSet = { ...structuredClone(old), version: cur.version + 1, updatedAt: now(), updatedBy: `${user.name}（回滚到 v${version}）` };
+  writeVersion(next);
   return next;
 }

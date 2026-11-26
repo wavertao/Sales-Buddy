@@ -3,14 +3,16 @@ import multer from 'multer';
 import { z } from 'zod';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
-import { addKeyword, getRules, resetRules, restoreRules, ruleHistory, ruleSetSchema, saveRules } from './rules.ts';
+import { addKeyword, getRules, resetRules, restoreRules, ruleHistory, ruleSetSchema, saveRules, getChecklistDraft, saveChecklistDraft, discardChecklistDraft, publishChecklistDraft, checklistTrialSummaries, reviewItemSchema, upgrade } from './rules.ts';
 import { previewText } from './pipeline.ts';
 import { getJob, getRun, listRuns, listSamples, parseSample, parseUpload } from './service.ts';
 import { generateSuggestions, library, publish, reject, replay, suggestions, versions } from './evolve.ts';
 import { record } from '../db.ts';
 import { modelStatus } from '../model.ts';
 import { defaultModelCall } from './judge.ts';
-import type { TenderRuleSet } from '../../../../packages/contracts/tender.ts';
+import { riskLevelSchema } from './checklist-redlines.ts';
+import { registerChecklistExchangeRoutes } from './checklist-exchange.ts';
+import { listTrialBids, startItemTrial, getItemTrial, saveItemAnswer } from './checklist-trial.ts';
 
 /**
  * 标书解析接口（挂在 /api 下，沿用 index.ts 的 Bearer 鉴权）：
@@ -29,14 +31,14 @@ const editor = (res: express.Response) => {
 };
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 120 * 1024 * 1024, files: 60, fields: 4 } });
 
-r.get('/tender/rules', (_req, res) => res.json({ rules: getRules(), canEdit: ['admin', 'manager'].includes(user(res).role), model: modelStatus().configured ? modelStatus().model : null, isAdmin: user(res).role === 'admin' }));
+r.get('/tender/rules', (_req, res) => res.json({ rules: getRules(), ...getChecklistDraft(), trials: checklistTrialSummaries(), canEdit: ['admin', 'manager'].includes(user(res).role), model: modelStatus().configured ? modelStatus().model : null, isAdmin: user(res).role === 'admin' }));
 /**
  * 审查项的检索词由 AI 生成：中英文同义说法、缩写、常见写法，保证相关条款一定送审。
  * 没配模型时退回用名称和「要审什么」里的词。只发审查项的名称和说明，不发标书内容。
  */
 r.post('/tender/rules/terms', async (req, res) => {
   editor(res);
-  const b = z.object({ name: z.string().min(1).max(80), ask: z.string().max(600).default(''), category: z.string().max(20).default('') }).parse(req.body);
+  const b = z.object({ name: z.string().min(1).max(80), ask: z.string().max(600).default(''), moduleName: z.string().max(80).default('') }).parse(req.body);
   const fallback = [...new Set([b.name, ...b.name.split(/[\s/、，,（）()]+/)].map((s) => s.trim()).filter((s) => s.length >= 2))].slice(0, 8);
   if (!modelStatus().configured) return res.json({ terms: fallback, source: 'fallback' });
   try {
@@ -45,7 +47,37 @@ r.post('/tender/rules/terms', async (req, res) => {
     res.json({ terms: [...new Set(got.terms.map((t) => t.trim()))], source: 'model' });
   } catch { res.json({ terms: fallback, source: 'fallback' }); }
 });
-r.put('/tender/rules', (req, res) => res.json(saveRules(editor(res), req.body)));
+const draftRevSchema = z.number().int().min(0);
+r.put('/tender/rules', async (req, res) => res.json(await saveRules(editor(res), req.body)));
+r.put('/tender/rules/draft', async (req, res) => {
+  const u = editor(res);
+  const body = z.object({ baseVersion: z.number().int().min(1), draftRev: draftRevSchema, rules: z.unknown() }).parse(req.body);
+  const { draftRev } = await saveChecklistDraft(u, body);
+  res.json({ draftRev });
+});
+r.delete('/tender/rules/draft', (req, res) => {
+  editor(res);
+  const { draftRev } = z.object({ draftRev: draftRevSchema.optional() }).parse(req.body ?? {});
+  res.json(discardChecklistDraft(draftRev));
+});
+r.post('/tender/rules/publish', (req, res) => {
+  const u = editor(res);
+  const body = z.object({ draftRev: draftRevSchema, note: z.string().trim().max(1000).optional(), override: z.object({ reason: z.string().trim().min(1).max(1000) }).optional() }).parse(req.body);
+  res.json(publishChecklistDraft(u, body));
+});
+r.get('/tender/rules/trial/bids', (_req, res) => res.json(listTrialBids(user(res))));
+r.get('/tender/rules/items/:itemId/trial', (req, res) => res.json(getItemTrial(user(res), req.params.itemId)));
+r.post('/tender/rules/items/:itemId/trial', (req, res) => {
+  const u = editor(res);
+  const body = z.object({ bidIds: z.array(z.string().min(1).max(100)).min(1).max(5), item: reviewItemSchema }).parse(req.body);
+  res.json(startItemTrial(u, req.params.itemId, body.bidIds, body.item));
+});
+r.post('/tender/rules/items/:itemId/answers', (req, res) => {
+  const u = editor(res);
+  const body = z.object({ bidId: z.string().min(1).max(100), clauseKey: z.string().min(1).max(100), correct: z.boolean(), level: z.union([riskLevelSchema, z.literal('normal')]).optional() }).parse(req.body);
+  res.json(saveItemAnswer(u, req.params.itemId, body));
+});
+registerChecklistExchangeRoutes(r, editor);
 r.post('/tender/rules/reset', (_req, res) => res.json(resetRules(editor(res))));
 r.get('/tender/rules/history', (_req, res) => res.json(ruleHistory()));
 r.post('/tender/rules/restore', (req, res) => res.json(restoreRules(editor(res), z.object({ version: z.number().int().min(1) }).parse(req.body).version)));
@@ -53,7 +85,10 @@ r.post('/tender/rules/keyword', (req, res) => { const b = z.object({ kind: z.enu
 r.post('/tender/rules/preview', (req, res) => {
   const body = z.object({ text: z.string().min(1, '请贴一段文字').max(120000), rules: z.unknown().optional() }).parse(req.body);
   // 试跑可用页面上尚未保存的草稿规则；不传就用当前生效规则
-  const rules = body.rules ? ({ ...getRules(), ...ruleSetSchema.parse(body.rules) } as TenderRuleSet) : getRules();
+  const current = getRules();
+  const input = body.rules as Parameters<typeof upgrade>[0] | undefined;
+  const proposal = input ? (input.modules ? input : { ...current, ...upgrade(input) }) : current;
+  const rules = { ...current, ...ruleSetSchema.parse(proposal) };
   res.json(previewText(rules, body.text));
 });
 
@@ -78,7 +113,11 @@ r.post('/tender/upload', upload.array('files', 60), async (req, res) => {
   });
   res.json(await parseUpload(user(res).name, String((req.body as { name?: string }).name || ''), files));
 });
-r.get('/tender/jobs/:id', (req, res) => res.json(getJob(req.params.id)));
+r.get('/tender/jobs/:id', (req, res) => {
+  const job = getJob(req.params.id);
+  if (job.byUserId && job.byUserId !== user(res).id) throw new AppError('NOT_FOUND', '任务不存在', 404);
+  res.json(job);
+});
 r.get('/tender/runs', (_req, res) => res.json(listRuns()));
 r.get('/tender/runs/:id', (req, res) => res.json(getRun(req.params.id)));
 

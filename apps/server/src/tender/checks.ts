@@ -1,4 +1,4 @@
-import type { ItemLevel, ReviewItem, Severity, StandardEntry, Strength } from '../../../../packages/contracts/tender.ts';
+import type { RiskLevel, ReviewItem, Severity, StandardEntry, Strength } from '../../../../packages/contracts/tender.ts';
 
 /**
  * 程序兜底：有确定答案的事不交给 AI 判。
@@ -11,10 +11,10 @@ export type CheckResult = {
   strength?: Strength;
   risks: { label: string; severity: Severity; advice: string }[];
   reasons: string[];
-  checks: { label: string; hit: boolean; level?: ItemLevel; detail: string }[];
+  checks: { label: string; hit: boolean; level?: RiskLevel; detail: string }[];
 };
 
-const LEVEL_LABEL: Record<ItemLevel, string> = { prohibited: '否决', high: '高风险', review: '待确认' };
+const LEVEL_LABEL: Record<RiskLevel, string> = { veto: '否决', high: '高风险', medium: '中风险', low: '低风险' };
 /** 数值名比对：去掉空格和括号里的单位说明，AI 写法略有出入也能对上 */
 const norm = (s: string) => s.replace(/[\s（）()]/g, '').replace(/[%％]/g, '').toLowerCase();
 const sameField = (a: string, b: string) => { const x = norm(a), y = norm(b); return x === y || x.includes(y) || y.includes(x); };
@@ -33,16 +33,21 @@ function convert(value: number, from: string, to: string): number | null {
   return null;
 }
 
-export function programChecks(text: string, item: ReviewItem | undefined, values: Value[], standards: StandardEntry[]): CheckResult {
+export function programChecks(text: string, item: ReviewItem | undefined, values: Value[], standards: StandardEntry[], matchedRedLines: string[] = []): CheckResult {
   const out: CheckResult = { risks: [], reasons: [], checks: [] };
-  const raise = (level: ItemLevel, label: string, detail: string) => {
+  const raise = (level: RiskLevel, label: string, detail: string) => {
     out.checks.push({ label, hit: true, level, detail });
-    if (level === 'prohibited') out.strength = 'prohibited';
-    if (level !== 'review') out.risks.push({ label, severity: 'high', advice: `程序校验：${detail}，请人工核对` });
+    if (level === 'veto') out.strength = 'prohibited';
+    else out.risks.push({ label, severity: level, advice: `程序校验：${detail}，请人工核对` });
     out.reasons.push(`程序校验：${detail}`);
   };
 
-  for (const c of item?.checks || []) {
+  for (const line of item?.redLines || []) {
+    const c = line.compiled;
+    if (c?.mode !== 'check') {
+      if (matchedRedLines.includes(line.id)) raise(line.level, line.text, line.text);
+      continue;
+    }
     // 「没找到」要看整个审查项的所有条款，在 missingChecks 里统一判
     if (c.op === 'missing') continue;
     const raw = values.find((x) => sameField(x.field, c.field) && typeof x.value === 'number');
@@ -54,7 +59,7 @@ export function programChecks(text: string, item: ReviewItem | undefined, values
     const t = c.value;
     const hit = c.op === '>' ? n > t : c.op === '>=' ? n >= t : c.op === '<' ? n < t : n <= t;
     const detail = `${c.field} ${n}${unit} ${c.op} ${t}${unit}`;
-    if (hit) raise(c.result, `${item!.name}：${c.field} ${n}${unit}`, `${detail} → ${LEVEL_LABEL[c.result]}`);
+    if (hit) raise(line.level, `${item!.name}：${c.field} ${n}${unit}`, `${detail} → ${LEVEL_LABEL[line.level]}`);
     else out.checks.push({ label: `${item!.name}：${c.field} ${n}${unit}`, hit: false, detail: `${c.field} ${n}${unit}，未触碰红线（${c.op} ${t}${unit}）` });
   }
 
@@ -77,11 +82,13 @@ export function missingChecks(items: { reviewItem?: string; strength?: Strength;
   for (const ri of reviewItems) {
     const mine = items.filter((i) => i.reviewItem === ri.id);
     if (!mine.length) continue;
-    for (const c of ri.checks.filter((x) => x.op === 'missing')) {
+    for (const line of ri.redLines) {
+      const c = line.compiled;
+      if (c?.mode !== 'check' || c.op !== 'missing') continue;
       if (mine.some((i) => (i.values || []).some((v) => sameField(v.field, c.field) && typeof v.value === 'number'))) continue;
       const top = [...mine].sort((a, b) => (rank[b.strength || 'recommended'] || 0) - (rank[a.strength || 'recommended'] || 0))[0];
-      const detail = `整个「${ri.name}」都没有写明${c.field} → ${LEVEL_LABEL[c.result]}`;
-      top.mark({ strength: c.result === 'prohibited' ? 'prohibited' : undefined, risks: c.result === 'review' ? [] : [{ label: `${ri.name}：未写明${c.field}`, severity: 'high', advice: `程序校验：${detail}，请人工核对` }], reasons: [`程序校验：${detail}`], checks: [{ label: `${ri.name}：缺少${c.field}`, hit: true, level: c.result, detail }] });
+      const detail = `整个「${ri.name}」都没有写明${c.field} → ${LEVEL_LABEL[line.level]}`;
+      top.mark({ strength: line.level === 'veto' ? 'prohibited' : undefined, risks: line.level === 'veto' ? [] : [{ label: `${ri.name}：未写明${c.field}`, severity: line.level, advice: `程序校验：${detail}，请人工核对` }], reasons: [`程序校验：${detail}`], checks: [{ label: `${ri.name}：缺少${c.field}`, hit: true, level: line.level, detail }] });
     }
   }
 }

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { Loader2, Lock, Plus, Sparkles, Trash2 } from "lucide-react";
 import type { GuardsConfig, ItemLevelKey, JudgeConfigLike, ReviewItemLike } from "./checklist-types";
 import { TENDER_CATEGORIES, keywordsPattern } from "../../../../packages/contracts/tender";
-import type { TenderCategory } from "../../../../packages/contracts/tender";
+import type { ChecklistModule, TenderCategory } from "../../../../packages/contracts/tender";
 import { CAT_LABEL } from "./TenderResult";
 
 /**
@@ -10,7 +10,7 @@ import { CAT_LABEL } from "./TenderResult";
  * 布局按 Pencil 原型「P9 标书解析规则 v2 · 三层配置原型」。
  */
 type Api = (path: string, options?: Record<string, unknown>) => Promise<any>;
-const LEVEL: Record<ItemLevelKey, [string, string]> = { prohibited: ['否决', 'red'], high: ['高风险', 'red'], review: ['待确认', 'orange'] };
+const LEVEL: Record<ItemLevelKey, [string, string]> = { veto: ['否决', 'red'], high: ['高', 'red'], medium: ['中', 'orange'], low: ['低', 'green'] };
 const newId = (p: string) => `${p}-${Math.random().toString(36).slice(2, 8)}`;
 const Tag = ({ tone, children }: { tone: string; children: React.ReactNode }) => <span className={'rp-tag is-' + tone}>{children}</span>;
 
@@ -66,7 +66,7 @@ export function PromptPanel({ value, onChange, isAdmin, model, policySource }: {
         <section className="rp-card ck-pad">
           <h4>一次调用怎么拼</h4>
           <small className="rp-muted">以「商务」这一批 {value.batchSize} 条为例</small>
-          {[['1', '标准提示词', '本页这份文档（含公司口径和通用判例），每次调用都带', 'blue'], ['2', '审查项注入', '只拼本批相关的审查项：要审什么、关注点、结论档位、要抽的数值', 'purple'], ['3', '条款数据', `本批 ${value.batchSize} 条原文，每条带程序预判的 hint（命中的必查词、可能相关的审查项）`, 'gray']].map(([n, t, d, tone]) => (
+          {[['1', '标准提示词', '本页这份文档（含公司口径和通用判例），每次调用都带', 'blue'], ['2', '审查项注入', '只拼本批相关的审查项：要审什么、红线、要抽的数值', 'purple'], ['3', '条款数据', `本批 ${value.batchSize} 条原文，每条带程序预判的 hint（命中的必查词、可能相关的审查项）`, 'gray']].map(([n, t, d, tone]) => (
             <div key={n} className={'ck-step is-' + tone}><i>{n}</i><div><b>{t}</b><small>{d}</small></div></div>
           ))}
         </section>
@@ -97,34 +97,34 @@ export function PromptPanel({ value, onChange, isAdmin, model, policySource }: {
 }
 
 // ======================= 审查清单 =======================
-export function ChecklistEditor({ api, items, onChange, examples, canEdit }: { api: Api; items: ReviewItemLike[]; onChange: (v: ReviewItemLike[]) => void; examples: { text: string; isRequirement: boolean; category?: string; strength?: string; note?: string }[]; canEdit: boolean }) {
+export function ChecklistEditor({ api, modules, items, onChange, examples, canEdit }: { api: Api; modules: ChecklistModule[]; items: ReviewItemLike[]; onChange: (v: ReviewItemLike[]) => void; examples: { text: string; isRequirement: boolean; category?: string; strength?: string; note?: string }[]; canEdit: boolean }) {
   const [sel, setSel] = useState(items[0]?.id || '');
-  const [open, setOpen] = useState<Set<string>>(new Set([items[0]?.category || 'commercial']));
+  const [open, setOpen] = useState<Set<string>>(new Set([items[0]?.moduleId || 'commercial']));
   const [busy, setBusy] = useState(false);
   const it = items.find((x) => x.id === sel) || items[0];
   const up = (p: Partial<ReviewItemLike>) => onChange(items.map((x) => (x.id === it.id ? { ...x, ...p } : x)));
-  const add = (category: TenderCategory) => { const n: ReviewItemLike = { id: newId('ri'), category, name: '新审查项', ask: '', focus: [], levels: [{ level: 'review', when: '' }], checks: [], terms: [], enabled: true }; onChange([...items, n]); setSel(n.id); setOpen(new Set([...open, category])); };
+  const add = (moduleId: string) => { const n: ReviewItemLike = { id: newId('ri'), moduleId, name: '新审查项', ask: '', supporters: [], typicalResponses: [], redLines: [], terms: [], enabled: true }; onChange([...items, n]); setSel(n.id); setOpen(new Set([...open, moduleId])); };
   const genTerms = async () => {
     setBusy(true);
-    try { const r = await api('/tender/rules/terms', { method: 'POST', body: { name: it.name, ask: it.ask, category: it.category } }); up({ terms: r.terms }); }
+    try { const r = await api('/tender/rules/terms', { method: 'POST', body: { name: it.name, ask: it.ask, moduleName: modules.find((module) => module.id === it.moduleId)?.name ?? it.moduleId } }); up({ terms: r.terms }); }
     finally { setBusy(false); }
   };
   // 判例：通用标注示例里命中这一项检索词的
   const cases = useMemo(() => { if (!it?.terms.length) return []; try { const re = new RegExp(keywordsPattern(it.terms), 'iu'); return examples.filter((e) => re.test(e.text)).slice(0, 4); } catch { return []; } }, [it, examples]);
-  if (!it) return <div className="rp-card ck-pad">还没有审查项。<button className="rp-link" onClick={() => add('commercial')}>新增一个</button></div>;
+  if (!it) return <div className="rp-card ck-pad">还没有审查项。<button className="rp-link" onClick={() => add(modules[0]?.id ?? 'commercial')}>新增一个</button></div>;
   return (
     <div className="ck-cols is-three">
       <nav className="rp-card ck-nav">
-        {TENDER_CATEGORIES.map((c) => {
-          const mine = items.filter((x) => x.category === c.key);
-          const on = open.has(c.key);
+        {modules.map((c) => {
+          const mine = items.filter((x) => x.moduleId === c.id);
+          const on = open.has(c.id);
           return (
-            <div key={c.key}>
-              <button className="ck-cat" onClick={() => setOpen((s) => { const n = new Set(s); n.has(c.key) ? n.delete(c.key) : n.add(c.key); return n; })}><b>{on ? '▾' : '▸'} {c.label}</b><i>{mine.length}</i></button>
+            <div key={c.id}>
+              <button className="ck-cat" onClick={() => setOpen((s) => { const n = new Set(s); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n; })}><b>{on ? '▾' : '▸'} {c.name}</b><i>{mine.length}</i></button>
               {on && mine.map((x) => (
-                <button key={x.id} className={'ck-item' + (x.id === it.id ? ' on' : '') + (x.enabled ? '' : ' off')} onClick={() => setSel(x.id)}><span>{x.name}</span><small>{x.checks.length ? 'AI+程序' : 'AI'}</small></button>
+                <button key={x.id} className={'ck-item' + (x.id === it.id ? ' on' : '') + (x.enabled ? '' : ' off')} onClick={() => setSel(x.id)}><span>{x.name}</span></button>
               ))}
-              {on && canEdit && <button className="ck-add" onClick={() => add(c.key)}>+ 新增审查项</button>}
+              {on && canEdit && <button className="ck-add" onClick={() => add(c.id)}>+ 新增审查项</button>}
             </div>
           );
         })}
@@ -132,7 +132,7 @@ export function ChecklistEditor({ api, items, onChange, examples, canEdit }: { a
       <section className="rp-card ck-main">
         <div className="ck-main-head">
           <input className="ck-title" value={it.name} onChange={(e) => up({ name: e.target.value })} />
-          <select value={it.category} onChange={(e) => up({ category: e.target.value as TenderCategory })}>{TENDER_CATEGORIES.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</select>
+          <select value={it.moduleId} onChange={(e) => up({ moduleId: e.target.value, subcategoryId: undefined })}>{modules.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
           <select value={it.owner || ''} onChange={(e) => up({ owner: (e.target.value || undefined) as ReviewItemLike['owner'] })}><option value="">负责人（按大类）</option>{['SLS', 'PM', 'SC', 'QA', 'AMD', 'BSD'].map((r) => <option key={r}>{r}</option>)}</select>
           <span className="rp-grow" />
           <label className="ck-switch"><span className="tp-switch"><input type="checkbox" checked={it.enabled} onChange={(e) => up({ enabled: e.target.checked })} /><i /></span>{it.enabled ? '启用' : '停用'}</label>
@@ -142,40 +142,19 @@ export function ChecklistEditor({ api, items, onChange, examples, canEdit }: { a
           <div className="ck-block">
             <div className="ck-block-head"><Tag tone="purple">AI 判断</Tag><small>注入到提示词，AI 逐条找原文并下结论</small></div>
             <label className="ck-field"><span>要审什么</span><textarea rows={2} value={it.ask} placeholder="一句话说明这一项要审的内容" onChange={(e) => up({ ask: e.target.value })} /></label>
-            <label className="ck-field"><span>关注点 / 口径（每行一条）</span><textarea rows={Math.max(2, it.focus.length + 1)} value={it.focus.join('\n')} onChange={(e) => up({ focus: e.target.value.split('\n') })} onBlur={() => up({ focus: it.focus.map((x) => x.trim()).filter(Boolean) })} /></label>
-            <div className="ck-field"><span>结论档位</span>
-              {it.levels.map((l, i) => (
-                <div key={i} className="ck-line">
-                  <select className={'ck-level is-' + LEVEL[l.level][1]} value={l.level} onChange={(e) => up({ levels: it.levels.map((x, j) => (j === i ? { ...x, level: e.target.value as ItemLevelKey } : x)) })}>{Object.entries(LEVEL).map(([k, [t]]) => <option key={k} value={k}>{t}</option>)}</select>
-                  <input value={l.when} placeholder="什么情况下出这个结论" onChange={(e) => up({ levels: it.levels.map((x, j) => (j === i ? { ...x, when: e.target.value } : x)) })} />
-                  <button className="rp-icon" onClick={() => up({ levels: it.levels.filter((_, j) => j !== i) })}><Trash2 size={13} /></button>
+            <div className="ck-field"><span>红线</span>
+              {it.redLines.map((line) => (
+                <div key={line.id} className="ck-line">
+                  <select className={'ck-level is-' + LEVEL[line.level][1]} value={line.level} onChange={(e) => up({ redLines: it.redLines.map((x) => x.id === line.id ? { ...x, level: e.target.value as ItemLevelKey } : x) })}>{Object.entries(LEVEL).filter(([k]) => k !== 'veto' || line.level === 'veto').map(([k, [t]]) => <option key={k} value={k}>{t}</option>)}</select>
+                  <input value={line.text} placeholder="什么情况算风险" onChange={(e) => up({ redLines: it.redLines.map((x) => x.id === line.id ? { id: x.id, level: x.level, text: e.target.value } : x) })} />
+                  <button className="rp-icon" onClick={() => up({ redLines: it.redLines.filter((x) => x.id !== line.id) })}><Trash2 size={13} /></button>
                 </div>
               ))}
-              <button className="rp-link" onClick={() => up({ levels: [...it.levels, { level: 'review', when: '' }] })}>+ 新增档位</button>
+              <button className="rp-link" onClick={() => up({ redLines: [...it.redLines, { id: newId('rl'), level: 'medium', text: '' }] })}>+ 新增红线</button>
             </div>
             <div className="ck-field"><span>判例 · {cases.length} 条<small>（来自人工改判和通用判例，自动维护）</small></span>
               {!cases.length && <small className="rp-muted">还没有。人工改判后，改进建议采纳的判例会出现在这里。</small>}
               {cases.map((c, i) => <div key={i} className="ck-case"><span>{c.text}</span><b>→ {c.isRequirement ? `${CAT_LABEL[c.category as TenderCategory] || ''} · ${({ prohibited: '否决', mandatory: '强制', required: '一般要求', recommended: '建议' } as Record<string, string>)[c.strength || ''] || ''}` : '不是要求'}</b></div>)}
-            </div>
-          </div>
-          <div className="ck-block">
-            <div className="ck-block-head"><Tag tone="green">程序校验</Tag><small>AI 只抽数值和原文，程序比较；与 AI 结论冲突时以程序为准并标待确认</small></div>
-            <div className="ck-checks">
-              <div className="ck-checks-head"><span>要抽的数值</span><span>单位</span><span>条件</span><span>阈值</span><span>结论</span><span /></div>
-              {it.checks.map((c, i) => {
-                const set = (p: Partial<typeof c>) => up({ checks: it.checks.map((x, j) => (j === i ? { ...x, ...p } : x)) });
-                return (
-                  <div key={c.id} className="ck-checks-row">
-                    <input value={c.field} placeholder="如：累计上限（占合同价 %）" onChange={(e) => set({ field: e.target.value })} />
-                    <input value={c.unit || ''} placeholder="%" onChange={(e) => set({ unit: e.target.value || undefined })} />
-                    <select value={c.op} onChange={(e) => set({ op: e.target.value as typeof c.op })}>{[['>', '大于'], ['>=', '不小于'], ['<', '小于'], ['<=', '不大于'], ['missing', '没找到']].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-                    <input type="number" disabled={c.op === 'missing'} value={c.value ?? ''} onChange={(e) => set({ value: e.target.value === '' ? undefined : Number(e.target.value) })} />
-                    <select className={'ck-level is-' + LEVEL[c.result][1]} value={c.result} onChange={(e) => set({ result: e.target.value as ItemLevelKey })}>{Object.entries(LEVEL).map(([k, [t]]) => <option key={k} value={k}>{t}</option>)}</select>
-                    <button className="rp-icon" onClick={() => up({ checks: it.checks.filter((_, j) => j !== i) })}><Trash2 size={13} /></button>
-                  </div>
-                );
-              })}
-              <button className="rp-link" onClick={() => up({ checks: [...it.checks, { id: newId('ck'), field: '', op: '>', value: 0, result: 'high' }] })}><Plus size={12} /> 新增校验：选一个数值 → 选比较方式 → 填阈值 → 选结论</button>
             </div>
           </div>
           <div className="ck-terms">
@@ -190,7 +169,6 @@ export function ChecklistEditor({ api, items, onChange, examples, canEdit }: { a
           <h4>怎么写好一个审查项</h4>
           <small>「要审什么」写清楚范围，AI 靠它判断条款是否属于这一项。</small>
           <small>「关注点」写团队的口径，比如「上限按合同价计，没写上限视为无上限」。</small>
-          <small>能用数字说清的红线放到「程序校验」，不要写进关注点让 AI 判。</small>
           <small className="rp-muted">保存后下一次解析生效；改动会进历史版本，可回滚。</small>
         </section>
       </aside>

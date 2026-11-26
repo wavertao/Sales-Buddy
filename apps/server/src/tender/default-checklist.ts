@@ -1,14 +1,15 @@
-import type { Guards, ReviewItem } from '../../../../packages/contracts/tender.ts';
+import type { Guards } from '../../../../packages/contracts/tender.ts';
 
 /**
  * 出厂审查清单：储能（BESS）投标常见的审查项，团队按需增删。
  * 每项用业务语言写「要审什么 / 关注点 / 结论档位」，数值类红线写成程序校验，由 AI 抽数、程序比较。
  * 检索词保证相关条款一定送审，中英文都给；新增审查项时由 AI 生成。
  */
-const item = (id: string, category: ReviewItem['category'], name: string, ask: string, focus: string[], levels: ReviewItem['levels'], terms: string[], checks: ReviewItem['checks'] = [], owner?: ReviewItem['owner']): ReviewItem =>
+import { upgradeChecklist, type LegacyItem } from './checklist-migration.ts';
+const item = (id: string, category: LegacyItem['category'], name: string, ask: string, focus: string[], levels: LegacyItem['levels'], terms: string[], checks: LegacyItem['checks'] = [], owner?: LegacyItem['owner']): LegacyItem =>
   ({ id, category, name, ask, focus, levels, checks, terms, owner, enabled: true });
 
-export const DEFAULT_ITEMS: ReviewItem[] = [
+export const LEGACY_DEFAULT_ITEMS: LegacyItem[] = [
   // 技术
   item('ri-cert', 'technical', '电芯与系统认证', '要求提供的产品认证和测试报告：UL 9540 / 9540A、IEC 62619、IEC 62933、UN 38.3 等，以及报告版本和出具机构。',
     ['只列标准号和要求的版本，是否具备由「标准与资质库」比对。', '要求「投标时提交」的，比「供货前提交」更紧。'],
@@ -125,3 +126,5 @@ export const DEFAULT_GUARDS: Guards = {
     { id: 'st-7', code: 'NFPA 855', status: 'version', note: '设计符合 2023 版' },
   ],
 };
+
+export const DEFAULT_ITEMS = upgradeChecklist(LEGACY_DEFAULT_ITEMS);

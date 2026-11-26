@@ -79,14 +79,14 @@ test('TENDER-03 改规则即改结果：停用分类词、加风险规则', () =
   assert.ok(after.risks.includes('燃烧测试'));
 });
 
-test('TENDER-04 规则保存：版本号、乐观锁、坏正则拦截、恢复默认与回滚', () => {
+test('TENDER-04 规则保存：版本号、乐观锁、坏正则拦截、恢复默认与回滚', async () => {
   const v1 = getRules();
   const edited = { ...v1, risks: [...v1.risks, { id: 'r-x', label: 'X', pattern: 'abc', severity: 'low' as const, category: 'price' as const, advice: '', enabled: true }] };
-  const v2 = saveRules(admin, edited);
+  const v2 = await saveRules(admin, edited);
   assert.equal(v2.version, v1.version + 1);
-  assert.throws(() => saveRules(admin, edited), /已被他人更新/);
-  assert.throws(() => saveRules(admin, { ...v2, headings: [{ id: 'bad', label: 'bad', pattern: '([', level: 1, enabled: true }] }), /正则无效/);
-  assert.throws(() => saveRules(admin, { ...v2, fields: [{ ...v2.fields[0], pattern: 'MWh' }] }), /捕获组/);
+  await assert.rejects(() => saveRules(admin, edited), /已被他人更新/);
+  await assert.rejects(() => saveRules(admin, { ...v2, headings: [{ id: 'bad', label: 'bad', pattern: '([', level: 1, enabled: true }] }), /正则无效/);
+  await assert.rejects(() => saveRules(admin, { ...v2, fields: [{ ...v2.fields[0], pattern: 'MWh' }] }), /捕获组/);
   const v3 = resetRules(admin);
   assert.ok(!v3.risks.some((x) => x.id === 'r-x'));
   const v4 = restoreRules(admin, v2.version);
@@ -164,8 +164,24 @@ test('TENDER-08 融合：否决和高风险护栏、分歧标待确认、低置�
   assert.ok(none.needsReview);
 });
 
+test('仅命中审查项检索词的要求在没有模型时也归入对应模块', async () => {
+  const custom = rules();
+  const item = custom.items.find((entry) => entry.id === 'ri-om')!;
+  item.terms = ['独立备件托管'];
+  item.owner = 'AMD';
+  item.supporters = [];
+  const module = custom.modules.find((entry) => entry.id === 'aftersales')!;
+  module.defaults.supporters = ['SC'];
+  const result = await parsePackage(custom, '包', [txt('招标文件正文.txt',
+    '第四章 技术要求\n供方提供独立备件托管，交接地点由双方共同确定，保管期间的存放安排由双方另行书面确认。')], 'upload');
+  const entry = result.items.find((clause) => clause.reviewItem === item.id);
+  assert.equal(entry?.category, 'aftersales');
+  assert.equal(entry?.owner, 'AMD');
+  assert.deepEqual(entry?.supporters, ['SC']);
+});
+
 test('TENDER-09 整包走模型：规则删掉的条款能被找回，非要求被排除，有摘要、引用和待确认', async () => {
-  const extra = '5.3 电池舱之间预留检修通道，宽度 1.2 米，便于后期运维。\n5.4 储能系统的运输路线说明详见本章附件，仅供参考了解。';
+  const extra = '5.3 电池舱之间预留检修通道，宽度 1.2 米，方便人员出入。\n5.4 储能系统的运输路线说明详见本章附件，仅供参考了解。';
   const pkg = [txt('招标文件正文.txt', `${RFP}\n${extra}`)];
   const byRule = await parsePackage(rules(), '包', pkg, 'upload');
   assert.ok(!byRule.items.some((i) => i.text.includes('检修通道')), '前提：纯规则会丢掉这条');
@@ -248,7 +264,7 @@ test('TENDER-13 人工复核：改判、排除、捞回同步分解条目，重�
   seed(); seedP9();
   const adminUser = C.user('U-ADMIN');
   const bid = S.listBids(adminUser, {}).records[1];
-  const body = `${RFP}\n5.3 电池舱之间预留检修通道，宽度 1.2 米，便于后期运维。`;
+  const body = `${RFP}\n5.3 电池舱之间预留检修通道，宽度 1.2 米，方便人员出入。`;
   const files = [txt('招标文件正文.txt', body)];
   await S.parseTenderForBid(adminUser, bid.id, { upload: { name: '包', files } });
   let now = S.tenderForBid(adminUser, bid.id);
@@ -570,7 +586,7 @@ test('TENDER-20 关键词规则：只填词就能命中（含通配、英文词�
   assert.throws(() => addKeyword(admin, 'risk', 'x'), /2 到 60/);
   const bad = structuredClone(getRules());
   bad.mandatory.push({ id: 'm-empty', label: '空规则', pattern: '', keywords: [], strength: 'mandatory', enabled: true });
-  assert.throws(() => saveRules(admin, bad), /至少要填一个关键词/);
+  await assert.rejects(() => saveRules(admin, bad), /至少要填一个关键词/);
 });
 
 test('TENDER-21 审查清单三层：审查项注入提示词；AI 抽数值、程序比阈值并以程序为准；资质缺口；整项缺数值只标一次', async () => {
@@ -615,11 +631,11 @@ test('TENDER-22 锁定段（安全约束、适用方、输出格式）只有管�
   const cur = getRules();
   const manager = { ...admin, role: 'manager' as const };
   const edited = { ...structuredClone(cur), judge: { ...cur.judge, locked: cur.judge.locked + '\n补充：不要输出 Markdown。' } };
-  assert.throws(() => saveRules(manager, edited), /只有管理员能改/);
-  assert.throws(() => saveRules(admin, { ...edited, judge: { ...edited.judge, locked: '随便写' } }), /results/);
-  const ok = saveRules(admin, edited);
+  await assert.rejects(() => saveRules(manager, edited), /只有管理员能改/);
+  await assert.rejects(() => saveRules(admin, { ...edited, judge: { ...edited.judge, locked: '随便写' } }), /results/);
+  const ok = await saveRules(admin, edited);
   assert.match(ok.judge.locked!, /不要输出 Markdown/);
   // 主管改别的地方不受影响
-  const next = saveRules(manager, { ...structuredClone(ok), judge: { ...ok.judge, prompt: ok.judge.prompt + '\n多看付款条件。' } });
+  const next = await saveRules(manager, { ...structuredClone(ok), judge: { ...ok.judge, prompt: ok.judge.prompt + '\n多看付款条件。' } });
   assert.match(next.judge.prompt, /多看付款条件/);
 });

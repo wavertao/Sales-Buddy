@@ -20,7 +20,7 @@ export type Verdict = {
   risks: { label: string; severity: Severity; advice: string }[];
   summary: string; quote: string; reason: string; confidence: number;
   /** 归到哪个审查项，和要求 AI 抽出的数值（程序拿去比阈值） */
-  reviewItem?: string; values?: { field: string; value: number | null; unit?: string | null }[];
+  redLines?: string[]; reviewItem?: string; values?: { field: string; value: number | null; unit?: string | null }[];
 };
 export type JudgeOutcome = {
   verdicts: Map<string, Verdict>; source: JudgeSource; model: string | null;
@@ -30,7 +30,7 @@ export type JudgeRunner = (cands: Candidate[], cfg: JudgeConfig, onProgress: (p:
 export type ModelCall = (system: string, user: string) => Promise<string>;
 export type Party = 'bidder' | 'owner' | 'other';
 /** 下面固定指令改动时加一，旧缓存随之失效 */
-const PROMPT_VERSION = 3;
+const PROMPT_VERSION = 4;
 
 /** 连续这么多批调用失败就停（密钥错、服务挂了），不再把整包发一遍 */
 const MAX_CONSECUTIVE_FAILURES = 3;
@@ -43,7 +43,7 @@ const verdictSchema = z.object({
   key: z.string(),
   isRequirement: z.boolean(),
   party: z.enum(['bidder', 'owner', 'other']).catch('bidder'),
-  category: z.enum(['technical', 'delivery', 'price', 'commercial', 'deviation']).nullish(),
+  category: z.string().min(1).max(60).nullish(),
   strength: z.enum(['prohibited', 'mandatory', 'required', 'recommended']).nullish(),
   risks: z.array(z.object({ label: z.string().min(1).max(60), severity: z.enum(['high', 'medium', 'low']), advice: z.string().max(300).default('') })).max(8).default([]),
   summary: z.string().max(200).default(''),
@@ -51,6 +51,7 @@ const verdictSchema = z.object({
   reason: z.string().max(300).default(''),
   confidence: z.number().min(0).max(1),
   reviewItem: z.string().max(60).nullish().catch(null),
+  redLines: z.array(z.string().min(1).max(60)).max(50).default([]),
   values: z.array(z.object({ field: z.string().max(60), value: z.number().nullable().catch(null), unit: z.string().max(10).nullish() })).max(10).default([]).catch([]),
 }).refine((v) => !v.isRequirement || !!v.category, '要求必须有类别');
 
@@ -65,7 +66,7 @@ party 是这条要求由谁履行：bidder 投标方 / 供应商（Supplier、Co
 
 ## 输出格式
 只回有效 JSON，不要代码围栏，格式：
-{"results":[{"key":"条款 key","isRequirement":true,"party":"bidder","category":"类别","strength":"强度或 null","reviewItem":"审查项编号或 null","values":[{"field":"审查项要求抽取的数值名","value":12.5,"unit":"%"}],"risks":[{"label":"风险名","severity":"high|medium|low","advice":"处理建议"}],"summary":"中文一句话要点","quote":"从该条款原文逐字复制的依据片段","reason":"判断理由","confidence":0.9}]}
+{"results":[{"key":"条款 key","isRequirement":true,"party":"bidder","category":"类别","strength":"强度或 null","reviewItem":"审查项编号或 null","redLines":["命中的红线编号"],"values":[{"field":"审查项要求抽取的数值名","value":12.5,"unit":"%"}],"risks":[{"label":"风险名","severity":"high|medium|low","advice":"处理建议"}],"summary":"中文一句话要点","quote":"从该条款原文逐字复制的依据片段","reason":"判断理由","confidence":0.9}]}
 每条都要返回。quote 必须是原文里连续的一段，不要改写或翻译。
 values 只填原文明确写出、且口径和数值名一致的数值：数值名写「占合同价 %」时，占年费、占某项费用或占其他基数的比例不要填；单位照原文写（原文是月就写月），程序会换算。没有就不填。`;
 
@@ -78,17 +79,16 @@ export function lockedInstructions(riskLabels: string[] = [], text: string = DEF
 export function itemsSection(batch: Candidate[], items: ReviewItem[]) {
   const cats = new Set(batch.map((c) => c.hint.category).filter(Boolean));
   const hit = new Set(batch.flatMap((c) => c.hint.items || []));
-  const LV = { prohibited: '否决', high: '高风险', review: '待确认' } as const;
-  const rel = items.filter((i) => i.enabled && (hit.has(i.id) || cats.has(i.category) || !cats.size));
+  const LV = { veto: '否决', high: '高风险', medium: '中风险', low: '低风险' } as const;
+  const rel = items.filter((i) => i.enabled && (hit.has(i.id) || cats.has(i.moduleId) || !cats.size));
   if (!rel.length) return '';
   const lines = rel.map((i) => [
-    `- [${i.id}] ${i.name}（${i.category}）：${i.ask}`,
-    i.focus.length ? `  关注点：${i.focus.join('；')}` : '',
-    i.levels.length ? `  结论档位：${i.levels.map((l) => `${LV[l.level]}＝${l.when}`).join('；')}` : '',
-    i.checks.length ? `  需要抽取的数值：${[...new Set(i.checks.map((c) => c.field))].join('、')}` : '',
+    `- [${i.id}] ${i.name}（${i.moduleId}）：${i.ask}`,
+    ...i.redLines.map((line) => '  红线 [' + line.id + '] ' + line.text + ' → ' + LV[line.level] + (line.compiled?.mode === 'check' ? '（程序比较）' : '')),
+    ...i.redLines.flatMap((line) => line.compiled?.mode === 'check' ? ['  需要抽取的数值：' + line.compiled.field] : []),
   ].filter(Boolean).join('\n'));
   return `## 审查清单（本批相关）
-要求属于下面某个审查项时，reviewItem 填它的编号，并按它的关注点和结论档位判断强度和风险；它列出的数值从原文里抽出来填进 values。不属于任何审查项的照常判断，reviewItem 填 null。
+下述审查项括号中的编号是当前使用的模块，优先于前文的历史类别。要求属于下面某个审查项时，category 填其模块编号，reviewItem 填其编号，将命中的非程序比较红线编号填进 redLines；程序比较的红线由程序决定是否命中，只从原文抽出对应数值填进 values。不属于任何审查项的照常判断，reviewItem 填 null。
 ${lines.join('\n')}`;
 }
 

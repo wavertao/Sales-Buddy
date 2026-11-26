@@ -118,7 +118,7 @@ function RuleConfig({ api, mode, group, setGroup, tester, setTester, model, poli
     catch (e) { flash('red', (e as Error).message); } finally { setBusy(false); }
   }
   const g = GROUPS.find((x) => x.key === group)!;
-  const count = (k: GroupKey) => (k === 'options' ? 5 : k === 'judge' ? draft.judge.examples.length : (draft[k] as unknown[]).length);
+  const count = (k: GroupKey) => (k === 'options' ? 5 : k === 'judge' ? draft.judge.examples.length : k === 'owners' ? draft.modules.length : draft[k].length);
 
   const addWord = (kind: 'prohibited' | 'mandatory' | 'required' | 'risk', word: string) => {
     const w = word.replace(/\s+/g, ' ').trim();
@@ -211,13 +211,14 @@ function RuleConfig({ api, mode, group, setGroup, tester, setTester, model, poli
               <table className="tp-table tp-owners">
                 <thead><tr><th>类别</th><th>负责角色</th><th>复核角色</th><th>截止前天数</th></tr></thead>
                 <tbody>
-                  {draft.owners.map((o, i) => {
-                    const up = (p: Partial<typeof o>) => set('owners', draft.owners.map((x, j) => (j === i ? { ...x, ...p } : x)));
+                  {draft.modules.map((module, i) => {
+                    const o = module.defaults;
+                    const up = (p: Partial<typeof o>) => set('modules', draft.modules.map((x, j) => (j === i ? { ...x, defaults: { ...x.defaults, ...p } } : x)));
                     return (
-                      <tr key={o.category}>
-                        <td><span className={'tp-cat c-' + o.category}>{CAT_LABEL[o.category]}</span></td>
-                        <td><select value={o.role} onChange={(e) => up({ role: e.target.value as typeof o.role })}>{TEAM_ROLES.map((r) => <option key={r}>{r}</option>)}</select></td>
-                        <td><select value={o.reviewer} onChange={(e) => up({ reviewer: e.target.value as typeof o.role })}>{TEAM_ROLES.map((r) => <option key={r}>{r}</option>)}</select></td>
+                      <tr key={module.id}>
+                        <td><span className={'tp-cat c-' + module.id}>{module.name}</span></td>
+                        <td><select value={o.owner} onChange={(e) => up({ owner: e.target.value as typeof o.owner })}>{TEAM_ROLES.map((r) => <option key={r}>{r}</option>)}</select></td>
+                        <td><select value={o.reviewer} onChange={(e) => up({ reviewer: e.target.value as typeof o.owner })}>{TEAM_ROLES.map((r) => <option key={r}>{r}</option>)}</select></td>
                         <td><input type="number" min={0} max={60} value={o.dueOffsetDays} onChange={(e) => up({ dueOffsetDays: Number(e.target.value) })} className="tp-narrow" /> 天</td>
                       </tr>
                     );
@@ -258,7 +259,7 @@ function RuleConfig({ api, mode, group, setGroup, tester, setTester, model, poli
       </div>
       <fieldset disabled={!canEdit} className="tp-fieldset">
         {mode === 'prompt' && <PromptPanel value={draft.judge} onChange={(v) => set('judge', v)} isAdmin={isAdmin} model={model} policySource={policySource} />}
-        {mode === 'items' && <ChecklistEditor api={api} items={draft.items || []} onChange={(v) => set('items', v)} examples={draft.judge.examples} canEdit={canEdit} />}
+        {mode === 'items' && <ChecklistEditor api={api} modules={draft.modules} items={draft.items || []} onChange={(v) => set('items', v)} examples={draft.judge.examples} canEdit={canEdit} />}
       </fieldset>
       {mode === 'guards' && <GuardsEditor value={draft.guards || { mustWords: [], standards: [] }} onChange={(v) => set('guards', v)} fields={draft.fields} onFields={(id, cc) => set('fields', draft.fields.map((x) => (x.id === id ? { ...x, checkConflict: cc } : x)))} advanced={advanced} />}
     </div>

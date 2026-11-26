@@ -27,7 +27,7 @@ function applyOne(r: TenderParseResult, excluded: ExcludedClause[], rules: Tende
     return;
   }
   const category = f.category!;
-  const owner = ownerFields(rules, category, deadlineOf(r.fields));
+  const owner = ownerFields(rules, category, deadlineOf(r.fields), rules.items.find((item) => item.id === r.items[at]?.reviewItem && item.moduleId === category));
   if (at >= 0) {
     r.items[at] = { ...r.items[at], ...human, category, strength: f.strength, ...owner };
     return;

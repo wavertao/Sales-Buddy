@@ -5,15 +5,15 @@
  * （修订覆盖、字段矛盾、拆标分解表）。每一步用到的判定都来自 TenderRuleSet，规则在「规则配置」页维护。
  */
 
-/** 拆标五类：对应《投标流程-方案与待办》标书分解口径「技术 / 交付 / 价格 / 商务 / 偏差」。 */
-export type TenderCategory = 'technical' | 'delivery' | 'price' | 'commercial' | 'deviation';
-export const TENDER_CATEGORIES: { key: TenderCategory; label: string }[] = [
-  { key: 'technical', label: '技术' },
-  { key: 'delivery', label: '交付' },
-  { key: 'price', label: '价格' },
-  { key: 'commercial', label: '商务' },
-  { key: 'deviation', label: '偏差' },
-];
+export const BUILTIN_MODULES = ['technical', 'delivery', 'price', 'commercial', 'quality', 'aftersales'] as const;
+export type TenderCategory = string;
+const MODULE_LABELS = ['技术', '交付', '价格', '商务', '质量', '售后'];
+export const TENDER_CATEGORIES = BUILTIN_MODULES.map((key, index) => ({ key, label: MODULE_LABELS[index] }));
+export function tenderCategoryLabel(id: string, modules: ChecklistModule[] = []): string {
+  return modules.find((module) => module.id === id)?.name
+    ?? TENDER_CATEGORIES.find((module) => module.key === id)?.label
+    ?? (id === 'deviation' ? '偏差' : id);
+}
 
 /** 文件角色：决定文件在包内的效力顺序（澄清 > 修订 > 正文）以及是否参与条款抽取。 */
 export type FileRole =
@@ -111,20 +111,54 @@ export interface ProgramCheck {
   value?: number;
   result: ItemLevel;
 }
-export interface ReviewItem {
-  id: string; category: TenderCategory; name: string;
-  /** 要审什么，一句话 */
-  ask: string;
-  /** 关注点 / 口径，每条一句 */
-  focus: string[];
-  /** 结论档位：什么情况下出什么结论 */
-  levels: { level: ItemLevel; when: string }[];
-  checks: ProgramCheck[];
-  /** 检索词：AI 生成，保证相关条款一定送审；中英文都有 */
-  terms: string[];
-  owner?: TeamRole;
-  enabled: boolean;
+export type RiskLevel = 'veto' | 'high' | 'medium' | 'low';
+export interface RedLine {
+  id: string;
+  text: string;
+  level: RiskLevel;
+  compiled?: { mode: 'check'; field: string; unit?: string; op: ProgramCheck['op']; value?: number } | { mode: 'judge' };
+  compiledText?: string;
 }
+export interface GeneralDeliverable { id: string; name: string; mode: 'carry' | 'always' | 'when-related'; owner: TeamRole }
+export interface ChecklistModule {
+  id: string; name: string; order: number; builtin: boolean;
+  defaults: { owner: TeamRole; supporters: TeamRole[]; reviewer: TeamRole; dueOffsetDays: number };
+  subcategories: { id: string; name: string }[];
+  deliverables: GeneralDeliverable[];
+}
+export interface ReviewItem {
+  id: string; moduleId: string; subcategoryId?: string;
+  name: string; ask: string; owner?: TeamRole; supporters: TeamRole[];
+  typicalResponses: string[]; redLines: RedLine[]; terms: string[]; enabled: boolean;
+}
+export type ChecklistOp =
+  | { op: 'addModule'; module: { name: string } }
+  | { op: 'addSubcategory'; moduleId: string; name: string }
+  | { op: 'addItem'; item: Omit<ReviewItem, 'id'> }
+  | { op: 'updateItem'; itemId: string; patch: Partial<Omit<ReviewItem, 'id' | 'redLines'>> }
+  | { op: 'addRedLine'; itemId: string; text: string; level: RiskLevel }
+  | { op: 'updateRedLine'; itemId: string; redLineId: string; text?: string; level?: RiskLevel }
+  | { op: 'removeRedLine'; itemId: string; redLineId: string }
+  | { op: 'setTerms'; itemId: string; terms: string[] };
+
+export type Outcome = 'none' | 'normal' | RiskLevel;
+export interface TrialRow {
+  kind: 'same' | 'extra' | 'missing' | 'wrong';
+  clauseKey: string; ref: string; excerpt: string; fileId: string; page: number;
+  gold: Outcome; now: Outcome; reason?: string;
+}
+export interface TrialBid {
+  bidId: string; name: string;
+  counts: Record<TrialRow['kind'], number>;
+  summary: string; rows: TrialRow[];
+}
+export interface TrialSuggestion { id: string; text: string; ops: ChecklistOp[] }
+export interface TrialReport {
+  itemId: string; itemHash: string; at: string; durationMs: number;
+  mode: 'compare' | 'label'; bids: TrialBid[]; suggestions: TrialSuggestion[];
+  passed: boolean; blockers: string[];
+}
+
 /** 必查词：出现即必须送审，并至少标到指定档位 */
 export interface MustWord { id: string; word: string; level: 'prohibited' | 'mandatory' | 'risk'; category?: TenderCategory; source?: string; enabled: boolean }
 /** 标准与资质库：标书要求的标准号和我方证书比对 */
@@ -132,8 +166,8 @@ export interface StandardEntry { id: string; code: string; status: 'have' | 'mis
 export interface Guards { mustWords: MustWord[]; standards: StandardEntry[] }
 
 export interface TenderRuleSet {
-  /** 审查清单（大类 → 审查项）；旧版规则没有，读取时补默认 */
-  items?: ReviewItem[];
+  modules: ChecklistModule[];
+  items: ReviewItem[];
   /** 程序兜底：必查词、标准库；数据一致性用 fields 里打开「查矛盾」的字段 */
   guards?: Guards;
   version: number; updatedAt: string; updatedBy: string;
@@ -145,7 +179,6 @@ export interface TenderRuleSet {
   mandatory: MandatoryRule[];
   fields: FieldRule[];
   risks: RiskRule[];
-  owners: OwnerRule[];
   options: TenderOptions;
   judge: JudgeConfig;
 }
@@ -176,6 +209,7 @@ export interface OverrideLink {
   target?: { fileName: string; section: string; page: number };
 }
 export interface DecompItem {
+  supporters?: TeamRole[];
   id: string; no: number; category: TenderCategory; title: string; text: string;
   strength?: Strength; risks: { label: string; severity: Severity; advice: string }[];
   fileId: string; fileName: string; fileRole: FileRole; section: string; page: number;
@@ -187,7 +221,7 @@ export interface DecompItem {
   /** 归到哪个审查项（审查项 id） */
   reviewItem?: string;
   /** 程序校验和兜底的结果，和 AI 结论并排展示 */
-  checks?: { label: string; hit: boolean; level?: ItemLevel; detail: string }[];
+  checks?: { label: string; hit: boolean; level?: RiskLevel | ItemLevel; detail: string }[];
   /** 结论来源：模型、规则，或测试用的确定性判断 */
   source?: JudgeSource;
   /** 模型给出的中文摘要、原文引用、理由、置信度（0–1） */
@@ -231,6 +265,8 @@ export interface ExcludedClause {
 }
 export interface TenderProgress { stage: 'extract' | 'judge' | 'summary'; done: number; total: number; message: string }
 export interface TenderJob {
+  result?: unknown;
+  byUserId?: string;
   id: string; status: 'running' | 'done' | 'failed'; bidId?: string; by: string; packageName: string;
   progress: TenderProgress; runId?: string; error?: string; createdAt: string;
 }

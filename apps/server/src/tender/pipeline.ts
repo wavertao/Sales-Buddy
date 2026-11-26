@@ -1,9 +1,10 @@
+import { normalizeChecklistCategory } from './checklist-migration.ts';
 import { now, uid } from '../db.ts';
 import type {
   DecompItem, ExcludedClause, FieldHit, FieldSummary, FileRole, JudgeSummary, OverrideLink, ParsedFile, RulePreviewClause, Severity, Strength,
-  TenderCategory, TenderParseResult, TenderProgress, TenderRuleSet, TeamRole,
+  TenderCategory, TenderParseResult, TenderProgress, TenderRuleSet, ReviewItem,
 } from '../../../../packages/contracts/tender.ts';
-import { TENDER_CATEGORIES, keywordsPattern, rulePattern } from '../../../../packages/contracts/tender.ts';
+import { BUILTIN_MODULES, keywordsPattern, rulePattern } from '../../../../packages/contracts/tender.ts';
 import { missingChecks, programChecks } from './checks.ts';
 import { extOf, extractFile, HEADING_MARK, newDedupe, type Extracted, type SourceFile } from './extract.ts';
 import { clauseKey, type Candidate, type JudgeOutcome, type JudgeRunner } from './judge.ts';
@@ -14,7 +15,7 @@ import { mergeVerdict, type Merged } from './merge.ts';
  *   1 抽取：extract.ts 把每个文件变成按页文本
  *   2 文件角色：文件名正则 + 前两页关键词打分，决定效力顺序和是否拆条款
  *   3 章节切分：标题正则把正文切成章节，再按列表项 / 句末把章节切成条款
- *   4 条款打标：五类分类得分、强制项强度、风险命中
+ *   4 条款打标：分类得分、强制项强度、风险命中
  *   5 包级汇总：关键字段（多文件取值对比 → 采用值 / 被修订 / 矛盾）、修订与澄清对原条款的引用、拆标分解表（责任角色 + 倒排截止）
  * 规则全部来自 TenderRuleSet，本文件不写死业务口径。
  * 传了 judge 时第 4 步多一道：规则放宽筛出候选，模型逐批判断，merge.ts 决定采纳谁的结论。
@@ -52,7 +53,6 @@ export function compile(rules: TenderRuleSet) {
     mandatory: on(rules.mandatory).map((m) => ({ rule: m, re: rulePattern(m) ? safe(rulePattern(m)) : null })).filter((m) => m.re) as { rule: TenderRuleSet['mandatory'][number]; re: RegExp }[],
     fields: on(rules.fields).map((f) => ({ rule: f, re: safe(f.pattern, 'giu') })).filter((f) => f.re) as { rule: TenderRuleSet['fields'][number]; re: RegExp }[],
     risks: on(rules.risks).map((r) => ({ rule: r, re: rulePattern(r) ? safe(rulePattern(r)) : null })).filter((r) => r.re) as { rule: TenderRuleSet['risks'][number]; re: RegExp }[],
-    owners: new Map(rules.owners.map((o) => [o.category, o])),
   };
 }
 
@@ -189,11 +189,11 @@ function countHits(re: RegExp, text: string, cap = 3): number {
 }
 
 export function tagClause(c: Compiled, text: string, sectionTitle: string) {
-  const scores = Object.fromEntries(TENDER_CATEGORIES.map((k) => [k.key, 0])) as Record<TenderCategory, number>;
+  const scores = Object.fromEntries([...new Set([...BUILTIN_MODULES, ...c.rules.modules.map((m) => m.id), ...c.categories.map(({ rule }) => normalizeChecklistCategory(rule.category))])].map((id) => [id, 0])) as Record<TenderCategory, number>;
   for (const { rule, kws } of c.categories) {
     let s = 0;
     for (const re of kws) s += countHits(re, text) + countHits(re, sectionTitle, 1);
-    scores[rule.category] += s * rule.weight;
+    scores[normalizeChecklistCategory(rule.category)] += s * rule.weight;
   }
   let strength: Strength | undefined;
   let mandatoryRule: string | undefined;
@@ -203,8 +203,8 @@ export function tagClause(c: Compiled, text: string, sectionTitle: string) {
   const risks = c.risks.filter(({ re }) => re.test(text)).map(({ rule }) => rule);
   let category: TenderCategory | undefined;
   let score = 0;
-  for (const k of TENDER_CATEGORIES) if (scores[k.key] > score) { score = scores[k.key]; category = k.key; }
-  if (!category && risks.length) category = risks[0].category;
+  for (const [id, points] of Object.entries(scores)) if (points > score) { score = points; category = id; }
+  if (!category && risks.length) category = normalizeChecklistCategory(risks[0].category);
   return { scores, score: Math.round(score * 10) / 10, category, strength, mandatoryRule, risks };
 }
 
@@ -336,17 +336,18 @@ const addDays = (iso: string, days: number) => {
 };
 
 /** 分解表的统计项：解析和人工改判后都按这里重算。 */
-export function itemStats(items: DecompItem[]) {
-  const byCategory = Object.fromEntries(TENDER_CATEGORIES.map((k) => [k.key, items.filter((i) => i.category === k.key).length])) as Record<TenderCategory, number>;
+export function itemStats(items: DecompItem[], modules: TenderRuleSet['modules'] = []) {
+  const byCategory = Object.fromEntries([...new Set([...BUILTIN_MODULES, ...modules.map((m) => m.id), ...items.map((i) => i.category)])].map((id) => [id, items.filter((i) => i.category === id).length])) as Record<TenderCategory, number>;
   const risks = { high: 0, medium: 0, low: 0 } as Record<Severity, number>;
   for (const it of items) for (const r of it.risks) risks[r.severity]++;
   return { byCategory, risks, mandatory: items.filter((i) => i.strength === 'mandatory' || i.strength === 'prohibited').length };
 }
 /** 按责任分工规则带出负责、复核和倒排截止；改判换类别时也走这里。 */
-export function ownerFields(rules: TenderRuleSet, category: TenderCategory, deadlineIso?: string) {
-  const owner = rules.owners.find((o) => o.category === category);
+export function ownerFields(rules: TenderRuleSet, category: TenderCategory, deadlineIso?: string, item?: ReviewItem) {
+  const owner = rules.modules.find((m) => m.id === normalizeChecklistCategory(category))?.defaults;
   return {
-    owner: (owner?.role || 'SLS') as TeamRole, reviewer: (owner?.reviewer || 'BSD') as TeamRole,
+    owner: item?.owner ?? owner?.owner ?? 'SLS' as const, reviewer: owner?.reviewer ?? 'BSD' as const,
+    supporters: item?.supporters.length ? item.supporters : owner?.supporters ?? [],
     dueDate: deadlineIso && owner ? addDays(deadlineIso, owner.dueOffsetDays) : undefined,
   };
 }
@@ -427,7 +428,7 @@ export async function parsePackage(rules: TenderRuleSet, packageName: string, fi
   // 候选比规则的进表条件宽得多：有任何信号就交给模型，规则不再替人把条款删掉
   const candidates: Candidate[] = opts.judge ? rows.filter((r) => r.tag.strength || r.tag.risks.length || r.tag.score > 0 || r.itemHits.length).map((r) => ({
     key: r.clauseKey, text: r.cl.text.slice(0, CLAUSE_TEXT_CAP), section: r.cl.section.title, fileName: r.w.file.name, fileRole: r.w.file.role,
-    hint: { category: r.tag.category || r.itemHits[0]?.category, strength: r.tag.strength, risks: r.tag.risks.map((x) => x.label), items: r.itemHits.length ? r.itemHits.map((i) => i.id) : undefined },
+    hint: { category: r.tag.category || r.itemHits[0]?.moduleId, strength: r.tag.strength, risks: r.tag.risks.map((x) => x.label), items: r.itemHits.length ? r.itemHits.map((i) => i.id) : undefined },
   })) : [];
   const riskLabels = rules.risks.filter((r) => r.enabled).map((r) => r.label);
   const reviewItems = (rules.items || []).filter((i) => i.enabled);
@@ -446,9 +447,11 @@ export async function parsePackage(rules: TenderRuleSet, packageName: string, fi
   const valuesOf = new Map<DecompItem, NonNullable<NonNullable<JudgeOutcome['verdicts'] extends Map<string, infer V> ? V : never>['values']>>();
   for (const { w, cl, tag, keep, itemHits, clauseKey: key, ruleRisks } of rows) {
     const verdict = outcome?.verdicts.get(key);
+    const ruleCategory = tag.category ?? itemHits[0]?.moduleId;
+    const ruleKeep = keep || (!verdict && itemHits.length > 0);
     const m: Merged = outcome
-      ? mergeVerdict({ keep, category: tag.category, strength: tag.strength, risks: ruleRisks }, outcome.verdicts.get(key), rules.judge.minConfidence, outcome.source)
-      : { include: keep, category: tag.category, strength: tag.strength, risks: ruleRisks, source: 'rule', needsReview: false, reviewReasons: [] };
+      ? mergeVerdict({ keep: ruleKeep, category: ruleCategory, strength: tag.strength, risks: ruleRisks }, outcome.verdicts.get(key), rules.judge.minConfidence, outcome.source)
+      : { include: ruleKeep, category: ruleCategory, strength: tag.strength, risks: ruleRisks, source: 'rule', needsReview: false, reviewReasons: [] };
     if (!m.include) {
       // 有信号但没进表的都留下来，人才能看到漏了什么；完全没信号的是封面、目录这类，不存
       const reason = m.excludedBecause || (tag.strength || tag.risks.length || tag.score > 0 ? '规则没有选中' : '');
@@ -456,20 +459,23 @@ export async function parsePackage(rules: TenderRuleSet, packageName: string, fi
       continue;
     }
     if (!m.category) continue;
+    m.category = normalizeChecklistCategory(m.category);
     const dedupe = cl.text.slice(0, 140).toLowerCase().replace(/[^a-z0-9一-龥]/g, '');
     if (seen.has(dedupe)) continue;
     seen.add(dedupe);
     // 程序校验与兜底：审查项的数值红线、标准与资质库；结论冲突以程序为准并标待确认
     const reviewItem = reviewItems.find((i) => i.id === verdict?.reviewItem) || (!verdict ? itemHits[0] : undefined);
-    const pc = programChecks(cl.text, reviewItem, verdict?.values || [], rules.guards?.standards || []);
+    if (reviewItem) m.category = reviewItem.moduleId;
+    else if (!rules.modules.some((module) => module.id === m.category)) m.category = tag.category ?? 'commercial';
+    const pc = programChecks(cl.text, reviewItem, verdict?.values || [], rules.guards?.standards || [], verdict?.redLines);
     if (pc.strength && m.strength !== 'prohibited') { m.strength = pc.strength; }
-    for (const r of pc.risks) if (!m.risks.some((x) => x.label === r.label)) m.risks.push(r);
+    m.risks = [...m.risks.filter((risk) => !pc.risks.some((check) => check.label === risk.label)), ...pc.risks];
     if (pc.reasons.length) { m.needsReview = true; m.reviewReasons = [...m.reviewReasons, ...pc.reasons]; }
     items.push({
       id: '', no: 0, category: m.category, title: titleOf(cl.text), text: cl.text.slice(0, CLAUSE_TEXT_CAP),
       strength: m.strength, risks: [...new Map(m.risks.map(canonRisk).map((x) => [x.label, x])).values()],
       fileId: w.file.id, fileName: w.file.name, fileRole: w.file.role, section: cl.section.title, page: cl.page,
-      ...ownerFields(rules, m.category, deadlineIso),
+      ...ownerFields(rules, m.category, deadlineIso, reviewItem),
       score: tag.score, amended: amendedSections.has(`${w.file.name}::${cl.section.title}`),
       clauseKey: key, source: m.source, summary: m.summary, quote: m.quote, reason: m.reason, confidence: m.confidence,
       needsReview: m.needsReview || undefined, reviewReasons: m.reviewReasons.length ? m.reviewReasons : undefined,
@@ -482,7 +488,7 @@ export async function parsePackage(rules: TenderRuleSet, packageName: string, fi
     reviewItem: it.reviewItem, strength: it.strength, values: valuesOf.get(it),
     mark: (r) => {
       if (r.strength) it.strength = r.strength;
-      it.risks = [...it.risks, ...r.risks.filter((x) => !it.risks.some((y) => y.label === x.label))];
+      it.risks = [...it.risks.filter((risk) => !r.risks.some((check) => check.label === risk.label)), ...r.risks];
       it.checks = [...(it.checks || []), ...r.checks];
       it.needsReview = true; it.reviewReasons = [...(it.reviewReasons || []), ...r.reasons];
     },
@@ -500,7 +506,7 @@ export async function parsePackage(rules: TenderRuleSet, packageName: string, fi
   if (!deadlineIso) warnings.push('没有识别到投标截止时间，分解表的倒排截止日留空');
 
   const parsed = work.map((w) => w.file);
-  const { byCategory, risks, mandatory } = itemStats(items);
+  const { byCategory, risks, mandatory } = itemStats(items, rules.modules);
   const judge: JudgeSummary = outcome ? {
     mode: outcome.source, model: outcome.model, candidates: new Set(candidates.map((x) => x.key)).size, batches: outcome.batches, failedBatches: outcome.failedBatches,
     cached: outcome.cached, unverified: items.filter((i) => i.source === 'rule').length, excluded: excluded.length, needsReview: items.filter((i) => i.needsReview).length, note: outcome.note,
@@ -522,7 +528,7 @@ export async function parsePackage(rules: TenderRuleSet, packageName: string, fi
       risks, byCategory, conflicts: fields.filter((f) => f.status === 'conflict').length,
     },
     warnings, truncated, duplicateFiles: dedupe.skipped,
-    reviewItems: reviewItems.map((i) => ({ id: i.id, name: i.name, category: i.category, owner: i.owner })),
+    reviewItems: reviewItems.map((i) => ({ id: i.id, name: i.name, category: i.moduleId, owner: i.owner })),
   };
 }
 

@@ -86,7 +86,7 @@ r.post('/bids/:id/tender/upload', upload.array('files', 60), (req, res) => {
 // 人工复核：改判 / 确认 / 排除 / 捞回都走这一个接口，只给主管和管理员
 const clauseReviewSchema = z.object({
   isRequirement: z.boolean(),
-  category: z.enum(['technical', 'delivery', 'price', 'commercial', 'deviation']).optional(),
+  category: z.string().trim().min(1).max(80).optional(),
   strength: z.enum(['prohibited', 'mandatory', 'required', 'recommended']).optional(),
   note: z.string().max(300).optional(),
   party: z.enum(['bidder', 'owner', 'other']).optional(),
