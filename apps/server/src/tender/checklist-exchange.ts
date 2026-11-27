@@ -8,7 +8,7 @@ import {
 } from '../../../../packages/contracts/checklist-ops.ts';
 import type { ReviewItem, TenderRuleSet } from '../../../../packages/contracts/tender.ts';
 import { modelStatus } from '../model.ts';
-import { extractFile, extOf } from './extract.ts';
+import { extractFile, extOf, readXlsxRows } from './extract.ts';
 import { defaultModelCall } from './judge.ts';
 import { getRules, getChecklistDraft, ruleSetSchema, saveChecklistDraft } from './rules.ts';
 import { getJob, startJob } from './service.ts';
@@ -99,7 +99,8 @@ export function reconcileChecklistImport<T extends ChecklistDraft>(current: T, i
     const item: ReviewItem = {
       ...fields, id: itemId, moduleId, subcategoryId,
       redLines: redLines.map((line) => {
-        const index = available.findIndex((old) => old.text === line.text);
+        const same = available.findIndex((old) => old.text === line.text && old.level === line.level);
+        const index = same >= 0 ? same : available.findIndex((old) => old.text === line.text);
         if (index >= 0) return { ...available.splice(index, 1)[0]!, level: line.level };
         const created = { ...line, id: nextChecklistId('rl', reserved) };
         reserved.push(created);
@@ -122,11 +123,14 @@ export function reconcileChecklistImport<T extends ChecklistDraft>(current: T, i
     item.enabled = false;
     changes.disabled.push({ itemId: item.id, name: item.name, reason: '导入清单里没有，已停用' });
   }
+  if (draft.items.length > 200) throw new AppError('INVALID_CHECKLIST', '审查清单最多保留 200 项，请减少新增项后重新上传。', 400);
   return { draft, changes };
 }
 
 const columns = ['模块', '子类别', '审查项', '要审什么', '建议主责人', '支持人', '典型所需应答', '红线', '检索词', '启用'];
-const riskLabels = { veto: '否决', high: '高', medium: '中', low: '低' } as const;
+const riskLabels = { veto: '否决', high: '高风险', medium: '中风险', low: '低风险' } as const;
+const riskByLabel = { 否决: 'veto', 高: 'high', 中: 'medium', 低: 'low', 高风险: 'high', 中风险: 'medium', 低风险: 'low' } as const;
+const formatRedLines = (lines: ReviewItem['redLines']) => lines.map((line) => line.text + '｜' + riskLabels[line.level]).join('\n');
 const escapeXml = (value: string) => value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r/g, '&#13;');
 const xmlNs = 'http://schemas.openxmlformats.org/';
@@ -140,7 +144,7 @@ export async function exportChecklist(rules: ChecklistDraft) {
     return [
       module?.name ?? item.moduleId, module?.subcategories.find((sub) => sub.id === item.subcategoryId)?.name ?? '—',
       item.name, item.ask, item.owner ?? '—', item.supporters.join('、') || '—', item.typicalResponses.join('、') || '—',
-      item.redLines.map((line) => riskLabels[line.level] + '：' + line.text).join('\n') || '—', item.terms.join('、') || '—', item.enabled ? '是' : '否',
+      formatRedLines(item.redLines) || '—', item.terms.join('、') || '—', item.enabled ? '是' : '否',
     ];
   })];
   const zip = new JSZip();
@@ -160,13 +164,96 @@ export async function exportChecklist(rules: ChecklistDraft) {
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
+function csvRows(bytes: Buffer) {
+  const rows: string[][] = [[]];
+  const content = bytes.toString('utf8').replace(/^\uFEFF/, '');
+  const cell = /(?:"((?:[^"]|"")*)"|([^",\r\n]*))(,|\r\n|\r|\n|$)/gy;
+  while (cell.lastIndex < content.length) {
+    const match = cell.exec(content);
+    if (!match) return undefined;
+    rows.at(-1)!.push(match[1]?.replace(/""/g, '"') ?? match[2]!);
+    if (match[3] && match[3] !== ',') rows.push([]);
+    else if (match[3] === ',' && cell.lastIndex === content.length) rows.at(-1)!.push('');
+  }
+  return rows;
+}
+
+function parseTemplateRedLines(value: string) {
+  const lines: ImportedItem['redLines'] = [];
+  const pending: string[] = [];
+  for (const line of value.split(/\r?\n/)) {
+    const modern = /^(.*)｜(否决|[高中低](?:风险)?)\s*$/.exec(line);
+    const legacy = /^(否决|[高中低])：(.*)$/.exec(line);
+    if (modern) {
+      const [, text, level] = modern;
+      lines.push({ text: [...pending.splice(0), text].join('\n'), level: riskByLabel[level as keyof typeof riskByLabel] });
+    } else if (legacy && !pending.length) {
+      const [, level, text] = legacy;
+      lines.push({ text: text!, level: riskByLabel[level as keyof typeof riskByLabel] });
+    } else if (line.trim() || pending.length) {
+      pending.push(line);
+    }
+  }
+  if (pending.length) throw new Error('红线缺少等级');
+  return lines;
+}
+
+async function readTemplate(name: string, bytes: Buffer, current: TenderRuleSet) {
+  const ext = extOf(name);
+  if (ext !== 'xlsx' && ext !== 'csv') return undefined;
+  const notes: string[] = [];
+  const sheets = ext === 'xlsx' ? await readXlsxRows(bytes, notes).catch(() => []) : [csvRows(bytes) ?? []];
+  const tables = sheets.map((sheet) => sheet.filter((row) => row.some((cell) => cell.trim())));
+  const matched = tables.filter(([header]) => header && columns.every((column) => header.filter((cell) => cell.trim() === column).length === 1));
+  if (!matched.length) return undefined;
+  if (notes.length) throw new AppError('INVALID_CHECKLIST', '未能完整读取审查清单，请缩小文件后重新上传。', 400);
+  const items: ImportedItem[] = [];
+  for (const [header, ...rows] of matched) {
+    const indexes = new Map(header!.flatMap((label, index) => [[label.trim(), index] as const]));
+    if (items.length + rows.length > 200) throw new AppError('INVALID_CHECKLIST', '每次最多导入 200 个审查项，请减少表格中的审查项后重新上传。', 400);
+    for (const row of rows) {
+      const value = (column: string) => row[indexes.get(column)!] ?? '';
+      const optional = (column: string) => {
+        const text = value(column).trim();
+        return text === '—' ? '' : text;
+      };
+      const moduleName = value('模块');
+      const name = value('审查项');
+      const module = current.modules.find((entry) => checklistNameKey(entry.name) === checklistNameKey(moduleName));
+      const previous = current.items.find((item) => item.moduleId === module?.id && checklistNameKey(item.name) === checklistNameKey(name));
+      const list = (column: string, previousValues?: string[]) => {
+        const text = optional(column);
+        return previousValues?.join('、') === text ? previousValues : text ? text.split('、') : [];
+      };
+      const redLines = optional('红线');
+      const enabled = value('启用').trim();
+      try {
+        if (enabled !== '是' && enabled !== '否') throw new Error('启用需要填写是或否');
+        items.push(importedItem.parse({
+          moduleName, name, subcategoryName: optional('子类别') || undefined, ask: value('要审什么'),
+          owner: optional('建议主责人') || undefined, supporters: list('支持人'),
+          typicalResponses: list('典型所需应答', previous?.typicalResponses), terms: list('检索词', previous?.terms),
+          redLines: previous && formatRedLines(previous.redLines) === redLines ? previous.redLines : parseTemplateRedLines(redLines),
+          enabled: enabled === '是',
+        }));
+      } catch {
+        throw new AppError('INVALID_CHECKLIST', '无法读取审查项「' + (name.trim() || '未填写名称') + '」，请核对模块、角色、红线等级和启用状态后重新上传。', 400);
+      }
+    }
+  }
+  if (!items.length) throw new AppError('INVALID_CHECKLIST', '模板中没有审查项，请填写后重新上传。', 400);
+  return items;
+}
+
 export async function importChecklist(name: string, bytes: Buffer, current: TenderRuleSet, model: ModelCall | null) {
+  const template = await readTemplate(name, bytes, current);
+  if (template) return reconcileChecklistImport(current, template);
+  if (!model) throw new AppError('MODEL_UNAVAILABLE', '这种格式需要配置模型才能导入。可以先导出 Excel 模板，按模板填好再导入。', 503);
   const [file] = await extractFile({ name, path: name, bytes }, 1000, 1);
   const source = file?.pages.map((page) => page.text).join('\n\n').trim() ?? '';
   if (file?.status !== 'ok' || !source || file.note?.includes('只读了开头') || source.length > 60000) {
     throw new AppError('INVALID_CHECKLIST', '未能完整读取审查清单，请检查文件内容或缩小文件后重新上传。', 400);
   }
-  if (!model) throw new AppError('MODEL_UNAVAILABLE', '规则助理暂不可用，请稍后再导入，或直接编辑审查清单。', 503);
   let items: ImportedItem[];
   try {
     const raw = await model(
@@ -178,11 +265,6 @@ export async function importChecklist(name: string, bytes: Buffer, current: Tend
     items = z.object({ items: z.array(importedItem).min(1).max(1000) }).parse(parseReply(raw)).items;
   } catch {
     throw new AppError('INVALID_CHECKLIST', '未能整理出审查项，请确认文件里的模块、审查项和审查内容清晰可读。', 400);
-  }
-  const rows = source.split('\n').map((row) => row.trim()).filter(Boolean);
-  const firstHeader = rows[1] === columns.join(' | ');
-  if (extOf(name) === 'xlsx' && file.pages.length === 1 && firstHeader && rows.length - 2 !== items.length) {
-    throw new AppError('INVALID_CHECKLIST', '导入结果没有覆盖表格中的全部审查项，请检查文件或拆分后重试。', 400);
   }
   return reconcileChecklistImport(current, items);
 }

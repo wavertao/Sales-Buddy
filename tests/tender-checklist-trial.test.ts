@@ -51,7 +51,9 @@ test('历史重大条款即使没命中检索词也纳入试跑，模型只收�
     assert.deepEqual(items, [item]);
     return { verdicts: new Map(), source: 'model', model: 'fake', batches: 1, failedBatches: 0, cached: 0 };
   }, async (_system, input) => {
-    assert.equal(JSON.parse(input).differences[0].excerpt.length, 60);
+    const excerpt = JSON.parse(input).differences[0].excerpt;
+    assert.ok(excerpt.length <= 60);
+    assert.match(excerpt, /…$/);
     assert.equal(input.includes(text), false);
     return JSON.stringify({ reasons: [{ clauseKey: 'veto', reason: '当前检索词没有覆盖长期服务承诺' }],
       suggestion: { text: '补充长期服务承诺', terms: ['长期服务承诺'] } });
@@ -59,6 +61,19 @@ test('历史重大条款即使没命中检索词也纳入试跑，模型只收�
   assert.equal(report.passed, false);
   assert.equal(report.bids[0].rows[0].reason, '当前检索词没有覆盖长期服务承诺');
   assert.deepEqual(report.suggestions[0].ops, [{ op: 'setTerms', itemId: item.id, terms: ['质保', '长期服务承诺'] }]);
+});
+
+test('试跑保留原页码，长文件名缩写，有中文摘要时优先显示，英文按词截断', async () => {
+  const text = 'The system supplier shall maintain performance under conditions listed below.';
+  const source = { ...clause('words', text), fileName: '250730120758160MW_BESS_RFP_Volume_I.pdf', page: 18 };
+  const report = await compareItemTrial(item, { ...getRules(), items: [item] }, [{ bid, clauses: [
+    { source, gold: 'high', marked: false },
+    { source: { ...source, clauseKey: 'summary', summary: '供货方须维持系统性能。' }, gold: 'high', marked: false },
+  ] }], progress);
+  assert.deepEqual(report.bids[0]?.rows.map(({ ref, excerpt, fileId, page }) => ({ ref, excerpt, fileId, page })), [
+    { ref: '250730120758160MW_BE… 第 18 页', excerpt: 'The system supplier shall maintain performance under…', fileId: 'r1:f1', page: 18 },
+    { ref: '250730120758160MW_BE… 第 18 页', excerpt: '供货方须维持系统性能。', fileId: 'r1:f1', page: 18 },
+  ]);
 });
 
 test('未配置模型时，命中检索词的历史高风险条款会明确显示等级差异', async () => {

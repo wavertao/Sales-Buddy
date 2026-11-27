@@ -92,24 +92,45 @@ test('导出标准表格并保留禁用状态、否决红线和文本格式', as
   assert.ok(archive.file('[Content_Types].xml'));
   assert.ok(archive.file('xl/_rels/workbook.xml.rels'));
   const sheet = await archive.file('xl/worksheets/sheet1.xml')!.async('string');
-  assert.match(sheet, /否决：a &lt; b &amp; c/);
+  assert.match(sheet, /a &lt; b &amp; c｜否决/);
   assert.match(sheet, /=1\+2<\/t>/);
   assert.match(sheet, /否<\/t>/);
 });
 
-test('导出的清单能由现有提取器读回，表格结果不全时拒绝导入', async () => {
-  const draft = applyOps(seed, [...setup, { op: 'addItem', item: { ...warranty, name: '运维' } }]).next as TenderRuleSet;
+test('标准模板按表头导入，不调用模型，保留原清单和编号', async () => {
+  const draft = applyOps(seed, [...setup, {
+    op: 'updateItem', itemId, patch: { ask: '核对"质保", 确认\n保留换行', terms: ['A、B'] },
+  }, { op: 'addRedLine', itemId, text: '第一行\n第二行', level: 'high' }]).next as TenderRuleSet;
   const workbook = await exportChecklist(draft);
-  await assert.rejects(importChecklist('清单.xlsx', workbook, draft, async (_system, payload) => {
-    assert.match(payload, /售后 \| 服务 \| 质保/);
-    assert.match(payload, /售后 \| 服务 \| 运维/);
-    return JSON.stringify({ items: [{ moduleName: '售后', name: '质保' }] });
-  }), /没有覆盖表格/);
+  const csv = '\uFEFF' + [
+    ['模块', '子类别', '审查项', '要审什么', '红线', '检索词', '建议主责人', '支持人', '典型所需应答', '启用'],
+    ['售后', '服务', '质保', draft.items[0]!.ask, '第一行\n第二行｜高风险', 'A、B', '', '', '', '是'],
+  ].map((row) => row.map((cell) => '"' + cell.replace(/"/g, '""') + '"').join(',')).join('\r\n');
+  for (const [name, bytes] of [['清单.xlsx', workbook], ['清单.csv', Buffer.from(csv)]] as const) {
+    const result = await importChecklist(name, bytes, draft, null);
+    assert.deepEqual(result.changes, { added: [], updated: [], disabled: [] });
+    assert.deepEqual(result.draft.items.map((item) => item.id), [itemId]);
+    assert.deepEqual(result.draft.items[0]?.redLines, draft.items[0]?.redLines);
+  }
+  const edited = await JSZip.loadAsync(workbook);
+  const sheetPath = 'xl/worksheets/sheet1.xml';
+  const xml = await edited.file(sheetPath)!.async('string');
+  edited.file(sheetPath, xml
+    .replace(/<c r="D2".*?<\/c>/s, '<c r="D2" t="s"><v>0</v></c>')
+    .replace(/<c r="E2".*?<\/c>/s, '')
+    .replace(/<c r="H2".*?<\/c>/s, '<c r="H2" t="s"><v>1</v></c>'));
+  edited.file('xl/sharedStrings.xml', '<sst><si><r><t>确认第一行\n</t></r><r><t>也保留第二行</t></r></si><si><t>高：太短</t></si></sst>');
+  const changed = await importChecklist('编辑后清单.xlsx', await edited.generateAsync({ type: 'nodebuffer' }), draft, null);
+  assert.equal(changed.draft.items[0]?.id, itemId);
+  assert.equal(changed.draft.items[0]?.ask, '确认第一行\n也保留第二行');
+  assert.deepEqual(changed.draft.items[0]?.redLines.map(({ text, level }) => ({ text, level })), [{ text: '太短', level: 'high' }]);
+  await assert.rejects(importChecklist('清单.txt', Buffer.from('售后：质保，检查年限'), draft, null),
+    /这种格式需要配置模型才能导入。可以先导出 Excel 模板，按模板填好再导入。/);
   await assert.rejects(importChecklist('清单.txt', Buffer.from('售后：质保，检查年限'), draft,
     async () => JSON.stringify({ items: [] })), /未能整理出审查项/);
 });
 
-test('仅上传人可以读取导入结果，改动说明为中文字符串', async (t) => {
+test('从真实下载接口取 Excel，未配置模型也能暂存且仅上传人可读取结果', async (t) => {
   const app = express();
   app.use((req, res, next) => {
     const id = req.get('x-test-user') ?? 'uploader';
@@ -117,9 +138,7 @@ test('仅上传人可以读取导入结果，改动说明为中文字符串', as
     next();
   });
   const exchange = express.Router();
-  registerChecklistExchangeRoutes(exchange, (res) => res.locals.user, () => async () => JSON.stringify({
-    items: [{ moduleName: '质量', name: '抽检要求', ask: '检查抽检比例' }],
-  }));
+  registerChecklistExchangeRoutes(exchange, (res) => res.locals.user, () => null);
   app.use(exchange);
   app.use(tenderRoutes);
   const handleError: ErrorRequestHandler = (error, _req, res, _next) => {
@@ -132,8 +151,12 @@ test('仅上传人可以读取导入结果，改动说明为中文字符串', as
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
   const base = 'http://127.0.0.1:' + address.port + '/tender';
+  const { getRules } = await import('../apps/server/src/tender/rules.ts');
+  const expectedIds = getRules().items.map((item) => item.id);
+  const download = await fetch(base + '/rules/checklist.xlsx');
+  assert.equal(download.status, 200);
   const body = new FormData();
-  body.set('file', new Blob(['售后：质保']), 'review.txt');
+  body.set('file', await download.blob(), 'review.xlsx');
   body.set('draftRev', '0');
   const upload = await fetch(base + '/rules/checklist/import', { method: 'POST', body });
   assert.equal(upload.status, 200);
@@ -154,9 +177,8 @@ test('仅上传人可以读取导入结果，改动说明为中文字符串', as
   const result = await completed.json() as { draftRev: number; draft: TenderRuleSet; changes: string[] };
   assert.equal(result.draftRev, 1);
   assert.equal(result.draftRev, getChecklistDraft().draftRev);
-  assert.ok(result.draft.items.some((item) => item.name === '抽检要求'));
-  assert.ok(result.changes.includes('新增：抽检要求'));
-  assert.ok(result.changes.some((change) => change.startsWith('导入清单里没有，已停用：')));
+  assert.deepEqual(result.draft.items.map((item) => item.id), expectedIds);
+  assert.ok(result.changes.every((change) => change.startsWith('更新：')));
   for (const url of [jobUrl, resultUrl]) {
     const stranger = await fetch(url, { headers: { 'x-test-user': 'another-manager' } });
     assert.equal(stranger.status, 404);

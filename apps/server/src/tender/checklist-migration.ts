@@ -74,8 +74,18 @@ const responses: Record<string, string[]> = {
 const supporter: Record<string, TeamRole> = { technical: 'QA', delivery: 'SC', price: 'BSD', commercial: 'PM', quality: 'SC', aftersales: 'PM' };
 const level = { prohibited: 'veto', high: 'high', review: 'medium' } as const;
 const comparators = { '>': '超过', '>=': '达到或超过', '<': '低于', '<=': '不超过' };
+export function legacyCheckText({ field, op, value, unit }: ProgramCheck): string {
+  return op === 'missing' ? `没有写明${field}` : `${field}${comparators[op]}${value}${unit ?? ''}`;
+}
+
 function oldCheck({ id, field, op, unit, value, result }: ProgramCheck): RedLine {
-  const text = op === 'missing' ? `没有写明${field}` : `${field}${comparators[op]}${value}${unit ?? ''}`;
+  const suffix = field.match(/[(（]([^()（）]+)[)）]$/)?.[1];
+  const ratioBase = unit === '%' ? suffix?.match(/^占(.+?)\s*%$/)?.[1] : undefined;
+  const label = suffix && (suffix === unit || ratioBase) ? field.slice(0, -(suffix.length + 2)) : field;
+  const amount = value + (unit === '%' ? '%' : unit ? ' ' + unit : '');
+  const text = op === 'missing'
+    ? `没有写明${label}${ratioBase ? '占' + ratioBase + '的比例' : ''}`
+    : `${label}${comparators[op]}${ratioBase ?? ''} ${amount}`;
   return { id, text, level: level[result], compiledText: text, compiled: { mode: 'check', field, op, unit, value } };
 }
 

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { db, get, list, now, put } from '../db.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
@@ -6,7 +7,7 @@ import type { ChecklistModule, OwnerRule, ReviewItem, TenderRuleSet, TrialReport
 import { DEFAULT_RULES } from './default-rules.ts';
 import { DEFAULT_GUARDS, LEGACY_DEFAULT_ITEMS } from './default-checklist.ts';
 import { DEFAULT_LOCKED, type ModelCall } from './judge.ts';
-import { defaultModules, upgradeChecklist, type LegacyItem } from './checklist-migration.ts';
+import { defaultModules, legacyCheckText, upgradeChecklist, type LegacyItem } from './checklist-migration.ts';
 import { checklistItemHash, compileChecklistItem, compiledRedLineSchema, riskLevelSchema } from './checklist-redlines.ts';
 
 /** 规则存储：documents 表 tender_rules/active 存当前版本，tender_rules_history/v{n} 留每次保存的快照。 */
@@ -105,9 +106,33 @@ function seedDefault(): TenderRuleSet {
   return structuredClone({ ...DEFAULT_RULES, guards: DEFAULT_GUARDS, version: 1, updatedAt: now(), updatedBy: '系统默认' });
 }
 
+const defaultChecks = new Map(LEGACY_DEFAULT_ITEMS.map((item) => [item.id, new Map(item.checks.map((check) => [check.id, legacyCheckText(check)]))]));
+const defaultItems = new Map(DEFAULT_RULES.items.map((item) => [item.id, item]));
+function refreshDefaultRedLineText(rules: TenderRuleSet, baseline: TenderRuleSet = rules): TenderRuleSet {
+  const baselineItems = new Map(baseline.items.map((item) => [item.id, item]));
+  return { ...rules, items: rules.items.map((item) => {
+    const previous = baselineItems.get(item.id);
+    const defaults = defaultItems.get(item.id);
+    if (!previous || !defaults) return item;
+    return { ...item, redLines: item.redLines.map((line) => {
+      const oldText = defaultChecks.get(item.id)?.get(line.id);
+      const factory = defaults.redLines.find((entry) => entry.id === line.id);
+      const original = previous.redLines.find((entry) => entry.id === line.id);
+      if (!oldText || !factory?.compiled || !original || line.text !== oldText || line.compiledText !== oldText ||
+        original.text !== oldText || original.compiledText !== oldText || original.level !== factory.level) return line;
+      const compiled = JSON.parse(JSON.stringify(factory.compiled));
+      if (!isDeepStrictEqual(original.compiled, compiled) || !isDeepStrictEqual(line.compiled, compiled)) return line;
+      return { ...line, text: factory.text, compiledText: factory.text };
+    }) };
+  }) };
+}
+
 export function getRules(): TenderRuleSet {
   const cur = get<StoredRules>('tender_rules', ACTIVE);
-  if (cur) return upgrade(cur);
+  if (cur) {
+    const rules = upgrade(cur);
+    return cur.version === 1 && cur.updatedBy === '系统默认' ? refreshDefaultRedLineText(rules) : rules;
+  }
   const seeded = seedDefault();
   writeVersion(seeded);
   return seeded;
@@ -115,7 +140,11 @@ export function getRules(): TenderRuleSet {
 
 type DraftState = { draft: TenderRuleSet | null; draftRev: number };
 export function getChecklistDraft(): DraftState {
-  return get<DraftState>('tender_rules', 'draft') ?? { draft: null, draftRev: 0 };
+  const state = get<DraftState>('tender_rules', 'draft') ?? { draft: null, draftRev: 0 };
+  if (!state.draft) return state;
+  const active = get<StoredRules>('tender_rules', ACTIVE);
+  if (active?.updatedBy !== '系统默认' || active.version !== 1 || state.draft.version !== active.version) return state;
+  return { ...state, draft: refreshDefaultRedLineText(state.draft, upgrade(active)) };
 }
 export function checklistTrialSummaries() {
   return Object.fromEntries(list<TrialReport>('tender_item_trials').map(({ itemId, itemHash, passed, at }) => [itemId, { itemHash, passed, at }]));

@@ -52,6 +52,7 @@ async function pdfPages(bytes: Uint8Array, maxPages: number): Promise<{ pages: E
 }
 
 const xml = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '', textNodeName: '#text' });
+const tableXml = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '', textNodeName: '#text', parseTagValue: false, trimValues: false, htmlEntities: true });
 const arr = <T>(v: T | T[] | undefined): T[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
 function textOf(node: unknown): string {
   if (node == null) return '';
@@ -92,10 +93,11 @@ const SHEET_XML_CAP = 1_000_000;
 const HAS_WORDS = /[A-Za-z一-龥]/;
 
 /** xlsx：每张表一页，每行「A | B | C」。共享字符串与内联字符串都处理；纯数字行跳过，超大表只读开头。 */
-async function xlsxPages(bytes: Uint8Array, notes: string[] = []): Promise<ExtractedPage[]> {
+async function xlsxPages(bytes: Uint8Array, notes: string[] = [], tables?: string[][][]): Promise<ExtractedPage[]> {
+  const parser = tables ? tableXml : xml;
   const zip = await JSZip.loadAsync(bytes);
   const sstXml = await zip.file('xl/sharedStrings.xml')?.async('string');
-  const sst = sstXml ? arr((xml.parse(sstXml).sst?.si) as unknown[]).map(textOf) : [];
+  const sst = sstXml ? arr((parser.parse(sstXml).sst?.si) as unknown[]).map(textOf) : [];
   const wbXml = await zip.file('xl/workbook.xml')?.async('string');
   const sheetNames = wbXml ? arr(xml.parse(wbXml).workbook?.sheets?.sheet as { name: string }[]).map((s) => s.name) : [];
   const sheetFiles = Object.keys(zip.files).filter((f) => /^xl\/worksheets\/sheet\d+\.xml$/.test(f))
@@ -109,15 +111,28 @@ async function xlsxPages(bytes: Uint8Array, notes: string[] = []): Promise<Extra
       const cut = raw.lastIndexOf('</row>', SHEET_XML_CAP);
       if (cut > 0) { raw = raw.slice(0, cut + 6) + '</sheetData></worksheet>'; notes.push(`工作表「${name}」过大（多为原始数据），只读了开头部分`); }
     }
-    const doc = xml.parse(raw);
+    const doc = parser.parse(raw);
     const rows = arr(doc.worksheet?.sheetData?.row as Record<string, unknown>[]);
+    const readCell = (c: Record<string, unknown>) => {
+      if (c.t === 's') return sst[Number(textOf(c.v))] ?? '';
+      if (c.t === 'inlineStr') return textOf(c.is);
+      return textOf(c.v);
+    };
+    if (tables) {
+      tables.push(rows.map((row) => {
+        const cells: string[] = [];
+        for (const cell of arr(row.c as Record<string, unknown>[])) {
+          const letters = String(cell.r ?? '').match(/^([A-Z]+)\d+$/)?.[1];
+          const index = letters ? Array.from(letters).reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1 : cells.length;
+          if (index < 16384) cells[index] = readCell(cell);
+        }
+        return cells;
+      }));
+      continue;
+    }
     const lines: string[] = [`【${name}】`];
     for (const row of rows) {
-      const cells = arr(row.c as Record<string, unknown>[]).map((c) => {
-        if (c.t === 's') return sst[Number(textOf(c.v))] ?? '';
-        if (c.t === 'inlineStr') return textOf(c.is);
-        return textOf(c.v);
-      }).map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+      const cells = arr(row.c as Record<string, unknown>[]).map(readCell).map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
       if (!cells.length) continue;
       const line = cells.join(' | ');
       if (HAS_WORDS.test(line)) lines.push(line); else numericRows++;
@@ -126,6 +141,12 @@ async function xlsxPages(bytes: Uint8Array, notes: string[] = []): Promise<Extra
   }
   if (numericRows > 200) notes.push(`跳过 ${numericRows} 行纯数字数据`);
   return pages;
+}
+
+export async function readXlsxRows(bytes: Uint8Array, notes: string[]) {
+  const tables: string[][][] = [];
+  await xlsxPages(bytes, notes, tables);
+  return tables;
 }
 
 /**
