@@ -74,7 +74,25 @@ const differenceSchema = z.object({
 function reference(source: HistoricalClause['source']) {
   const number = source.text.match(/^\s*(?:第\s*[\d一二三四五六七八九十]+\s*条|\d+(?:\.\d+)+[A-Za-z]?(?=[\s、：:]))/)?.[0]?.trim();
   if (number) return number.startsWith('第') ? number : `第 ${number} 条`;
-  return `${source.fileName} 第 ${source.page} 页`;
+  const chars = Array.from(source.fileName);
+  const name = chars.length > 24 ? chars.slice(0, 20).join('') + '…' : source.fileName;
+  return `${name} 第 ${source.page} 页`;
+}
+
+const words = new Intl.Segmenter(undefined, { granularity: 'word' });
+function clauseExcerpt(source: HistoricalClause['source'], currentSummary?: string) {
+  const history = 'summary' in source ? source.summary?.trim() : undefined;
+  const summary = [history, currentSummary?.trim()].find((text) => text && /\p{Script=Han}/u.test(text));
+  const text = (summary ?? source.text).replace(/\s+/g, ' ').trim();
+  if (Array.from(text).length <= 60) return text;
+  let preview = '';
+  let length = 0;
+  for (const { segment } of words.segment(text)) {
+    length += Array.from(segment).length;
+    if (length > 59) break;
+    preview += segment;
+  }
+  return preview.trimEnd() + '…';
 }
 
 export async function compareItemTrial(item: ReviewItem, published: TenderRuleSet, pools: Pool[], onProgress: (p: TenderProgress) => void, judge?: JudgeRunner, explain?: ModelCall): Promise<TrialReport> {
@@ -122,7 +140,7 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
       const reason = kind === 'missing' ? (!item.enabled ? '这个审查项已停用' : !hit ? '这条没有命中任何检索词' : '这次判断认为条款不归这个审查项')
         : kind === 'extra' ? '这次判断条款归这个审查项，历史记录没有归入'
         : kind === 'wrong' ? (verdict ? '这次判出的风险等级和历史不同' : '这条没有经过模型判断，暂按检索词判断，风险等级与历史不同') : undefined;
-      rows.push({ kind, clauseKey: source.clauseKey!, ref: reference(source), excerpt: Array.from(source.text.replace(/\s+/g, ' ').trim()).slice(0, 60).join(''), fileId: `${bid.runId}:${source.fileId}`, page: source.page, gold, now: current, reason });
+      rows.push({ kind, clauseKey: source.clauseKey!, ref: reference(source), excerpt: clauseExcerpt(source, verdict?.summary), fileId: `${bid.runId}:${source.fileId}`, page: source.page, gold, now: current, reason });
     }
     const diffs = rows.filter((row) => row.kind !== 'same');
     if (mode === 'compare' && diffs.length && explain) {

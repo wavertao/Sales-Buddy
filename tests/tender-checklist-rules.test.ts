@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ReviewItem } from '../packages/contracts/tender.ts';
+import type { ReviewItem, TenderRuleSet } from '../packages/contracts/tender.ts';
 import type { User } from '../packages/contracts/index.ts';
 
 process.env.DATABASE_PATH = join(mkdtempSync(join(tmpdir(), 'tender-checklist-rules-')), 'test.sqlite');
@@ -36,8 +36,59 @@ test('旧规则和历史快照读取时迁移，原文档保持不动，恢复�
   assert.deepEqual(migrated.items.map((i) => i.id), [...legacy.items.filter((i) => i.id !== 'ri-deviation').map((i) => i.id), 'ri-qms']);
   assert.equal(migrated.items.find((i) => i.id === 'ri-warranty')?.moduleId, 'aftersales');
   assert.ok(migrated.items.flatMap((i) => i.redLines).some((line) => line.level === 'veto'));
+  const redLines = migrated.items.flatMap((item) => item.redLines);
+  for (const [id, text, compiled] of [
+    ['ck-perf-years', '保证年限超过 15 年', { mode: 'check', field: '保证年限（年）', op: '>', unit: '年', value: 15 }],
+    ['ck-rte', '要求往返效率超过 90%', { mode: 'check', field: '要求往返效率（%）', op: '>', unit: '%', value: 90 }],
+    ['ck-perf-sec', '履约保函比例超过合同价 10%', { mode: 'check', field: '履约保函比例（占合同价 %）', op: '>', unit: '%', value: 10 }],
+  ] as const) {
+    const redLine = redLines.find((line) => line.id === id);
+    assert.equal(redLine?.text, text);
+    assert.equal(redLine?.compiledText, text);
+    assert.deepEqual(redLine?.compiled, compiled);
+  }
   assert.ok(migrated.items.every((i) => i.typicalResponses.length >= 2));
   assert.equal(resetRules(admin).modules[0].defaults.dueOffsetDays, 7);
+});
+
+test('读取已存的旧出厂规则和同一版草稿时只修正未改的红线文案', () => {
+  const saved: TenderRuleSet = structuredClone({ ...DEFAULT_RULES, version: 1, updatedAt: '', updatedBy: '系统默认' });
+  const redLine = (rules: TenderRuleSet, id: string) => rules.items.flatMap((item) => item.redLines).find((line) => line.id === id)!;
+  const setText = (id: string, text: string) => Object.assign(redLine(saved, id), { text, compiledText: text });
+  setText('ck-perf-years', '保证年限（年）超过15年');
+  setText('ck-rte', '要求往返效率（%）超过90%');
+  setText('ck-delivery', '交货期（周）低于26周');
+  const draft = structuredClone(saved);
+  redLine(draft, 'ck-rte').text = '人工调整的效率描述';
+  redLine(draft, 'ck-delivery').compiled = { mode: 'judge' };
+  const activeBefore = get('tender_rules', 'active');
+  const draftBefore = get('tender_rules', 'draft');
+  const historyBefore = get('tender_rules_history', 'v7');
+  try {
+    put('tender_rules', 'active', saved);
+    put('tender_rules_history', 'v7', { ...saved, version: 7 });
+    put('tender_rules', 'draft', { draft, draftRev: 9 });
+    const current = getRules();
+    const shared = getChecklistDraft();
+    assert.equal(shared.draftRev, 9);
+    for (const rules of [current, shared.draft!]) {
+      assert.equal(redLine(rules, 'ck-perf-years').text, '保证年限超过 15 年');
+      assert.equal(redLine(rules, 'ck-perf-years').compiledText, '保证年限超过 15 年');
+      assert.deepEqual(redLine(rules, 'ck-perf-years').compiled, redLine(saved, 'ck-perf-years').compiled);
+    }
+    assert.equal(redLine(shared.draft!, 'ck-rte').text, '人工调整的效率描述');
+    assert.equal(redLine(shared.draft!, 'ck-delivery').text, '交货期（周）低于26周');
+    assert.equal(redLine(ruleSnapshot(7)!, 'ck-perf-years').text, '保证年限（年）超过15年');
+    assert.deepEqual(get('tender_rules', 'active'), JSON.parse(JSON.stringify(saved)));
+    assert.deepEqual(get('tender_rules', 'draft'), JSON.parse(JSON.stringify({ draft, draftRev: 9 })));
+    put('tender_rules', 'active', { ...saved, updatedBy: '已发布的自定义规则' });
+    assert.equal(redLine(getRules(), 'ck-perf-years').text, '保证年限（年）超过15年');
+    assert.equal(redLine(getChecklistDraft().draft!, 'ck-perf-years').text, '保证年限（年）超过15年');
+  } finally {
+    put('tender_rules', 'active', activeBefore);
+    put('tender_rules', 'draft', draftBefore ?? { draft: null, draftRev: 0 });
+    put('tender_rules_history', 'v7', historyBefore);
+  }
 });
 
 test('保存红线不接受传入的执行方式，数值由程序比较，其他红线按模型命中编号落风险', async () => {
