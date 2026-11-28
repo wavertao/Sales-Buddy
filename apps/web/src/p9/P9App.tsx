@@ -5,7 +5,7 @@ import * as D from './demo';
 import type { Api } from './live';
 import { P9Provider, useP9 } from './store';
 import { DetailHeader, Dock, Sidebar } from './shell';
-import { Toast } from './ui';
+import { Btn, Toast } from './ui';
 import { BidList, EntryModals, OppBids } from './screens/list';
 import { Cockpit } from './screens/cockpit';
 import { AdvanceModal, Basic, RollbackModal, RoundModal, Strategy } from './screens/basic';
@@ -15,7 +15,7 @@ import { Files, Meetings } from './screens/meetings';
 import { ClarCommentModal, CommentModal, CompleteModal, Todos } from './screens/todos';
 import { Bafo, Review, Submit } from './screens/submit';
 import { Mobile } from './screens/mobile';
-import { Clock3, Sparkles } from 'lucide-react';
+import { AlertTriangle, Clock3, Inbox, LoaderCircle, RefreshCw, Sparkles } from 'lucide-react';
 
 function Detail() {
   const { tab, modal, meetingId, dockOpen, setDockOpen } = useP9();
@@ -49,8 +49,20 @@ function Detail() {
   );
 }
 
+/** 读取中、读取失败、没有可查看的投标：都不显示演示数据 */
+function ListStatus() {
+  const { listState, listError, reloadList, exit } = useP9();
+  const box = (icon: React.ReactNode, title: string, text: string, actions: React.ReactNode) => (
+    <div className="p9-root"><div className="p9-status-page"><div className="p9-status-card">{icon}<b>{title}</b><p>{text}</p><div className="p9-status-actions">{actions}</div></div></div></div>
+  );
+  if (listState === 'loading') return box(<LoaderCircle size={22} className="spin" />, '正在读取投标…', '', null);
+  if (listState === 'error') return box(<AlertTriangle size={22} />, '投标列表读取失败', listError, <><Btn kind="primary" icon={RefreshCw} onClick={reloadList}>重试</Btn><Btn onClick={() => exit('advisor')}>返回工作空间</Btn></>);
+  return box(<Inbox size={22} />, '你还没有可查看的投标', '投标按客户和团队授权可见。需要参与某个投标，请联系投标负责人或主管把你加入投标团队。', <Btn onClick={() => exit('advisor')}>返回工作空间</Btn>);
+}
+
 function Router() {
-  const { view, toast } = useP9();
+  const { view, toast, listState, bids } = useP9();
+  if (listState !== 'ready' || !bids.length) return <ListStatus />;
   return (
     <div className="p9-root">
       {view === 'list' && <BidList />}

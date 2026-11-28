@@ -1,5 +1,6 @@
 // P9 页面状态：路由（列表 / 商机 / 详情 / 移动端）、当前投标、可编辑数据与动作。
-// 动作先更新本地状态（界面立即响应），后端接通时再调用对应接口；接口失败给出提示但不回滚演示数据。
+// 投标列表只来自后端：读不到时显示读取失败，没有可查看的投标时显示空态，不再用设计稿演示数据顶替。
+// 动作先更新本地状态（界面立即响应），再调用对应接口；接口失败给出提示。
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import * as D from './demo';
 import type { Api, LiveBundle } from './live';
@@ -15,6 +16,7 @@ export type Modal = null | { kind: 'create' } | { kind: 'created'; number: strin
 
 export interface P9State {
   api: Api; user: any; online: boolean; today: string | null;
+  listState: 'loading' | 'ready' | 'error'; listError: string; reloadList: () => void;
   view: View; setView: (v: View) => void;
   tab: Tab; setTab: (t: Tab) => void;
   bids: D.BidRow[]; bid: D.BidRow; openBid: (id: string, tab?: Tab) => void;
@@ -50,8 +52,12 @@ export const useP9 = () => {
 export function P9Provider({ api, user, onExit, children }: { api: Api; user: any; onExit: (page: string) => void; children: React.ReactNode }) {
   const [view, setView] = useState<View>('list');
   const [tab, setTabRaw] = useState<Tab>('cockpit');
-  const [bids, setBids] = useState<D.BidRow[]>(D.BIDS);
-  const [bidId, setBidId] = useState(D.BIDS[0].id);
+  const [bids, setBids] = useState<D.BidRow[]>([]);
+  const [bidId, setBidId] = useState('');
+  const [listState, setListState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [listError, setListError] = useState('');
+  const [listGen, setListGen] = useState(0);
+  const reloadList = useCallback(() => setListGen((n) => n + 1), []);
   const [online, setOnline] = useState(false);
   const [today, setToday] = useState<string | null>(null);
   const [live, setLive] = useState<LiveBundle | null>(null);
@@ -82,16 +88,17 @@ export function P9Provider({ api, user, onExit, children }: { api: Api; user: an
 
   useEffect(() => {
     let alive = true;
+    setListState('loading');
     void loadList(api, user?.id).then(r => {
-      if (!alive || !r || !r.rows.length) return;
+      if (!alive) return;
+      if (!r) { setOnline(false); setListError('读取投标列表失败，请确认后端服务已启动'); setListState('error'); return; }
       setOnline(true); setToday(r.today);
-      // 后端没有的设计稿行（同客户其它投标）保留，后端有的以接口为准
-      setBids(prev => [...r.rows, ...prev.filter(p => !r.rows.some(x => x.number === p.number))]);
-      const main = r.rows.find(x => x.number === D.BIDS[0].number) || r.rows[0];
-      setBidId(main.id);
+      setBids(r.rows);
+      setBidId((cur) => (r.rows.some((x) => x.id === cur) ? cur : r.rows[0]?.id || ''));
+      setListState('ready');
     });
     return () => { alive = false; };
-  }, [api, user?.id]);
+  }, [api, user?.id, listGen]);
 
   useEffect(() => {
     if (!online) return;
@@ -107,7 +114,8 @@ export function P9Provider({ api, user, onExit, children }: { api: Api; user: an
     return () => { alive = false; };
   }, [api, bidId, online, user?.id]);
 
-  const bid = bids.find(b => b.id === bidId) || bids[0];
+  // 没有投标时 Router 只显示空态，不会渲染用到 bid 的页面
+  const bid = (bids.find(b => b.id === bidId) || bids[0]) as D.BidRow;
   const setTab = useCallback((t: Tab) => { setTabRaw(t); setMeetingId(null); setTodoId(null); setClarIdRaw(null); }, []);
   const openBid = useCallback((id: string, t: Tab = 'cockpit') => {
     setBidId(id); setView('detail'); setTabRaw(t); setMeetingId(null); setTodoId(null);
@@ -195,9 +203,9 @@ export function P9Provider({ api, user, onExit, children }: { api: Api; user: an
   }, [call, today, user?.name]);
 
   const value = useMemo<P9State>(() => ({
-    api, user, online, today, view, setView, tab, setTab, bids, bid, openBid, live, node, advanceNode, rollbackNode, rounds, advanceRound, rollbackRound, deleteComment, clarComments, commentClar, deleteClarComment, clarId, setClarId: setClarIdRaw, answerClar,
+    api, user, online, today, listState, listError, reloadList, view, setView, tab, setTab, bids, bid, openBid, live, node, advanceNode, rollbackNode, rounds, advanceRound, rollbackRound, deleteComment, clarComments, commentClar, deleteClarComment, clarId, setClarId: setClarIdRaw, answerClar,
     atb, setAtbField, todos, completeTodo, commentTodo, reopenTodo, clars, plan, setPlan, docsState, setDocsState,
     meetingId, setMeetingId, todoId, setTodoId, modal, setModal, createBid, toast, notify, call, exit: onExit, dockOpen, setDockOpen,
-  }), [api, user, online, today, view, tab, setTab, bids, bid, openBid, live, node, advanceNode, rollbackNode, rounds, advanceRound, rollbackRound, deleteComment, clarComments, commentClar, deleteClarComment, clarId, answerClar, atb, setAtbField, todos, completeTodo, commentTodo, reopenTodo, clars, plan, docsState, meetingId, todoId, modal, createBid, toast, notify, call, onExit, dockOpen]);
+  }), [api, user, online, today, listState, listError, reloadList, view, tab, setTab, bids, bid, openBid, live, node, advanceNode, rollbackNode, rounds, advanceRound, rollbackRound, deleteComment, clarComments, commentClar, deleteClarComment, clarId, answerClar, atb, setAtbField, todos, completeTodo, commentTodo, reopenTodo, clars, plan, docsState, meetingId, todoId, modal, createBid, toast, notify, call, onExit, dockOpen]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

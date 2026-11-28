@@ -925,3 +925,11 @@ button.m9-round { color: var(--text); }
 
 .p9-file-link { border: 0; padding: 0; background: none; color: var(--primary, #1D4ED8); cursor: pointer; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .p9-file-link:hover { text-decoration: underline; }
+
+/* 投标列表读取中 / 读取失败 / 没有可查看的投标 */
+.p9-status-page { min-height: calc(100vh - 120px); display: flex; align-items: center; justify-content: center; padding: 40px; }
+.p9-status-card { width: 420px; background: #fff; border: 1px solid #E8E8F0; border-radius: 12px; padding: 28px 28px 24px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; color: #8E8EA0; }
+.p9-status-card b { color: #1A1A2E; font-size: 15px; }
+.p9-status-card p { margin: 0; font-size: 12.5px; line-height: 1.7; }
+.p9-status-actions { display: flex; gap: 8px; margin-top: 6px; }
+.p9-status-actions:empty { display: none; }

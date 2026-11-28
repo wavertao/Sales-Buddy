@@ -71,13 +71,13 @@ export function BidList() {
     (filter === '全部' || (filter === '待我处理' ? b.mine : b.status === filter)) &&
     (!q || q.split(/\s+/).every(k => (b.number + b.customer + b.project + b.owner + b.team + D.NODES[b.node]).includes(k)))
   ).sort(SORTS.find(s => s[0] === sort)![1]), [bids, filter, q, sort]);
-  const count = (f: string) => f === '全部' ? bids.length + 2 : f === '待我处理' ? bids.filter(b => b.mine).length : bids.filter(b => b.status === f).length + (f === '已交标' ? 2 : f === '已定标' ? 2 : f === '已流标' ? 1 : 0);
+  const count = (f: string) => f === '全部' ? bids.length : f === '待我处理' ? bids.filter(b => b.mine).length : bids.filter(b => b.status === f).length;
   return (
     <div className="p9-page" onClick={() => setSearching(false)}>
       <Sidebar />
       <main className="p9-main">
         <div className="p9-topbar">
-          <div className="p9-topbar-left"><h1 className="p9-h1">投标</h1><span className="p9-count-tag">{bids.length + 2} 个在跟 · {bids.filter(b => b.mine).length} 个待我处理</span></div>
+          <div className="p9-topbar-left"><h1 className="p9-h1">投标</h1><span className="p9-count-tag">{bids.length} 个在跟 · {bids.filter(b => b.mine).length} 个待我处理</span></div>
           <div className="p9-topbar-right">
             <button type="button" className="p9-mobile-link" onClick={() => setView('mobile')}><Smartphone size={13} />移动端</button>
             <div className="p9-search-wrap" onClick={e => e.stopPropagation()}>
@@ -96,12 +96,12 @@ export function BidList() {
               <SortMenu value={sort} onChange={setSort} />
             </div>
             <div className="p9-stat-row">
-              {D.LIST_STATS.map(s => <div key={s.label} className="p9-stat"><span>{s.label}</span><b className={'tone-' + s.tone}>{s.label === '进行中' ? bids.filter(b => b.status === '进行中').length : s.value}</b><small>{s.note}</small></div>)}
+              {D.LIST_STATS.map(s => { const v = s.label === '进行中' ? bids.filter(b => b.status === '进行中').length : s.label === '待我处理' ? bids.filter(b => b.mine).length : '—'; return <div key={s.label} className="p9-stat"><span>{s.label}</span><b className={'tone-' + s.tone}>{v}</b><small>{v === '—' ? '暂无数据' : s.label === '进行中' ? '按投标状态统计' : '指派给我的投标'}</small></div>; })}
             </div>
             <section className="p9-card is-fill">
               <header className="p9-card-head is-48">
                 <div className="p9-card-head-left"><h3>我参与的投标</h3><span className="p9-card-hint">点行进入当前节点工作页</span></div>
-                <div className="p9-card-head-right"><span className="p9-card-hint">共 {bids.length + 2} 个 · 显示 {rows.length}</span><Btn kind="primary" icon={Plus} onClick={() => setModal({ kind: 'create' })}>发起投标</Btn></div>
+                <div className="p9-card-head-right"><span className="p9-card-hint">共 {bids.length} 个 · 显示 {rows.length}</span><Btn kind="primary" icon={Plus} onClick={() => setModal({ kind: 'create' })}>发起投标</Btn></div>
               </header>
               <div className="p9-table" style={{ '--cols': 'minmax(0,1fr) 50px 80px 50px 78px 88px 72px 44px 12px' } as React.CSSProperties}>
                 <div className="p9-tr is-head">{['投标', '当前轮次', '当前节点', '负责人', 'SPP 团队', '交标 · 剩余', '发起', '状态', ''].map((h, i) => <div key={i} className="p9-th">{h}</div>)}</div>
@@ -121,12 +121,11 @@ export function BidList() {
                 {!rows.length && <div className="p9-empty-row">没有符合条件的投标</div>}
               </div>
               <span className="p9-grow" />
-              <footer className="p9-card-foot">显示 {rows.length} / {bids.length + 2} · 另有 2 个已归档（流标 / 放弃）· <button type="button" className="p9-link" onClick={() => setArchived(!archived)}>{archived ? '收起归档' : '查看归档'}</button>
-                {archived && <span className="p9-muted">　BID-20260901-002 已流标 · BID-20260815-001 已放弃（编号不回收）</span>}
+              <footer className="p9-card-foot">显示 {rows.length} / {bids.length}
               </footer>
             </section>
           </div>
-          <Dock context={{ badges: [`${D.BIDS[0].number} · R2`, `共 ${bids.length + 2} 个在跟`, `待我处理 ${bids.filter(b => b.mine).length}`], note: '已接入：列表 / 节点 / 剩余天数' }} />
+          <Dock context={{ badges: [`共 ${bids.length} 个在跟`, `待我处理 ${bids.filter(b => b.mine).length}`], note: '已接入：列表 / 节点 / 剩余天数' }} />
         </div>
       </main>
       <EntryModals />
