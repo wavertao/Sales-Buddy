@@ -4,6 +4,7 @@ import type { ChecklistModule, ChecklistOp, CkItem, RiskLevel, Role, TrialBid, T
 import { KIND_LABEL, LEVEL_LABEL, LEVEL_OPTIONS, OUTCOME_LABEL, ROLES, ROLE_NAME } from './types';
 import { uid, type Source } from './data';
 import { openTenderFile } from '../open-file';
+import { MultiSelect, Select, type Option } from './Select';
 
 export type TrialState = { status: 'none' | 'stale' | 'passed' | 'failed'; at?: string };
 
@@ -11,28 +12,15 @@ export type TrialState = { status: 'none' | 'stale' | 'passed' | 'failed'; at?: 
 export function Switch({ on, onChange, disabled }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return <label className="tp-switch" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} /><i /></label>;
 }
+const ROLE_OPTS: Option<Role>[] = ROLES.map((r) => ({ value: r, label: ROLE_NAME[r] }));
+/** 角色单选；给了 fallback 时第一项是「按模块默认」，值为空 */
 export function RoleSelect({ value, onChange, fallback, disabled }: { value?: Role; onChange: (v?: Role) => void; fallback?: Role; disabled?: boolean }) {
-  return (
-    <select className="cl-input" value={value || ''} disabled={disabled} onChange={(e) => onChange((e.target.value || undefined) as Role | undefined)}>
-      {fallback !== undefined && <option value="">按模块默认（{fallback}）</option>}
-      {ROLES.map((r) => <option key={r} value={r}>{ROLE_NAME[r]}</option>)}
-    </select>
-  );
+  const opts = fallback !== undefined ? [{ value: '' as Role, label: `按模块默认（${fallback}）` }, ...ROLE_OPTS] : ROLE_OPTS;
+  return <Select<Role> value={value || ''} options={opts} disabled={disabled} onChange={(v) => onChange(v || undefined)} />;
 }
+/** 角色多选：点标签上的 × 删除，点空白处打开下拉 */
 export function MultiRole({ value, onChange, placeholder, disabled }: { value: Role[]; onChange: (v: Role[]) => void; placeholder?: string; disabled?: boolean }) {
-  const rest = ROLES.filter((r) => !value.includes(r));
-  return (
-    <div className="cl-input cl-multi">
-      {value.map((r) => <span key={r} className="cl-chip">{r}{!disabled && <button className="cl-x" onClick={() => onChange(value.filter((x) => x !== r))}><X size={10} /></button>}</span>)}
-      {!value.length && <span className="cl-placeholder">{placeholder || '不需要'}</span>}
-      {!disabled && rest.length > 0 && (
-        <select className="cl-multi-add" value="" onChange={(e) => e.target.value && onChange([...value, e.target.value as Role])}>
-          <option value="">＋</option>
-          {rest.map((r) => <option key={r} value={r}>{ROLE_NAME[r]}</option>)}
-        </select>
-      )}
-    </div>
-  );
+  return <MultiSelect<Role> value={value} options={ROLE_OPTS} disabled={disabled} placeholder={placeholder || '不需要'} onChange={onChange} />;
 }
 /** 标签式输入：回车或失焦添加，× 删除；editable 时点标签可以就地改 */
 export function TagInput({ value, onChange, addLabel, editable, disabled }: { value: string[]; onChange: (v: string[]) => void; addLabel: string; editable?: boolean; disabled?: boolean }) {
@@ -82,13 +70,8 @@ function RedLines({ item, set, disabled }: { item: CkItem; set: (p: Partial<CkIt
       {item.redLines.map((r) => (
         <div key={r.id} className="cl-tr">
           <input className="cl-input cl-grow" value={r.text} disabled={disabled} placeholder="例如：质保超过 15 年" onChange={(e) => upd(r.id, { text: e.target.value })} />
-          <span className="cl-level" style={{ width: 132 }}>
-            <LevelTag level={r.level} />
-            <select value={r.level} disabled={disabled} onChange={(e) => upd(r.id, { level: e.target.value as RiskLevel })}>
-              {(r.level === 'veto' ? ['veto', ...LEVEL_OPTIONS] : LEVEL_OPTIONS).map((l) => <option key={l} value={l}>{LEVEL_LABEL[l as RiskLevel]}</option>)}
-            </select>
-            <ChevronDown size={12} />
-          </span>
+          <Select<RiskLevel> style={{ width: 132 }} value={r.level} disabled={disabled} onChange={(v) => upd(r.id, { level: v })}
+            options={(r.level === 'veto' ? (['veto', ...LEVEL_OPTIONS] as RiskLevel[]) : LEVEL_OPTIONS).map((l) => ({ value: l, label: LEVEL_LABEL[l], render: <LevelTag level={l} /> }))} />
           {!disabled ? <button className="rp-icon" title="删除" onClick={() => set({ redLines: item.redLines.filter((x) => x.id !== r.id) })}><Trash2 size={13} /></button> : <span style={{ width: 16 }} />}
         </div>
       ))}
@@ -283,14 +266,9 @@ export function ItemCard(props: {
       <Section n={1} title="审查内容" hint="告诉 AI 审什么、什么情况算风险">
         <div className="cl-fields">
           <label><small>模块</small>
-            <select className="cl-input" value={item.moduleId} disabled={disabled} onChange={(e) => set({ moduleId: e.target.value, subcategoryId: undefined })}>
-              {modules.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-            </select></label>
+            <Select value={item.moduleId} disabled={disabled} options={modules.map((m) => ({ value: m.id, label: m.name }))} onChange={(v) => set({ moduleId: v, subcategoryId: undefined })} /></label>
           <label><small>子类别</small>
-            <select className="cl-input" value={item.subcategoryId || ''} disabled={disabled} onChange={(e) => set({ subcategoryId: e.target.value || undefined })}>
-              <option value="">未分子类别</option>
-              {mod?.subcategories.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select></label>
+            <Select value={item.subcategoryId || ''} disabled={disabled} options={[{ value: '', label: '未分子类别' }, ...(mod?.subcategories || []).map((s) => ({ value: s.id, label: s.name }))]} onChange={(v) => set({ subcategoryId: v || undefined })} /></label>
           <label><small>建议主责人</small><RoleSelect value={item.owner} fallback={mod?.defaults.owner} disabled={disabled} onChange={(v) => set({ owner: v })} /></label>
           <label><small>支持人</small><MultiRole value={item.supporters} disabled={disabled} placeholder={mod?.defaults.supporters.length ? `按模块默认（${mod.defaults.supporters.join('、')}）` : '不需要'} onChange={(v) => set({ supporters: v })} /></label>
         </div>

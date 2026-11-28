@@ -9,6 +9,7 @@ import type { ChatMsg, Checklist, ChecklistModule, ChecklistOp, CkItem, Delivera
 import { MODE_HINT, MODE_LABEL, ROLES, ROLE_NAME } from './types';
 import { applyOps, describeOp, emptyItem, itemHash, makeSource, newModule, sameChecklist, uid, validate, type Loaded } from './data';
 import { ItemCard, MultiRole, RoleSelect, type TrialState } from './ItemCard';
+import { Select } from './Select';
 import { LibraryPanel, SuggestionsPanel, VersionsPanel } from '../EvolvePanels';
 import { TenderRulesPage } from '../TenderRulesPage';
 
@@ -34,7 +35,8 @@ export function ChecklistPage({ api }: { api: Api }) {
   const [trials, setTrials] = useState<Loaded['trials']>({});
   const [msg, setMsg] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [dock, setDock] = useState(true);
+  // 窄屏时规则助理默认收起，给中间的表格留出宽度
+  const [dock, setDock] = useState(() => typeof window === 'undefined' || window.innerWidth >= 1600);
   const [history, setHistory] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [lib, setLib] = useState(false);
@@ -121,6 +123,7 @@ export function ChecklistPage({ api }: { api: Api }) {
         {canEdit && <button className="rp-btn primary" disabled={!hasDraft} onClick={() => setPublishing(true)}><Upload size={13} />发布新版本</button>}
       </header>
       <nav className="rp-tabs">{tabs.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</nav>
+      {!canEdit && <div className="cl-banner is-info">只读：只有主管和管理员可以修改审查清单、试跑和发布。需要修改请切换到主管账号。</div>}
       {source.mode === 'preview' && <div className="cl-banner">预览模式：后端还没升级到新的审查清单结构。现在看到的是由当前规则自动转换的清单，改动只暂存在本机浏览器，试跑为示例数据，暂时不能发布。</div>}
 
       {tab === 'checklist' && (
@@ -242,23 +245,19 @@ function Deliverables({ m, onChange, disabled }: { m: ChecklistModule; onChange:
     <>
       <div className="cl-part-head"><span className="cl-no is-solid">2</span><b>一般交付物（兜底）</b><small>客户写了的按客户来，没写但照例要出的由这里补齐</small></div>
       <div className="cl-table">
-        <div className="cl-tr cl-th"><span style={{ width: 240 }}>交付物</span><span style={{ width: 170 }}>带出方式</span><span className="cl-grow">说明</span><span style={{ width: 120 }}>负责</span><span style={{ width: 16 }} /></div>
+        <div className="cl-tr cl-th"><span className="cl-grow">交付物</span><span style={{ width: 170 }}>带出方式</span><span style={{ width: 120 }}>负责</span><span style={{ width: 16 }} /></div>
         {rows.map((d) => (
           <div key={d.id} className="cl-tr">
-            <input className="cl-input" style={{ width: 240 }} value={d.name} disabled={disabled} placeholder="交付物名称" onChange={(e) => set(d.id, { name: e.target.value })} />
-            <span className="cl-level" style={{ width: 170 }}>
-              <span className={`rp-tag ${d.mode === 'carry' ? 'is-purple' : d.mode === 'always' ? 'is-green' : 'cl-tag-blue'}`}>{MODE_LABEL[d.mode]}</span>
-              <select value={d.mode} disabled={disabled} onChange={(e) => set(d.id, { mode: e.target.value as DeliverableMode })}>
-                {(Object.keys(MODE_LABEL) as DeliverableMode[]).map((k) => <option key={k} value={k}>{MODE_LABEL[k]}</option>)}
-              </select><ChevronDown size={12} />
-            </span>
-            <span className="cl-grow rp-muted">{MODE_HINT[d.mode]}</span>
+            <input className="cl-input cl-grow" value={d.name} disabled={disabled} placeholder="交付物名称" onChange={(e) => set(d.id, { name: e.target.value })} />
+            <Select<DeliverableMode> style={{ width: 170 }} value={d.mode} disabled={disabled} onChange={(v) => set(d.id, { mode: v })}
+              options={(Object.keys(MODE_LABEL) as DeliverableMode[]).map((k) => ({ value: k, label: MODE_LABEL[k], hint: MODE_HINT[k], render: <span className={`rp-tag ${k === 'carry' ? 'is-purple' : k === 'always' ? 'is-green' : 'cl-tag-blue'}`}>{MODE_LABEL[k]}</span> }))} />
             <span style={{ width: 120 }}><RoleSelect value={d.owner} disabled={disabled} onChange={(v) => v && set(d.id, { owner: v })} /></span>
             {!disabled && !(d.mode === 'carry' && carry === 1) ? <button className="rp-icon" title="删除" onClick={() => onChange({ ...m, deliverables: rows.filter((x) => x.id !== d.id) })}><Trash2 size={13} /></button> : <span style={{ width: 16 }} />}
           </div>
         ))}
         {!disabled && <button className="cl-tr cl-add-row" onClick={() => onChange({ ...m, deliverables: [...rows, { id: uid('dl'), name: '', mode: carry ? 'when-related' : 'carry', owner: m.defaults.owner }] })}><Plus size={12} />添加交付物</button>}
       </div>
+      <p className="cl-legend">{(Object.keys(MODE_LABEL) as DeliverableMode[]).map((k) => <span key={k}><b>{MODE_LABEL[k]}</b>：{MODE_HINT[k]}</span>)}</p>
       {carry !== 1 && <p className="rp-msg is-red">每个模块需要恰好一个「承接」交付物</p>}
     </>
   );
@@ -276,9 +275,8 @@ function Standards({ rows, onChange, disabled }: { rows: StandardEntry[]; onChan
         {rows.map((r) => (
           <div key={r.id} className="cl-tr">
             <input className="cl-input" style={{ width: 220 }} value={r.code} disabled={disabled} onChange={(e) => set(r.id, { code: e.target.value })} />
-            <select className="cl-input" style={{ width: 120 }} value={r.status} disabled={disabled} onChange={(e) => set(r.id, { status: e.target.value as StandardEntry['status'] })}>
-              {(Object.keys(STD_LABEL) as StandardEntry['status'][]).map((k) => <option key={k} value={k}>{STD_LABEL[k]}</option>)}
-            </select>
+            <Select<StandardEntry['status']> style={{ width: 120 }} value={r.status} disabled={disabled} onChange={(v) => set(r.id, { status: v })}
+              options={(Object.keys(STD_LABEL) as StandardEntry['status'][]).map((k) => ({ value: k, label: STD_LABEL[k] }))} />
             <input className="cl-input" style={{ width: 140 }} type="date" value={r.expires || ''} disabled={disabled} onChange={(e) => set(r.id, { expires: e.target.value || undefined })} />
             <input className="cl-input cl-grow" value={r.note || ''} disabled={disabled} onChange={(e) => set(r.id, { note: e.target.value || undefined })} />
             {!disabled ? <button className="rp-icon" onClick={() => onChange(rows.filter((x) => x.id !== r.id))}><Trash2 size={13} /></button> : <span style={{ width: 16 }} />}

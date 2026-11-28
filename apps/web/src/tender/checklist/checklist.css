@@ -51,7 +51,7 @@
 .cl-input:disabled { background: #FAFAFC; }
 select.cl-input { cursor: pointer; }
 .cl-textarea { width: 100%; resize: none; line-height: 1.6; overflow: hidden; }
-.cl-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.cl-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .cl-fields label, .cl-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .cl-fields small, .cl-field > small { color: var(--rp-sub); font-size: 11px; font-weight: 700; }
 .cl-multi { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
@@ -189,3 +189,29 @@ select.cl-input { cursor: pointer; }
 .cl-item { display: flex; flex-direction: column; }
 .cl-multi { min-height: 30px; }
 .cl-shell select.cl-multi-add { appearance: none; -webkit-appearance: none; border: 0; padding: 0 4px; min-height: 0; width: 22px; background: none; box-shadow: none; text-align: center; }
+
+.cl-banner.is-info { background: var(--rp-blue-bg); color: var(--rp-blue); }
+.cl-legend { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--rp-sub); font-size: 11.5px; line-height: 1.6; }
+.cl-legend b { color: var(--rp-ink); font-weight: 600; }
+.cl-input:disabled, .cl-shell select:disabled, .cl-shell textarea:disabled { background: #FAFAFC; color: var(--rp-ink); cursor: default; }
+
+/* 自绘下拉框 */
+.cl-select { display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; min-width: 0; }
+.cl-select.is-open { border-color: var(--rp-blue); }
+.cl-select.is-disabled { cursor: default; background: #FAFAFC; }
+.cl-select:focus-visible { border-color: var(--rp-blue); outline: none; }
+.cl-select-value { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cl-select-arrow { flex: none; color: var(--rp-sub); transition: transform .15s; }
+.cl-select.is-open .cl-select-arrow { transform: rotate(180deg); }
+.cl-menu { position: fixed; z-index: 1000; max-height: 280px; overflow: auto; background: #fff; border: 1px solid #E8E8F0; border-radius: 8px; box-shadow: 0 8px 24px rgba(26, 26, 46, .12); padding: 4px; display: flex; flex-direction: column; font-size: 12.5px; color: #1A1A2E; }
+.cl-menu-item { display: flex; align-items: center; gap: 8px; border: 0; background: none; padding: 7px 10px; border-radius: 6px; font: inherit; color: inherit; text-align: left; cursor: pointer; white-space: nowrap; }
+.cl-menu-item:hover { background: #F5F6FA; }
+.cl-menu-item.on { color: #4F6CF7; font-weight: 600; }
+.cl-menu-item > svg { margin-left: auto; color: #4F6CF7; }
+.cl-menu-label { display: flex; flex-direction: column; gap: 2px; }
+.cl-menu-label small { color: #8E8EA0; font-weight: normal; font-size: 11px; white-space: normal; max-width: 260px; }
+.cl-check { width: 14px; height: 14px; border: 1px solid #C9CBD6; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.cl-check.on { background: #4F6CF7; border-color: #4F6CF7; color: #fff; }
+/* 菜单挂在 body 下，拿不到 .rp-shell 上的颜色变量，这里补一份，标签颜色才一致 */
+.cl-menu { --rp-ink: #1A1A2E; --rp-sub: #8E8EA0; --rp-line: #E8E8F0; --rp-bg: #F5F6FA; --rp-blue: #4F6CF7; --rp-blue-bg: #EEF1FF; --rp-orange: #FF9500; --rp-orange-bg: #FFF4E5; --rp-red: #FF3B30; --rp-red-bg: #FFECEC; --rp-green: #34C759; --rp-green-bg: #EAF8EE; --rp-purple: #8B5CF6; --rp-purple-bg: #F3EEFF; }
+.cl-menu-item.on .rp-tag { font-weight: 700; }
