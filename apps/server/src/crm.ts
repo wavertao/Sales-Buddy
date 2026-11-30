@@ -14,7 +14,7 @@ export function own(u:User,collection:string,id:string){const d=get(collection,i
 export function ref(r:any){return{recordId:r.id,entityType:r.type,title:r.name,customerId:r.customerId,updatedAt:r.updatedAt,capturedAt:new Date().toISOString(),sourceKind:'crm',excerpt:r.content||r.summary||r.description||'',relation:{objectType:r.entityType||'customer',objectId:r.entityId||r.customerId}};}
 const querySchema=z.object({projectId:z.string().optional(),customerId:z.string().optional(),scope:scopeSchema.optional(),query:z.string().max(200).optional(),stage:z.string().optional(),status:z.string().optional(),cursor:z.number().int().min(0).default(0),limit:z.number().int().min(1).max(30).default(20)});
 const idSchema=z.object({id:z.string().min(1)});
-export const toolSpecs:Record<string,{schema:z.ZodObject<any>;description:string;type?:string;write?:boolean}>={
+export const toolSpecs:Record<string,{schema:z.ZodObject<any>;description:string;type?:string;write?:boolean;ui?:boolean}>={
  search_customers:{schema:querySchema,description:'搜索有权限的客户，支持关键词与分页。',type:'customer'},
  get_customer:{schema:idSchema,description:'按客户ID获取基本信息。',type:'customer'},
  get_customer_organization:{schema:querySchema,description:'查询客户内部部门、上下级和职能。',type:'organization'},
@@ -75,6 +75,7 @@ export function crmCall(u:User,name:string,raw:unknown){
  const args:any=spec.schema.parse(raw);const faults=meta<any>('faults',{});
  if((faults.failTools||[]).includes(name))throw new AppError('UPSTREAM_UNAVAILABLE','模拟接口故障：'+name,503);
  if((faults.timeoutTools||[]).includes(name))throw new AppError('TIMEOUT','模拟接口超时：'+name,504);
+ if(spec.ui)return uiCall(u,name,args);
  if(spec.write){
  const {scope,fields,confirmationToken}=args;
  const approval=get('approval',confirmationToken);
@@ -122,3 +123,115 @@ export function approveDraft(u:User,id:string,version:number){
  return{draft:d,toolName,args:{scope:d.scope,fields:d.fields,confirmationToken:token}};
 }
 
+
+// ——— 项目空间界面（opencode-workspace 插件）用的查询与写入工具 ———
+// 这些写入由用户在界面上点击触发（点击即确认），不经过草稿确认卡；write:true 使 Salesbuddy 自己的 Agent 看不到也调不了。
+// requestId 用于幂等：插件离线补发同一个请求时返回第一次的结果，不会重复创建或修改。
+const uiFieldSet:Record<string,string[]>={
+ customer:['name','industry','region','country','description'],
+ lead:['name','customerId','customerName','source','description','status'],
+ opportunity:['name','customerId','customerName','stage','amount','currency','description','winConfidence','dingtalkGroupId'],
+ activity:['name','title','customerId','customerName','entityId','scheduledAt','description','activityType','status'],
+ task:['status','assigneeId','dueAt','priority','title','description'],
+};
+const uiCreate=(type:string)=>({schema:z.object({fields:z.record(z.string(),z.unknown()),requestId:z.string().max(100).optional()}),description:'项目空间界面新建'+type+'（用户已在界面确认）。仅供界面调用，AI 不得调用。',write:true,ui:true,type});
+const uiUpdate=(type:string)=>({schema:z.object({id:z.string().min(1),fields:z.record(z.string(),z.unknown()),requestId:z.string().max(100).optional()}),description:'项目空间界面修改'+type+'（用户已在界面确认）。仅供界面调用，AI 不得调用。',write:true,ui:true,type});
+Object.assign(toolSpecs,{
+ create_customer:uiCreate('customer'),update_customer:uiUpdate('customer'),
+ create_lead:uiCreate('lead'),update_lead:uiUpdate('lead'),
+ create_opportunity:uiCreate('opportunity'),update_opportunity:uiUpdate('opportunity'),
+ create_business_activity_from_ui:uiCreate('activity'),update_business_activity:uiUpdate('activity'),
+ update_task:uiUpdate('task'),
+ create_task_from_ui:{schema:z.object({title:z.string().min(1).max(200),relatedId:z.string().min(1),assigneeId:z.string().optional(),description:z.string().max(10000).optional(),dueAt:z.string().optional(),priority:z.string().optional(),requestId:z.string().max(100).optional()}),description:'项目空间界面新建待办（用户已在界面确认）。仅供界面调用，AI 不得调用。',write:true,ui:true,type:'task'},
+ get_opportunity_by_group:{schema:z.object({cid:z.string().min(1)}),description:'按钉钉群 ID 查绑定的商机（项目空间用）。',ui:true,type:'opportunity'},
+ list_group_bindings:{schema:z.object({customerId:z.string().optional()}),description:'列出当前用户可见的「商机 ↔ 钉钉群」绑定（项目空间用）。',ui:true,type:'opportunity'},
+ list_my_tasks:{schema:z.object({status:z.string().optional(),cursor:z.number().int().min(0).default(0),limit:z.number().int().min(1).max(200).default(100)}),description:'查询当前用户负责的待办（含各客户），用于小Cue与项目空间。',ui:true,type:'task'},
+});
+function pick(type:string,fields:any){
+ const allowed=uiFieldSet[type];const out:any={};
+ for(const [k,v]of Object.entries(fields||{})){if(!allowed.includes(k))throw new AppError('INVALID_ARGUMENT','字段「'+k+'」不能在界面修改');out[k]=v;}
+ return out;
+}
+function customerOf(u:User,f:any){
+ if(f.customerId){allowedRecord(u,String(f.customerId),'customer');return String(f.customerId);}
+ if(typeof f.customerName==='string'&&f.customerName.trim()){
+  const hit=allRecords('customer').filter(c=>canAccess(u,c.id)&&c.name===f.customerName.trim());
+  if(hit.length===1)return hit[0].id;
+  throw new AppError('INVALID_ARGUMENT',hit.length?'有多个同名客户，请从客户详情里新建':'找不到客户「'+f.customerName+'」，请先建客户');
+ }
+ throw new AppError('INVALID_ARGUMENT','请填写客户');
+}
+function checkStage(type:string,f:any){
+ if(f.stage===undefined)return;
+ const ok=type==='lead'?f.stage==='S0':/^S[1-8]$/.test(String(f.stage));
+ if(!ok)throw new AppError('INVALID_ARGUMENT','阶段无效');
+ if(f.winConfidence!==undefined&&!(Number(f.winConfidence)>=0&&Number(f.winConfidence)<=100))throw new AppError('INVALID_ARGUMENT','信心度须为 0 到 100');
+}
+function uiCall(u:User,name:string,args:any){
+ const spec=toolSpecs[name];const type=spec.type!;
+ if(name==='list_my_tasks'){
+  let rows=allRecords('task').filter(r=>(r.assigneeId||r.createdBy)===u.id&&canAccess(u,r.customerId));
+  if(args.status)rows=rows.filter(r=>r.status===args.status);
+  const cursor=args.cursor||0,limit=args.limit||100;
+  return{status:'success',records:rows.slice(cursor,cursor+limit),total:rows.length,nextCursor:cursor+limit<rows.length?cursor+limit:null,recordRefs:[],requestId:uid('req'),asOf:now()};
+ }
+ if(name==='get_opportunity_by_group'){
+  const rows=allRecords('opportunity').filter(r=>r.dingtalkGroupId===args.cid&&canAccess(u,r.customerId));
+  return{status:'success',records:rows.slice(0,1),recordRefs:rows.slice(0,1).map(ref),requestId:uid('req'),asOf:now()};
+ }
+ if(name==='list_group_bindings'){
+  const rows=allRecords('opportunity').filter(r=>r.dingtalkGroupId&&canAccess(u,r.customerId)&&(!args.customerId||r.customerId===args.customerId));
+  return{status:'success',records:rows.map(r=>({cid:r.dingtalkGroupId,opportunityId:r.id,name:r.name,customerId:r.customerId,stage:r.stage,boundAt:r.dingtalkGroupBoundAt,boundBy:r.dingtalkGroupBoundBy})),recordRefs:[],requestId:uid('req'),asOf:now()};
+ }
+ const key=args.requestId?'ui-'+u.id+'-'+args.requestId:'';
+ if(key){const prior=get('write_results',key);if(prior)return prior;}
+ let r:any;
+ if(name==='create_task_from_ui'){
+  const target=record(args.relatedId);if(!target)throw new AppError('NOT_FOUND','关联记录不存在',404);
+  allowedRecord(u,target.id);
+  const assignee=user(String(args.assigneeId||u.id));
+  if(assignee.id!==u.id&&!(u.role==='admin'||u.role==='manager'&&assignee.teamId===u.teamId)&&!canAccess(assignee,target.customerId))throw new AppError('FORBIDDEN','负责人无权访问关联客户',403);
+  if(args.dueAt&&Number.isNaN(Date.parse(args.dueAt)))throw new AppError('INVALID_ARGUMENT','截止时间无效');
+  const isCustomer=target.type==='customer';
+  r={id:uid('TASK'),type:'task',customerId:target.customerId,entityType:isCustomer?null:target.type,entityId:isCustomer?null:target.id,name:args.title,title:args.title,description:args.description||'',assigneeId:assignee.id,dueAt:args.dueAt?new Date(args.dueAt).toISOString():undefined,priority:args.priority,status:'pending',source:'workspace-ui',createdBy:u.id,createdAt:now(),updatedAt:now()};
+ }else if(name.startsWith('create_')){
+  const f=pick(type,args.fields);checkStage(type,f);
+  const title=String(f.name||f.title||'').trim();if(!title||title.length>200)throw new AppError('INVALID_ARGUMENT','名称必填，最多200字');
+  const id=uid(type==='activity'?'ACT':type.slice(0,2).toUpperCase());
+  const customerId=type==='customer'?id:customerOf(u,f);
+  delete f.customerName;
+  if(type==='activity'&&f.scheduledAt!==undefined){if(Number.isNaN(Date.parse(String(f.scheduledAt))))throw new AppError('INVALID_ARGUMENT','时间无效');f.scheduledAt=new Date(String(f.scheduledAt)).toISOString();}
+  const linked=type==='activity'&&f.entityId?allowedRecord(u,String(f.entityId)):null;
+  r={...f,id,type,customerId,name:title,ownerId:u.id,createdBy:u.id,createdAt:now(),updatedAt:now(),source:'workspace-ui',
+   ...(type==='lead'?{stage:'S0',status:f.status||'open'}:{}),...(type==='opportunity'?{stage:f.stage||'S1'}:{}),
+   ...(type==='activity'?{entityType:linked?.type||null,entityId:linked?.id||null,status:f.status||'planned'}:{})};
+ }else{
+  const current=allowedRecord(u,args.id,type);
+  const f=pick(type,args.fields);checkStage(type,{...f,stage:f.stage});
+  delete f.customerName;
+  if(f.customerId&&f.customerId!==current.customerId)throw new AppError('INVALID_ARGUMENT','不能把记录改到别的客户名下');
+  if(type==='task'){
+   if(f.status!==undefined){if(!['pending','completed'].includes(String(f.status)))throw new AppError('INVALID_ARGUMENT','待办状态无效');if((current.assigneeId||current.createdBy)!==u.id)throw new AppError('FORBIDDEN','只有负责人可以更新',403);}
+   if(f.assigneeId!==undefined)user(String(f.assigneeId));
+   if(f.dueAt!==undefined){if(Number.isNaN(Date.parse(String(f.dueAt))))throw new AppError('INVALID_ARGUMENT','截止时间无效');f.dueAt=new Date(String(f.dueAt)).toISOString();}
+   if(f.status==='completed')f.completedAt=now();
+  }
+  if(type==='activity'&&f.scheduledAt!==undefined){if(Number.isNaN(Date.parse(String(f.scheduledAt))))throw new AppError('INVALID_ARGUMENT','时间无效');f.scheduledAt=new Date(String(f.scheduledAt)).toISOString();}
+  if(type==='opportunity'&&f.dingtalkGroupId!==undefined){
+   // 一个商机一个群、一个群一个商机；传空字符串表示解绑
+   const cid=String(f.dingtalkGroupId||'');
+   if(cid){
+    const other=allRecords('opportunity').find(r=>r.dingtalkGroupId===cid&&r.id!==current.id);
+    if(other)throw new AppError('CONFLICT','这个钉钉群已经绑定了商机「'+other.name+'」',409);
+    if(current.dingtalkGroupId&&current.dingtalkGroupId!==cid)throw new AppError('CONFLICT','这个商机已经绑定了别的钉钉群，请先解绑',409);
+   }
+   f.dingtalkGroupId=cid||null;f.dingtalkGroupBoundAt=cid?now():null;f.dingtalkGroupBoundBy=cid?u.id:null;
+  }
+  if(f.title&&!f.name)f.name=f.title;
+  r={...current,...f,updatedAt:now(),updatedBy:u.id};
+ }
+ saveRecord(r);
+ const result={status:'success',records:[r],recordRefs:[ref(r)],requestId:uid('req'),asOf:now()};
+ if(key)put('write_results',key,result,u.id,r.id);
+ return result;
+}
