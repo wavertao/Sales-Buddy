@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { get, put } from '../db.ts';
 import { modelStatus } from '../model.ts';
-import type { RedLine, ReviewItem } from '../../../../packages/contracts/tender.ts';
+import { checklistTrialInput, type RedLine, type ReviewItem } from '../../../../packages/contracts/tender.ts';
 import { defaultModelCall, type ModelCall } from './judge.ts';
 
 export const riskLevelSchema = z.enum(['veto', 'high', 'medium', 'low']);
@@ -13,9 +13,7 @@ export const compiledRedLineSchema = z.discriminatedUnion('mode', [
 ]).refine((c) => c.mode === 'judge' || c.op === 'missing' || c.value !== undefined);
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export const checklistItemHash = (item: ReviewItem) => hash([
-  item.moduleId, item.name, item.ask, item.redLines.map(({ text, level }) => [text, level]), item.terms, item.enabled,
-]).slice(0, 12);
+export const checklistItemHash = (item: ReviewItem) => hash(checklistTrialInput(item)).slice(0, 12);
 
 export async function compileChecklistItem(
   item: ReviewItem, previous?: ReviewItem, call: ModelCall | undefined = modelStatus().configured ? defaultModelCall : undefined,

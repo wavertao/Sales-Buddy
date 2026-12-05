@@ -1,5 +1,4 @@
-import { defaultModules } from './checklist-migration.ts';
-import { DEFAULT_ITEMS } from './default-checklist.ts';
+import { DEFAULT_CHECKLIST } from './default-checklist.ts';
 import type { TenderRuleSet } from '../../../../packages/contracts/tender.ts';
 import { DEFAULT_LOCKED } from './judge.ts';
 
@@ -109,8 +108,7 @@ export const DEFAULT_RULES: Omit<TenderRuleSet, 'version' | 'updatedAt' | 'updat
     { id: 'r-fire', label: '消防 / 安全标准', pattern: '(NFPA\\s?855|UL\\s?9540A?|大规模燃烧|热失控)', severity: 'medium', category: 'technical', advice: '确认已有测试报告覆盖要求的版本。', enabled: true },
     { id: 'r-currency', label: '汇率 / 币种风险', pattern: '', keywords: ['exchange rate variation','foreign exchange','汇率风险','以人民币以外'], severity: 'low', category: 'price', advice: '报价注明币种与汇率基准日，争取汇率调整条款。', enabled: true },
   ],
-  modules: defaultModules(),
-  items: DEFAULT_ITEMS,
+  ...DEFAULT_CHECKLIST,
   options: { minCharsPerPage: 40, maxPagesPerFile: 600, clauseMinLength: 24, clauseMaxLength: 700, minCategoryScore: 2 },
   judge: {
     enabled: true,

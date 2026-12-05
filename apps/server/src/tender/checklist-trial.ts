@@ -59,7 +59,7 @@ function poolOf(bid: TrialBidRef, itemId: string): Pool {
     if (answer) return { source, gold: answer.correct ? answer.level || 'normal' : 'none', marked: true };
     // 快照已包含当时的人工结论，业务时钟相同时不能用全局记录覆盖它。
     const human = 'source' in source && source.source === 'human' ? undefined : feedback.get(key);
-    if (!('reviewItem' in source) || source.reviewItem !== itemId || (human && (!human.isRequirement || human.party === 'owner' || human.party === 'other'))) {
+    if (!('reviewItem' in source) || source.applicable === false || (source.reviewItem !== itemId && !source.alsoInvolved?.includes(itemId)) || (human && (!human.isRequirement || human.party === 'owner' || human.party === 'other'))) {
       return { source, gold: 'none', marked: false };
     }
     return { source, gold: riskOutcome(human ? human.strength : source.strength, source.risks), marked: false };
@@ -104,6 +104,8 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
   const blockers: string[] = [];
   const suggestions: TrialReport['suggestions'] = [];
   const bids: TrialReport['bids'] = [];
+  const primaryId = item.dedupe?.role === 'related' ? item.dedupe.primaryItemId : undefined;
+  const primary = primaryId && published.items.find((candidate) => candidate.id === primaryId && candidate.enabled);
   for (const { bid, clauses } of pools) {
     const selected = clauses.map((row) => ({ ...row, hit: Boolean(item.enabled && terms?.test(row.source.text)) }))
       .filter((row) => row.hit || row.gold !== 'none');
@@ -112,12 +114,16 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
       hint: { risks: [], items: hit ? [item.id] : undefined },
     }));
     const result = item.enabled && judge && candidates.length
-      ? await judge(candidates, published.judge, onProgress, [], [item]) : undefined;
+      ? await judge(candidates, published.judge, onProgress, [], primary ? [item, primary] : [item]) : undefined;
     const checked = selected.map(({ source, hit, gold }) => {
       const verdict = result?.verdicts.get(source.clauseKey!);
-      const belongs = item.enabled && (verdict
-        ? verdict.isRequirement && verdict.party === 'bidder' && verdict.reviewItem === item.id
-        : hit);
+      const related = 'alsoInvolved' in source && source.alsoInvolved?.includes(item.id);
+      const bidder = verdict?.isRequirement && verdict.party === 'bidder';
+      const covered = bidder && primaryId && (verdict.requirements?.some((req) =>
+        req.reviewItem === primaryId && req.alsoInvolved?.includes(item.id)) ||
+        (verdict.reviewItem === primaryId && (hit || related)));
+      const direct = bidder && (verdict.reviewItem === item.id || verdict.requirements?.some((req) => req.reviewItem === item.id));
+      const belongs = item.enabled && Boolean(verdict ? direct || (covered && gold !== 'none') : hit || related);
       const values = verdict?.values ?? [];
       const check = belongs ? programChecks(source.text, item, values, published.guards?.standards || [], verdict?.redLines) : undefined;
       return { source, gold, hit, verdict, belongs, values, check };

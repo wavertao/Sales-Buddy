@@ -11,6 +11,7 @@ delete process.env.MODEL_NAME;
 const { get, put } = await import('../apps/server/src/db.ts');
 const { DEFAULT_RULES } = await import('../apps/server/src/tender/default-rules.ts');
 const { LEGACY_DEFAULT_ITEMS } = await import('../apps/server/src/tender/default-checklist.ts');
+const { defaultModules, upgradeChecklist } = await import('../apps/server/src/tender/checklist-migration.ts');
 const { getRules, upgrade, getChecklistDraft, saveChecklistDraft, publishChecklistDraft, resetRules, ruleSnapshot } = await import('../apps/server/src/tender/rules.ts');
 const { checklistItemHash, compileChecklistItem } = await import('../apps/server/src/tender/checklist-redlines.ts');
 const { programChecks } = await import('../apps/server/src/tender/checks.ts');
@@ -18,8 +19,8 @@ const { itemsSection } = await import('../apps/server/src/tender/judge.ts');
 
 const admin: User = { id: 'rules-admin', name: '规则管理员', role: 'admin', teamId: 'test' };
 
-test('旧规则和历史快照读取时迁移，原文档保持不动，恢复默认使用六个模块', () => {
-  const { modules: _modules, items: _items, ...old } = DEFAULT_RULES;
+test('旧规则和历史快照读取时迁移，原文档保持不动，恢复默认使用 12 个 DOR 模块', () => {
+  const { modules: _modules, items: _items, roles: _roles, ...old } = DEFAULT_RULES;
   const legacy = { ...old, version: 7, updatedAt: '', updatedBy: '旧维护者', items: LEGACY_DEFAULT_ITEMS,
     owners: [{ category: 'technical', role: 'QA' as const, reviewer: 'BSD' as const, dueOffsetDays: 12 }] };
   put('tender_rules', 'active', legacy);
@@ -32,6 +33,8 @@ test('旧规则和历史快照读取时迁移，原文档保持不动，恢复�
   assert.equal(migrated.modules.length, 6);
   assert.equal(migrated.modules[0].defaults.dueOffsetDays, 12);
   assert.equal(migrated.modules[0].defaults.owner, 'QA');
+  assert.equal(migrated.modules[0].defaults.reviewer, 'BSPD');
+  assert.ok(migrated.roles.some(({ code }) => code === 'BSPD'));
   assert.ok(migrated.modules.every((m) => m.deliverables.filter((d) => d.mode === 'carry').length === 1));
   assert.deepEqual(migrated.items.map((i) => i.id), [...legacy.items.filter((i) => i.id !== 'ri-deviation').map((i) => i.id), 'ri-qms']);
   assert.equal(migrated.items.find((i) => i.id === 'ri-warranty')?.moduleId, 'aftersales');
@@ -48,11 +51,13 @@ test('旧规则和历史快照读取时迁移，原文档保持不动，恢复�
     assert.deepEqual(redLine?.compiled, compiled);
   }
   assert.ok(migrated.items.every((i) => i.typicalResponses.length >= 2));
-  assert.equal(resetRules(admin).modules[0].defaults.dueOffsetDays, 7);
+  const factory = resetRules(admin);
+  assert.deepEqual([factory.modules.length, factory.items.length, factory.roles.length], [12, 172, 23]);
 });
 
 test('读取已存的旧出厂规则和同一版草稿时只修正未改的红线文案', () => {
-  const saved: TenderRuleSet = structuredClone({ ...DEFAULT_RULES, version: 1, updatedAt: '', updatedBy: '系统默认' });
+  const saved: TenderRuleSet = upgrade({ ...DEFAULT_RULES, roles: undefined, modules: defaultModules(),
+    items: upgradeChecklist(LEGACY_DEFAULT_ITEMS), version: 1, updatedAt: '', updatedBy: '系统默认' });
   const redLine = (rules: TenderRuleSet, id: string) => rules.items.flatMap((item) => item.redLines).find((line) => line.id === id)!;
   const setText = (id: string, text: string) => Object.assign(redLine(saved, id), { text, compiledText: text });
   setText('ck-perf-years', '保证年限（年）超过15年');
@@ -124,8 +129,10 @@ test('试跑摘要与浏览器的规则内容指纹一致', async () => {
   const encoded = new TextEncoder().encode(raw);
   const browserHash = Buffer.from(await crypto.subtle.digest('SHA-256', encoded)).toString('hex').slice(0, 12);
   assert.equal(checklistItemHash(item), browserHash);
-  item.supporters.push('BSD');
+  item.supporters.push('BSPD');
   assert.equal(checklistItemHash(item), browserHash);
+  assert.notEqual(checklistItemHash({ ...item, applicability: ['EPC'] }), browserHash);
+  assert.notEqual(checklistItemHash({ ...item, dedupe: { role: 'primary', topic: '合同' } }), browserHash);
 });
 
 test('共享草稿阻止并发覆盖，发布校验承接、重名、试跑及例外理由', async () => {
@@ -162,4 +169,26 @@ test('共享草稿阻止并发覆盖，发布校验承接、重名、试跑及�
   assert.match(published.changeNote, /复核人已确认适用范围/);
   assert.equal(getChecklistDraft().draft, null);
   assert.deepEqual(ruleSnapshot(published.version), JSON.parse(JSON.stringify(published)));
+});
+
+test('只允许替换导入明确移除历史审查项，发布仍须试跑且旧版本可读取', async () => {
+  const active = getRules();
+  const prior = getChecklistDraft();
+  const next = structuredClone(active);
+  const removed = next.items.find((item) => !item.dedupe)!;
+  next.items = next.items.filter(({ id }) => id !== removed.id);
+  next.items[0].ask += ' 核对适用要求。';
+  const save = (draftRev: number, mode?: 'replace') =>
+    saveChecklistDraft(admin, { baseVersion: active.version, draftRev, rules: next }, undefined, mode);
+  const manual = await save(prior.draftRev);
+  assert.throws(() => publishChecklistDraft(admin, { draftRev: manual.draftRev }), /请停用审查项/);
+  const replacement = await save(manual.draftRev, 'replace');
+  assert.ok(getRules().items.some(({ id }) => id === removed.id));
+  const edited = await save(replacement.draftRev);
+  assert.throws(() => publishChecklistDraft(admin, { draftRev: edited.draftRev }), /请先试跑/);
+  const item = edited.draft.items[0];
+  put('tender_item_trials', item.id, { itemId: item.id, itemHash: checklistItemHash(item), passed: true });
+  const published = publishChecklistDraft(admin, { draftRev: edited.draftRev });
+  assert.ok(!published.items.some(({ id }) => id === removed.id));
+  assert.ok(ruleSnapshot(active.version)?.items.some(({ id }) => id === removed.id));
 });

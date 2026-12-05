@@ -5,10 +5,10 @@ import {
 import '../tender.css';
 import '../rules-page.css';
 import './checklist.css';
-import type { ChatMsg, Checklist, ChecklistModule, ChecklistOp, CkItem, DeliverableMode, Role, StandardEntry, TrialReport } from './types';
-import { MODE_HINT, MODE_LABEL, ROLES, ROLE_NAME } from './types';
-import { applyOps, describeOp, emptyItem, itemHash, makeSource, newModule, sameChecklist, uid, validate, type Loaded } from './data';
-import { ItemCard, MultiRole, RoleSelect, type TrialState } from './ItemCard';
+import type { ChatMsg, Checklist, ChecklistModule, ChecklistOp, CkItem, DeliverableMode, Role, RoleDef, StandardEntry, TrialReport } from './types';
+import { MODE_HINT, MODE_LABEL } from './types';
+import { applyOps, describeOp, emptyItem, itemHash, makeSource, newModule, roleUsage, sameChecklist, uid, validate, type Loaded } from './data';
+import { ItemCard, MultiRole, RoleSelect, RolesCtx, type DedupeInfo, type TrialState } from './ItemCard';
 import { Select } from './Select';
 import { LibraryPanel, SuggestionsPanel, VersionsPanel } from '../EvolvePanels';
 import { TenderRulesPage } from '../TenderRulesPage';
@@ -40,6 +40,8 @@ export function ChecklistPage({ api }: { api: Api }) {
   const [history, setHistory] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [lib, setLib] = useState(false);
+  const [importAsk, setImportAsk] = useState(false);
+  const importMode = useRef<'merge' | 'replace'>('merge');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const flash = (tone: 'green' | 'red', text: string) => { setMsg({ tone, text }); setTimeout(() => setMsg(null), 6000); };
@@ -76,6 +78,19 @@ export function ChecklistPage({ api }: { api: Api }) {
   const mod = draft.modules.find((m) => m.id === sel.moduleId) || draft.modules[0];
   const items = draft.items.filter((i) => i.moduleId === mod?.id && (!sel.subId || i.subcategoryId === sel.subId));
 
+  const label = (i: CkItem) => `${draft.modules.find((m) => m.id === i.moduleId)?.name.slice(0, 2) || ''} ${i.name}`;
+  const primaries = draft.items.filter((i) => i.dedupe?.role === 'primary').map((i) => ({ id: i.id, label: label(i) }));
+  const dedupeOf = (i: CkItem): DedupeInfo => ({
+    related: draft.items.filter((x) => x.dedupe?.role === 'related' && x.dedupe.primaryItemId === i.id).length,
+    primary: primaries.find((p) => p.id === i.dedupe?.primaryItemId),
+  });
+  const jump = (id: string) => {
+    const t = draft.items.find((x) => x.id === id);
+    if (!t) return;
+    setSel({ moduleId: t.moduleId, subId: undefined });
+    setOpen((o) => (o.includes(id) ? o : [...o, id]));
+    setTimeout(() => document.getElementById('cl-item-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+  };
   const setItem = (i: CkItem) => setDraft({ ...draft, items: draft.items.map((x) => (x.id === i.id ? i : x)) });
   const setModule = (m: ChecklistModule) => setDraft({ ...draft, modules: draft.modules.map((x) => (x.id === m.id ? m : x)) });
   const apply = (ops: ChecklistOp[]) => {
@@ -99,7 +114,7 @@ export function ChecklistPage({ api }: { api: Api }) {
     if (hasDraft && !confirm('导入会覆盖当前暂存的内容，确定吗？')) return;
     setBusy('import');
     try {
-      const r = await source.importFile(f, draftRev);
+      const r = await source.importFile(f, draftRev, importMode.current);
       setDraft(r.draft); setSaved(structuredClone(r.draft)); setDraftRev(r.draftRev);
       flash('green', `${r.summary}${r.changes.length ? `（${r.changes.slice(0, 4).join('；')}${r.changes.length > 4 ? ' …' : ''}）` : ''}。已存为暂存，检查、试跑后再发布`);
     } catch (e) { flash('red', (e as Error).message); } finally { setBusy(null); if (fileRef.current) fileRef.current.value = ''; }
@@ -108,13 +123,14 @@ export function ChecklistPage({ api }: { api: Api }) {
 
   const tabs: [Tab, string][] = [['checklist', '审查清单'], ['pending', '待确认'], ['standards', '我方资质'], ...(L.isAdmin ? [['system', '系统设置（管理员）'] as [Tab, string]] : [])];
   return (
+    <RolesCtx.Provider value={draft.roles}>
     <div className="rp-shell cl-shell">
       <header className="rp-top">
         <SlidersHorizontal size={16} /><b>标书解析规则</b>
         <small>当前 v{L.version} · {L.updatedAt.slice(0, 10)} {L.updatedBy.replace(/（.*$/, '')}发布{hasDraft ? ' · 有暂存的改动' : ''}{dirty ? '（未暂存）' : ''}</small>
         <span className="rp-grow" />
         {msg && <span className={`rp-msg is-${msg.tone}`}>{msg.text}</span>}
-        {canEdit && <button className="rp-btn" disabled={busy === 'import'} onClick={() => fileRef.current?.click()}>{busy === 'import' ? <Loader2 size={13} className="spin" /> : <Upload size={13} />}上传新版</button>}
+        {canEdit && <button className="rp-btn" disabled={busy === 'import'} onClick={() => (source.roleDict ? setImportAsk(true) : fileRef.current?.click())}>{busy === 'import' ? <Loader2 size={13} className="spin" /> : <Upload size={13} />}上传新版</button>}
         <input ref={fileRef} type="file" hidden accept=".xlsx,.docx,.csv,.txt" onChange={(e) => e.target.files?.[0] && void onImport(e.target.files[0])} />
         <button className="rp-btn" onClick={() => void source.exportFile(draft).catch((e) => flash('red', e.message))}><Download size={13} />导出</button>
         <button className="rp-btn" onClick={() => setHistory(true)}><History size={13} />历史版本</button>
@@ -140,7 +156,8 @@ export function ChecklistPage({ api }: { api: Api }) {
               {items.map((i) => (
                 <ItemCard key={i.id} item={i} modules={draft.modules} open={open.includes(i.id)} toggle={() => setOpen((o) => (o.includes(i.id) ? o.filter((x) => x !== i.id) : [...o, i.id]))}
                   onChange={setItem} onRemove={() => setDraft({ ...draft, items: draft.items.filter((x) => x.id !== i.id) })}
-                  source={source} canEdit={canEdit} trial={trialOf(i)} onTrialDone={onTrialDone} onApplyOps={(ops) => void apply(ops)} />
+                  source={source} canEdit={canEdit} trial={trialOf(i)} onTrialDone={onTrialDone} onApplyOps={(ops) => void apply(ops)}
+                  dedupe={dedupeOf(i)} primaries={primaries} onJump={jump} />
               ))}
             </div>
             {mod && <Deliverables m={mod} onChange={setModule} disabled={!canEdit} />}
@@ -156,8 +173,26 @@ export function ChecklistPage({ api }: { api: Api }) {
         </div></div>
       )}
       {tab === 'standards' && <div className="rp-body"><Standards rows={draft.standards} disabled={!canEdit} onChange={(s) => setDraft({ ...draft, standards: s })} /></div>}
-      {tab === 'system' && <div className="rp-body cl-system"><p className="rp-hint">系统内部规则：提示词、文件角色、章节、字段、解析参数等。日常不用改。</p><TenderRulesPage api={api} /></div>}
+      {tab === 'system' && <div className="rp-body cl-system">
+        <RolesPanel cl={draft} disabled={!canEdit || !source.roleDict} legacy={!source.roleDict} onChange={(roles) => setDraft({ ...draft, roles })} />
+        <p className="rp-hint">系统内部规则：提示词、文件角色、章节、字段、解析参数等。日常不用改。</p><TenderRulesPage api={api} /></div>}
 
+      {importAsk && (
+        <div className="cl-modal-mask" onClick={() => setImportAsk(false)}>
+          <div className="cl-modal" onClick={(e) => e.stopPropagation()}>
+            <header><b>上传新版审查清单</b><button className="rp-icon" onClick={() => setImportAsk(false)}><X size={14} /></button></header>
+            <p className="rp-hint">支持 Excel（按「导出」的格式）、Word、CSV、纯文本。导入结果先进暂存，检查、试跑后再发布；发布前都可以从历史版本恢复。</p>
+            <div className="cl-choice">
+              <button onClick={() => { importMode.current = 'merge'; setImportAsk(false); fileRef.current?.click(); }}>
+                <b>合并</b><small>按模块 + 审查项名称对上的更新，新的加进来；文件里没有的审查项停用，不删除。</small>
+              </button>
+              <button onClick={() => { importMode.current = 'replace'; setImportAsk(false); fileRef.current?.click(); }}>
+                <b>替换</b><small>以文件为准：文件里没有的审查项删除，没有审查项的模块也删除。适合整体换成新清单。</small>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {history && (
         <div className="cl-modal-mask" onClick={() => setHistory(false)}>
           <div className="cl-modal is-wide" onClick={(e) => e.stopPropagation()}>
@@ -175,6 +210,7 @@ export function ChecklistPage({ api }: { api: Api }) {
           setPublishing(false); await reload(); flash('green', `已发布为 v${r.version}，下次解析生效`);
         }} />}
     </div>
+    </RolesCtx.Provider>
   );
 }
 
@@ -317,7 +353,7 @@ function PublishDialog({ L, draft, changed, trialOf, dirty, onCancel, onPublish 
         )}
         {problems.map((p) => <p key={p} className="rp-msg is-red">{p}</p>)}
         {untested.length > 0 && <p className="rp-msg is-red">还有 {untested.length} 个改过的审查项没试跑，试跑后才能发布。</p>}
-        {failed.length > 0 && <label className="cl-field"><small>有审查项试跑没通过，仍要发布请写明理由</small><input className="cl-input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="例如：漏判的是旧标书的特殊写法，已和 BSD 确认" /></label>}
+        {failed.length > 0 && <label className="cl-field"><small>有审查项试跑没通过，仍要发布请写明理由</small><input className="cl-input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="例如：漏判的是旧标书的特殊写法，已和 BSPD 确认" /></label>}
         <label className="cl-field"><small>这一版改了什么（选填）</small><input className="cl-input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如：质保年限红线改为 20 年" /></label>
         {err && <p className="rp-msg is-red">{err}</p>}
         <footer>
@@ -333,6 +369,40 @@ function PublishDialog({ L, draft, changed, trialOf, dirty, onCancel, onPublish 
 
 // ---------- 规则助理 ----------
 const QUICK: [string, string][] = [['新增一个审查项', '加一个审查项：'], ['改这条红线', '把这个审查项的红线改成：'], ['补全检索词', '帮我补全这个审查项的检索词']];
+/** 角色字典（系统设置）。被引用的角色不能删；代码改了，引用处一起改 */
+function RolesPanel({ cl, onChange, disabled, legacy }: { cl: Checklist; onChange: (r: RoleDef[]) => void; disabled: boolean; legacy: boolean }) {
+  const [code, setCode] = useState('');
+  const set = (k: number, p: Partial<RoleDef>) => onChange(cl.roles.map((r, j) => (j === k ? { ...r, ...p } : r)));
+  const add = () => {
+    const c = code.trim();
+    if (!c || cl.roles.some((r) => r.code === c)) return;
+    onChange([...cl.roles, { code: c, label: '' }]); setCode('');
+  };
+  return (
+    <div className="rp-card cl-pad cl-roles">
+      <div className="cl-part-head"><Users size={14} /><b>角色</b><small>审查项的主责人、支持人，模块默认分工都从这里选。被引用的角色不能删除。</small></div>
+      {legacy && <p className="cl-banner">后端还没升级到角色字典，现在只能用这 6 个固定角色（BSD 即 BSPD）。升级后这里可以增删、改名。</p>}
+      <table className="rp-table">
+        <thead><tr><th style={{ width: 180 }}>代码</th><th>说明</th><th style={{ width: 90 }}>引用次数</th><th style={{ width: 40 }} /></tr></thead>
+        <tbody>
+          {cl.roles.map((r, k) => {
+            const used = roleUsage(cl, r.code);
+            return (
+              <tr key={k}>
+                <td><b>{r.code}</b></td>
+                <td><input className="cl-input" value={r.label} disabled={disabled} placeholder="例如：财务" onChange={(e) => set(k, { label: e.target.value })} /></td>
+                <td>{used || '—'}</td>
+                <td>{!disabled && <button className="rp-icon" disabled={used > 0} title={used ? `有 ${used} 处在用，不能删除` : '删除'} onClick={() => onChange(cl.roles.filter((_, j) => j !== k))}><Trash2 size={13} /></button>}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {!disabled && <div className="cl-row"><input className="cl-input" style={{ width: 180 }} value={code} placeholder="新角色代码，如 FNC" onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} /><button className="rp-btn" disabled={!code.trim()} onClick={add}><Plus size={13} />添加角色</button></div>}
+    </div>
+  );
+}
+
 function Assistant({ source, cl, focus, onApply, onClose, hasDraft }: {
   source: ReturnType<typeof makeSource>; cl: Checklist; focus: { moduleId?: string; itemId?: string };
   onApply: (ops: ChecklistOp[]) => string[]; onClose: () => void; hasDraft: boolean;
@@ -391,4 +461,3 @@ function Assistant({ source, cl, focus, onApply, onClose, hasDraft }: {
 }
 
 export type { Role };
-void ROLES; void ROLE_NAME;

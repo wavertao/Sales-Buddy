@@ -22,7 +22,12 @@ export type FileRole =
 
 export type Severity = 'high' | 'medium' | 'low';
 export type Strength = 'prohibited' | 'mandatory' | 'required' | 'recommended';
-export type TeamRole = 'SLS' | 'PM' | 'SC' | 'QA' | 'AMD' | 'BSD';
+export type TeamRole = string;
+export interface ChecklistRole { code: TeamRole; label: string }
+export const TENDER_PROJECT_TYPES = ['EPC', '仅供货', '纯设备', 'LTSA·运维'] as const;
+export type TenderProjectType = (typeof TENDER_PROJECT_TYPES)[number];
+export type ChecklistApplicability = '全部' | TenderProjectType;
+export interface ChecklistDedupe { role: 'primary' | 'related'; primaryItemId?: string; topic?: string }
 
 export interface FileRoleRule {
   id: string; role: FileRole; label: string;
@@ -127,6 +132,8 @@ export interface ChecklistModule {
   deliverables: GeneralDeliverable[];
 }
 export interface ReviewItem {
+  applicability?: ChecklistApplicability[];
+  dedupe?: ChecklistDedupe;
   id: string; moduleId: string; subcategoryId?: string;
   name: string; ask: string; owner?: TeamRole; supporters: TeamRole[];
   typicalResponses: string[]; redLines: RedLine[]; terms: string[]; enabled: boolean;
@@ -162,10 +169,22 @@ export interface TrialReport {
 /** 必查词：出现即必须送审，并至少标到指定档位 */
 export interface MustWord { id: string; word: string; level: 'prohibited' | 'mandatory' | 'risk'; category?: TenderCategory; source?: string; enabled: boolean }
 /** 标准与资质库：标书要求的标准号和我方证书比对 */
+export function checklistTrialInput(item: Pick<ReviewItem, 'moduleId' | 'name' | 'ask' | 'terms' | 'enabled' | 'applicability' | 'dedupe'> & { redLines: readonly Pick<RedLine, 'text' | 'level'>[] }) {
+  const values: unknown[] = [item.moduleId, item.name, item.ask, item.redLines.map(({ text, level }) => [text, level]), item.terms, item.enabled];
+  const scope = item.applicability;
+  const types = scope && !scope.includes('全部') ? [...new Set(scope)].sort() : [];
+  if (types.length || item.dedupe) {
+    const dedupe = item.dedupe;
+    values.push(types, dedupe ? [dedupe.role, dedupe.primaryItemId, dedupe.topic] : null);
+  }
+  return values;
+}
+
 export interface StandardEntry { id: string; code: string; status: 'have' | 'missing' | 'version'; expires?: string; note?: string }
 export interface Guards { mustWords: MustWord[]; standards: StandardEntry[] }
 
 export interface TenderRuleSet {
+  roles: ChecklistRole[];
   modules: ChecklistModule[];
   items: ReviewItem[];
   /** 程序兜底：必查词、标准库；数据一致性用 fields 里打开「查矛盾」的字段 */
@@ -209,6 +228,8 @@ export interface OverrideLink {
   target?: { fileName: string; section: string; page: number };
 }
 export interface DecompItem {
+  applicable?: boolean;
+  alsoInvolved?: string[];
   supporters?: TeamRole[];
   id: string; no: number; category: TenderCategory; title: string; text: string;
   strength?: Strength; risks: { label: string; severity: Severity; advice: string }[];
@@ -241,6 +262,7 @@ export interface TenderWorkItem {
 }
 /** 人工改判：同一投标下按 clauseKey 记一条，重传新版后继续生效；也是后续自进化的标准答案。 */
 export interface ClauseReview {
+  applicable?: boolean;
   isRequirement: boolean; category?: TenderCategory; strength?: Strength; note?: string;
   /** 归他方：业主或其他承包商的责任，移出我方分解表 */
   party?: 'bidder' | 'owner' | 'other';

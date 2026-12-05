@@ -108,7 +108,7 @@ test('标准模板按表头导入，不调用模型，保留原清单和编号',
   ].map((row) => row.map((cell) => '"' + cell.replace(/"/g, '""') + '"').join(',')).join('\r\n');
   for (const [name, bytes] of [['清单.xlsx', workbook], ['清单.csv', Buffer.from(csv)]] as const) {
     const result = await importChecklist(name, bytes, draft, null);
-    assert.deepEqual(result.changes, { added: [], updated: [], disabled: [] });
+    assert.deepEqual(result.changes, { added: [], updated: [], disabled: [], deleted: [], addedRoles: [] });
     assert.deepEqual(result.draft.items.map((item) => item.id), [itemId]);
     assert.deepEqual(result.draft.items[0]?.redLines, draft.items[0]?.redLines);
   }
@@ -204,4 +204,40 @@ test('工作项归纳保留自定义模块与历史偏差条款', async () => {
   assert.deepEqual(grouped.map((group) => [group.category, group.source, group.requirementKeys]), [
     ['m-000001', 'model', ['m-000001']], ['deviation', 'fallback', ['deviation']],
   ]);
+});
+
+test('DOR 工厂清单可全量往返，并阻止删除仍被引用的角色', async () => {
+  const { DEFAULT_RULES } = await import('../apps/server/src/tender/default-rules.ts');
+  const { LEGACY_DEFAULT_ITEMS } = await import('../apps/server/src/tender/default-checklist.ts');
+  const { defaultModules, upgradeChecklist } = await import('../apps/server/src/tender/checklist-migration.ts');
+  const { upgrade, getRules, saveChecklistDraft } = await import('../apps/server/src/tender/rules.ts');
+  const factory: TenderRuleSet = { ...DEFAULT_RULES, version: 1, updatedAt: '', updatedBy: 'test' };
+  const old = upgrade({ ...factory, roles: undefined, modules: defaultModules(), items: upgradeChecklist(LEGACY_DEFAULT_ITEMS) });
+  assert.ok(old.roles.some(({ code }) => code === 'BSPD'));
+  assert.ok(!JSON.stringify(old).includes('"BSD"'));
+  assert.deepEqual([factory.items.length, factory.modules.length, factory.roles.length], [172, 12, 23]);
+  const workbook = await exportChecklist(factory);
+  const { draft, changes } = await importChecklist('dor.xlsx', workbook, old, null, 'replace');
+  assert.deepEqual([draft.items.length, draft.modules.length, changes.added.length, changes.deleted.length, draft.roles.length], [172, 12, 172, 20, 23]);
+  assert.ok(draft.roles.filter(({ code }) => changes.addedRoles.includes(code)).every(({ label }) => label === ''));
+  const delay = draft.items.find(({ name }) => name === '延误违约金')!;
+  assert.deepEqual([delay.owner, delay.supporters, delay.redLines.map(({ level }) => level)], ['OPS-CM', ['SLS', 'PM'], ['high', 'high', 'medium', 'medium']]);
+  const foundation = draft.items.find(({ name }) => name === '基础与结构设计')!;
+  assert.deepEqual(foundation.applicability, ['EPC']);
+  assert.equal(foundation.dedupe?.role, 'related');
+  assert.equal(draft.items.find(({ id }) => id === foundation.dedupe?.primaryItemId)?.name, '基础、道路、排水与建筑物');
+  const roundtrip = await importChecklist('dor.xlsx', await exportChecklist(draft), draft, null, 'replace');
+  assert.deepEqual(roundtrip.changes, { added: [], updated: [], disabled: [], deleted: [], addedRoles: [] });
+
+  const published = getRules();
+  const state = getChecklistDraft();
+  const current = state.draft ?? published;
+  const admin = { id: '005-admin', name: '管理员', role: 'admin' as const, teamId: 'test' };
+  const used = current.modules[0].defaults.owner;
+  await assert.rejects(saveChecklistDraft(admin, { baseVersion: published.version, draftRev: state.draftRev,
+    rules: { ...current, roles: current.roles.filter(({ code }) => code !== used) } }), /仍被审查项或模块引用/);
+  const manager = { ...admin, role: 'manager' as const };
+  await assert.rejects(saveChecklistDraft(manager, { baseVersion: published.version, draftRev: state.draftRev,
+    rules: { ...current, roles: current.roles.map((entry, index) => index ? entry : { ...entry, label: entry.label + '变更' }) } }), /只有管理员可以编辑角色字典/);
+  assert.equal(getChecklistDraft().draftRev, state.draftRev);
 });

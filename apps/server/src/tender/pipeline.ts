@@ -2,7 +2,7 @@ import { normalizeChecklistCategory } from './checklist-migration.ts';
 import { now, uid } from '../db.ts';
 import type {
   DecompItem, ExcludedClause, FieldHit, FieldSummary, FileRole, JudgeSummary, OverrideLink, ParsedFile, RulePreviewClause, Severity, Strength,
-  TenderCategory, TenderParseResult, TenderProgress, TenderRuleSet, ReviewItem,
+  TenderCategory, TenderParseResult, TenderProgress, TenderProjectType, TenderRuleSet, ReviewItem,
 } from '../../../../packages/contracts/tender.ts';
 import { BUILTIN_MODULES, keywordsPattern, rulePattern } from '../../../../packages/contracts/tender.ts';
 import { missingChecks, programChecks } from './checks.ts';
@@ -346,7 +346,7 @@ export function itemStats(items: DecompItem[], modules: TenderRuleSet['modules']
 export function ownerFields(rules: TenderRuleSet, category: TenderCategory, deadlineIso?: string, item?: ReviewItem) {
   const owner = rules.modules.find((m) => m.id === normalizeChecklistCategory(category))?.defaults;
   return {
-    owner: item?.owner ?? owner?.owner ?? 'SLS' as const, reviewer: owner?.reviewer ?? 'BSD' as const,
+    owner: item?.owner ?? owner?.owner ?? 'SLS' as const, reviewer: owner?.reviewer ?? 'BSPD' as const,
     supporters: item?.supporters.length ? item.supporters : owner?.supporters ?? [],
     dueDate: deadlineIso && owner ? addDays(deadlineIso, owner.dueOffsetDays) : undefined,
   };
@@ -358,7 +358,7 @@ export const deadlineOf = (fields: FieldSummary[]) => {
 };
 export const titleOfClause = (text: string) => titleOf(text);
 
-export type ParseOptions = { judge?: JudgeRunner; onProgress?: (p: TenderProgress) => void; onExcluded?: (runId: string, excluded: ExcludedClause[]) => void };
+export type ParseOptions = { projectType?: TenderProjectType; judge?: JudgeRunner; onProgress?: (p: TenderProgress) => void; onExcluded?: (runId: string, excluded: ExcludedClause[]) => void };
 
 export async function parsePackage(rules: TenderRuleSet, packageName: string, files: SourceFile[], source: 'sample' | 'upload', opts: ParseOptions = {}): Promise<TenderParseResult> {
   const t0 = Date.now();
@@ -432,6 +432,8 @@ export async function parsePackage(rules: TenderRuleSet, packageName: string, fi
   })) : [];
   const riskLabels = rules.risks.filter((r) => r.enabled).map((r) => r.label);
   const reviewItems = (rules.items || []).filter((i) => i.enabled);
+  const reviewById = new Map(reviewItems.map((item) => [item.id, item]));
+  const rootOf = (item: ReviewItem) => item.dedupe?.role === 'related' ? item.dedupe.primaryItemId || item.id : item.id;
   const outcome: JudgeOutcome | undefined = opts.judge && candidates.length ? await opts.judge(candidates, rules.judge, progress, riskLabels, reviewItems) : undefined;
   // 模型自拟的风险名去掉空格后和规则库重名的，统一成规则库的名称和处理建议
   const ruleRisk = new Map(rules.risks.map((r) => [r.label.replace(/\s+/g, ''), r]));
@@ -449,40 +451,67 @@ export async function parsePackage(rules: TenderRuleSet, packageName: string, fi
     const verdict = outcome?.verdicts.get(key);
     const ruleCategory = tag.category ?? itemHits[0]?.moduleId;
     const ruleKeep = keep || (!verdict && itemHits.length > 0);
-    const m: Merged = outcome
+    const merged: Merged = outcome
       ? mergeVerdict({ keep: ruleKeep, category: ruleCategory, strength: tag.strength, risks: ruleRisks }, outcome.verdicts.get(key), rules.judge.minConfidence, outcome.source)
       : { include: ruleKeep, category: ruleCategory, strength: tag.strength, risks: ruleRisks, source: 'rule', needsReview: false, reviewReasons: [] };
-    if (!m.include) {
+    if (!merged.include) {
       // 有信号但没进表的都留下来，人才能看到漏了什么；完全没信号的是封面、目录这类，不存
-      const reason = m.excludedBecause || (tag.strength || tag.risks.length || tag.score > 0 ? '规则没有选中' : '');
+      const reason = merged.excludedBecause || (tag.strength || tag.risks.length || tag.score > 0 ? '规则没有选中' : '');
       if (reason) excluded.push({ clauseKey: key, text: cl.text.slice(0, CLAUSE_TEXT_CAP), fileId: w.file.id, fileName: w.file.name, fileRole: w.file.role, section: cl.section.title, page: cl.page, reason, score: tag.score, amended: amendedSections.has(`${w.file.name}::${cl.section.title}`), ruleCategory: tag.category, ruleStrength: tag.strength });
       continue;
     }
-    if (!m.category) continue;
-    m.category = normalizeChecklistCategory(m.category);
-    const dedupe = cl.text.slice(0, 140).toLowerCase().replace(/[^a-z0-9一-龥]/g, '');
-    if (seen.has(dedupe)) continue;
-    seen.add(dedupe);
-    // 程序校验与兜底：审查项的数值红线、标准与资质库；结论冲突以程序为准并标待确认
-    const reviewItem = reviewItems.find((i) => i.id === verdict?.reviewItem) || (!verdict ? itemHits[0] : undefined);
-    if (reviewItem) m.category = reviewItem.moduleId;
-    else if (!rules.modules.some((module) => module.id === m.category)) m.category = tag.category ?? 'commercial';
-    const pc = programChecks(cl.text, reviewItem, verdict?.values || [], rules.guards?.standards || [], verdict?.redLines);
-    if (pc.strength && m.strength !== 'prohibited') { m.strength = pc.strength; }
-    m.risks = [...m.risks.filter((risk) => !pc.risks.some((check) => check.label === risk.label)), ...pc.risks];
-    if (pc.reasons.length) { m.needsReview = true; m.reviewReasons = [...m.reviewReasons, ...pc.reasons]; }
-    items.push({
-      id: '', no: 0, category: m.category, title: titleOf(cl.text), text: cl.text.slice(0, CLAUSE_TEXT_CAP),
-      strength: m.strength, risks: [...new Map(m.risks.map(canonRisk).map((x) => [x.label, x])).values()],
-      fileId: w.file.id, fileName: w.file.name, fileRole: w.file.role, section: cl.section.title, page: cl.page,
-      ...ownerFields(rules, m.category, deadlineIso, reviewItem),
-      score: tag.score, amended: amendedSections.has(`${w.file.name}::${cl.section.title}`),
-      clauseKey: key, source: m.source, summary: m.summary, quote: m.quote, reason: m.reason, confidence: m.confidence,
-      needsReview: m.needsReview || undefined, reviewReasons: m.reviewReasons.length ? m.reviewReasons : undefined,
-      ruleCategory: tag.category, ruleStrength: tag.strength,
-      reviewItem: reviewItem?.id, checks: pc.checks.length ? pc.checks : undefined,
-    });
-    if (verdict) valuesOf.set(items[items.length - 1], verdict.values || []);
+    const matched = verdict?.requirements?.filter((req) => req.reviewItem && reviewById.has(req.reviewItem) && cl.text.includes(req.text)) || [];
+    const requirements = matched.length ? matched : [{
+      text: cl.text, reviewItem: verdict?.reviewItem || (!verdict ? itemHits[0]?.id : undefined),
+      alsoInvolved: itemHits.map((item) => item.id),
+    }];
+    const groups = new Map<string, { text: string; selectedId?: string; ids: Set<string> }>();
+    for (const req of requirements) {
+      const selected = req.reviewItem ? reviewById.get(req.reviewItem) : undefined;
+      const root = selected ? rootOf(selected) : undefined;
+      const groupKey = JSON.stringify([req.text, root]);
+      const group = groups.get(groupKey) || { text: req.text, selectedId: selected?.id, ids: new Set<string>() };
+      if (selected) group.ids.add(selected.id);
+      for (const id of req.alsoInvolved || []) {
+        const related = reviewById.get(id);
+        if (related && rootOf(related) === root) group.ids.add(id);
+      }
+      groups.set(groupKey, group);
+    }
+    for (const { text, selectedId, ids } of groups.values()) {
+      const selected = selectedId ? reviewById.get(selectedId) : undefined;
+      const reviewItem = selected && ids.size > 1 ? reviewById.get(rootOf(selected)) || selected : selected;
+      const alsoInvolved = reviewItem ? [...ids].filter((id) => id !== reviewItem.id) : [];
+      const itemKey = groups.size > 1 ? key + ':req:' + clauseKey((reviewItem?.id || '') + ':' + text) : key;
+      const m = { ...merged, category: reviewItem?.moduleId || merged.category };
+      if (!m.category) continue;
+      m.category = normalizeChecklistCategory(m.category);
+      const dedupe = text.slice(0, 140).toLowerCase().replace(/[^a-z0-9一-龥]/g, '') + (matched.length ? ':' + (reviewItem?.id || '') : '');
+      if (seen.has(dedupe)) continue;
+      seen.add(dedupe);
+      // 程序校验与兜底：审查项的数值红线、标准与资质库；结论冲突以程序为准并标待确认
+      if (!reviewItem && !rules.modules.some((module) => module.id === m.category)) m.category = tag.category ?? 'commercial';
+      const applicability = reviewItem?.applicability;
+      const applicable = opts.projectType && applicability?.length && !applicability.includes('全部')
+        ? applicability.includes(opts.projectType) : undefined;
+      const values = matched.length ? [] : verdict?.values || [];
+      const pc = programChecks(text, reviewItem, values, rules.guards?.standards || [], matched.length ? undefined : verdict?.redLines);
+      if (pc.strength && m.strength !== 'prohibited') { m.strength = pc.strength; }
+      m.risks = [...m.risks.filter((risk) => !pc.risks.some((check) => check.label === risk.label)), ...pc.risks];
+      if (pc.reasons.length) { m.needsReview = true; m.reviewReasons = [...m.reviewReasons, ...pc.reasons]; }
+      items.push({
+        id: '', no: 0, category: m.category, title: titleOf(text), text: text.slice(0, CLAUSE_TEXT_CAP),
+        strength: m.strength, risks: [...new Map(m.risks.map(canonRisk).map((x) => [x.label, x])).values()],
+        fileId: w.file.id, fileName: w.file.name, fileRole: w.file.role, section: cl.section.title, page: cl.page,
+        ...ownerFields(rules, m.category, deadlineIso, reviewItem),
+        score: tag.score, amended: amendedSections.has(`${w.file.name}::${cl.section.title}`),
+        clauseKey: itemKey, source: m.source, summary: matched.length ? undefined : m.summary, quote: matched.length ? text : m.quote, reason: m.reason, confidence: m.confidence,
+        needsReview: m.needsReview || undefined, reviewReasons: m.reviewReasons.length ? m.reviewReasons : undefined,
+        ruleCategory: tag.category, ruleStrength: tag.strength,
+        reviewItem: reviewItem?.id, applicable, alsoInvolved: alsoInvolved.length ? alsoInvolved : undefined, checks: pc.checks.length ? pc.checks : undefined,
+      });
+      if (verdict) valuesOf.set(items[items.length - 1], values);
+    }
   }
   if (outcome) missingChecks(items.map((it) => ({
     reviewItem: it.reviewItem, strength: it.strength, values: valuesOf.get(it),

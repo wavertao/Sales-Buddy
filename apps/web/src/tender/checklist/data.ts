@@ -1,7 +1,9 @@
 import type {
-  ChatMsg, Checklist, ChecklistModule, ChecklistOp, CkItem, DeliverableMode, ModuleDefaults, RedLine, RiskLevel, Role,
+  ChatMsg, Checklist, ChecklistModule, ChecklistOp, CkItem, DeliverableMode, ModuleDefaults, RedLine, RiskLevel, Role, RoleDef,
   StandardEntry, TrialBidOption, TrialReport, TrialRow,
 } from './types';
+import { DEFAULT_ROLES, LEGACY_ROLES, ROLE_ALIAS } from './types';
+import { checklistTrialInput } from '../../../../../packages/contracts/tender';
 
 type Api = (path: string, options?: Record<string, unknown>) => Promise<any>;
 type Any = any;
@@ -11,7 +13,7 @@ const clone = <T,>(v: T): T => structuredClone(v);
 
 /** 和后端约定的审查项指纹：只算影响解析结果的字段，改主责人、支持人、典型应答不需要重新试跑 */
 export async function itemHash(i: CkItem): Promise<string> {
-  const raw = JSON.stringify([i.moduleId, i.name, i.ask, i.redLines.map((r) => [r.text, r.level]), i.terms, i.enabled]);
+  const raw = JSON.stringify(checklistTrialInput(i));
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12);
 }
@@ -29,7 +31,48 @@ export function validate(cl: Checklist): string[] {
     if (names.some((n) => !n)) out.push(`「${m.name}」有审查项没写名称`);
   }
   for (const i of cl.items) if (i.redLines.some((r) => !r.text.trim())) out.push(`「${i.name}」有红线没写内容`);
+  const codes = cl.roles.map((r) => r.code.trim());
+  if (codes.some((c) => !c)) out.push('角色字典里有角色没写代码');
+  const dupRole = codes.find((c, k) => c && codes.indexOf(c) !== k);
+  if (dupRole) out.push(`角色字典里「${dupRole}」重复了`);
+  const unknown = [...new Set(rolesInUse(cl).filter((c) => !codes.includes(c)))];
+  if (unknown.length) out.push(`这些角色不在角色字典里：${unknown.join('、')}`);
   return out;
+}
+
+/** 清单里所有被引用的角色代码（审查项主责 / 支持、模块默认分工、一般交付物） */
+export function rolesInUse(cl: Pick<Checklist, 'modules' | 'items'>): string[] {
+  const out: string[] = [];
+  for (const m of cl.modules) {
+    out.push(m.defaults.owner, m.defaults.reviewer, ...m.defaults.supporters, ...m.deliverables.map((d) => d.owner));
+  }
+  for (const i of cl.items) { if (i.owner) out.push(i.owner); out.push(...i.supporters); }
+  return out.filter(Boolean);
+}
+/** 某个角色被哪些地方引用，用于删除角色前提示 */
+export function roleUsage(cl: Checklist, code: string): number { return rolesInUse(cl).filter((c) => c === code).length; }
+
+/**
+ * 旧代码改成新代码（BSD → BSPD），并保证字典里有被引用的角色。
+ * legacy：后端还没有角色字典，只认 6 个固定角色，此时不改代码、字典固定。
+ */
+export function normalizeRoles(cl: Checklist, legacy = false): Checklist {
+  if (legacy) return { ...cl, roles: LEGACY_ROLES };
+  const fix = (c: string) => ROLE_ALIAS[c] || c;
+  const fixList = (l: string[]) => [...new Set(l.map(fix))];
+  const next: Checklist = {
+    ...cl,
+    modules: cl.modules.map((m) => ({
+      ...m,
+      defaults: { ...m.defaults, owner: fix(m.defaults.owner), reviewer: fix(m.defaults.reviewer), supporters: fixList(m.defaults.supporters) },
+      deliverables: m.deliverables.map((d) => ({ ...d, owner: fix(d.owner) })),
+    })),
+    items: cl.items.map((i) => ({ ...i, owner: i.owner ? fix(i.owner) : i.owner, supporters: fixList(i.supporters) })),
+    roles: (cl.roles?.length ? cl.roles : DEFAULT_ROLES).filter((r) => !ROLE_ALIAS[r.code]),
+  };
+  const known = new Set(next.roles.map((r) => r.code));
+  for (const c of rolesInUse(next)) if (!known.has(c)) { next.roles = [...next.roles, { code: c, label: '' }]; known.add(c); }
+  return next;
 }
 
 /** 把改动指令应用到清单上；引用不存在的编号的指令跳过并说明原因 */
@@ -125,8 +168,8 @@ export const emptyItem = (moduleId: string, subcategoryId?: string): CkItem => (
 const MODULE_SEED: [string, string, Role, Role, number, string[], [string, DeliverableMode, Role][]][] = [
   ['technical', '技术', 'SC', 'PM', 7, ['性能保证', '认证与安全', '并网与控制'], [['技术响应 / 偏差表', 'carry', 'SC'], ['技术方案', 'when-related', 'SC'], ['设备配置清单', 'always', 'SC']]],
   ['delivery', '交付', 'PM', 'SLS', 6, ['工期与里程碑'], [['交付响应表', 'carry', 'PM'], ['项目实施计划', 'when-related', 'PM']]],
-  ['price', '价格', 'SLS', 'BSD', 4, ['报价与调价', '付款'], [['报价响应表', 'carry', 'SLS'], ['报价单', 'always', 'SLS'], ['成本测算', 'always', 'SLS']]],
-  ['commercial', '商务', 'SLS', 'BSD', 5, ['保函与保证金', '合同责任', '合规', '投标递交与资格'], [['商务响应 / 偏差表', 'carry', 'SLS'], ['合同风险评审', 'always', 'SLS']]],
+  ['price', '价格', 'SLS', 'BSPD', 4, ['报价与调价', '付款'], [['报价响应表', 'carry', 'SLS'], ['报价单', 'always', 'SLS'], ['成本测算', 'always', 'SLS']]],
+  ['commercial', '商务', 'SLS', 'BSPD', 5, ['保函与保证金', '合同责任', '合规', '投标递交与资格'], [['商务响应 / 偏差表', 'carry', 'SLS'], ['合同风险评审', 'always', 'SLS']]],
   ['quality', '质量', 'QA', 'PM', 5, ['检验与验收', '质量体系'], [['质量响应表', 'carry', 'QA'], ['质量计划 / ITP', 'when-related', 'QA']]],
   ['aftersales', '售后', 'AMD', 'PM', 5, ['运维与 LTSA', '质保'], [['售后响应表', 'carry', 'AMD'], ['质保与服务方案', 'when-related', 'AMD']]],
 ];
@@ -179,7 +222,7 @@ export function migrateLegacy(rules: Any): Checklist {
     owner: 'QA', supporters: [], typicalResponses: ['ISO 9001 证书', 'ITP 检验与试验计划', '质量计划'], redLines: [],
     terms: ['ISO 9001', 'quality management system', 'ITP', 'inspection and test plan', 'quality plan', '质量管理体系', '检验与试验计划', '质量计划'], enabled: true,
   });
-  return { modules, items, standards: rules.guards?.standards || [] };
+  return normalizeRoles({ modules, items, standards: rules.guards?.standards || [], roles: rules.roles || [] }, !Array.isArray(rules.roles));
 }
 
 // ---------- 数据源 ----------
@@ -193,8 +236,8 @@ export type Loaded = {
 };
 const PREVIEW_KEY = 'sb-checklist-preview-draft';
 const PREVIEW_TRIALS = 'sb-checklist-preview-trials';
-const fromRules = (r: Any): Checklist => ({ modules: r.modules, items: r.items, standards: r.guards?.standards || [] });
-const toRules = (raw: Any, cl: Checklist) => ({ ...raw, modules: cl.modules, items: cl.items, guards: { ...(raw.guards || {}), standards: cl.standards } });
+const fromRules = (r: Any): Checklist => normalizeRoles({ modules: r.modules, items: r.items, standards: r.guards?.standards || [], roles: r.roles || [] }, !Array.isArray(r.roles));
+const toRules = (raw: Any, cl: Checklist) => ({ ...raw, modules: cl.modules, items: cl.items, ...(Array.isArray(raw.roles) ? { roles: cl.roles } : {}), guards: { ...(raw.guards || {}), standards: cl.standards } });
 const read = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
 const write = (k: string, v: unknown) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch { /* 浏览器存储不可用时只是不保留草稿 */ } };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -203,13 +246,15 @@ const token = () => { try { return localStorage.getItem('sb-token') || ''; } cat
 export function makeSource(api: Api) {
   let mode: 'live' | 'preview' = 'live';
   let raw: Any = null;
+  /** 后端是否已升级到角色字典（同批上线的还有导入方式、适用项目类型、去重归属） */
+  const roleDict = () => Array.isArray(raw?.roles);
 
   async function load(): Promise<Loaded> {
     const j = await api('/tender/rules');
     raw = j.rules;
     mode = Array.isArray(j.rules?.modules) ? 'live' : 'preview';
     const published = mode === 'live' ? fromRules(j.rules) : migrateLegacy(j.rules);
-    const draft = mode === 'live' ? (j.draft ? fromRules(j.draft) : null) : read<Checklist | null>(PREVIEW_KEY, null);
+    const draft = mode === 'live' ? (j.draft ? fromRules(j.draft) : null) : (() => { const d = read<Checklist | null>(PREVIEW_KEY, null); return d && normalizeRoles(d, !Array.isArray(j.rules?.roles)); })();
     return {
       mode, published, draft, draftRev: j.draftRev || 0,
       version: j.rules.version, updatedAt: j.rules.updatedAt, updatedBy: j.rules.updatedBy,
@@ -272,14 +317,15 @@ export function makeSource(api: Api) {
 
   async function assistant(messages: ChatMsg[], cl: Checklist, focus: { moduleId?: string; itemId?: string }): Promise<{ reply: string; ops: ChecklistOp[] }> {
     if (mode === 'preview') return { reply: '规则助理要等后端升级后才能用。现在可以直接在左边的表格里改，改动会暂存在本机浏览器。', ops: [] };
-    return api('/tender/rules/assistant', { method: 'POST', body: { messages: messages.map(({ role, content }) => ({ role, content })), draft: { modules: cl.modules, items: cl.items }, focus } });
+    return api('/tender/rules/assistant', { method: 'POST', body: { messages: messages.map(({ role, content }) => ({ role, content })), draft: { modules: cl.modules, items: cl.items }, roles: cl.roles, focus } });
   }
 
-  async function importFile(file: File, draftRev: number): Promise<{ summary: string; draft: Checklist; draftRev: number; changes: string[] }> {
+  async function importFile(file: File, draftRev: number, importMode: 'merge' | 'replace' = 'merge'): Promise<{ summary: string; draft: Checklist; draftRev: number; changes: string[] }> {
     if (mode === 'preview') throw new Error('导入审查清单要等后端升级后才能用');
     const body = new FormData();
     body.append('file', file);
     body.append('draftRev', String(draftRev));
+    if (roleDict()) body.append('mode', importMode); // 旧后端只收 draftRev 一个字段
     const r = await fetch('/api/tender/rules/checklist/import', { method: 'POST', headers: { Authorization: 'Bearer ' + token() }, body });
     const j = await r.json();
     if (!r.ok) throw new Error(j.message || j.error || '导入失败');
@@ -299,7 +345,7 @@ export function makeSource(api: Api) {
     download(new Blob(['﻿' + checklistCsv(cl)], { type: 'text/csv;charset=utf-8' }), `审查清单-${new Date().toISOString().slice(0, 10)}.csv`);
   }
 
-  return { load, saveDraft, discardDraft, publish, trialBids, runTrial, lastTrial, answer, regenTerms, assistant, importFile, exportFile, get mode() { return mode; } };
+  return { load, saveDraft, discardDraft, publish, trialBids, runTrial, lastTrial, answer, regenTerms, assistant, importFile, exportFile, get mode() { return mode; }, get roleDict() { return roleDict(); } };
 }
 export type Source = ReturnType<typeof makeSource>;
 
@@ -313,10 +359,13 @@ function download(blob: Blob, name: string) {
 function checklistCsv(cl: Checklist) {
   const q = (v: string) => `"${v.replace(/"/g, '""')}"`;
   const lv: Record<RiskLevel, string> = { veto: '否决', high: '高风险', medium: '中风险', low: '低风险' };
-  const rows = [['模块', '子类别', '审查项', '要审什么', '红线', '检索词', '建议主责人', '支持人', '典型所需应答', '启用']];
+  const rows = [['模块', '子类别', '审查项', '要审什么', '红线', '检索词', '建议主责人', '支持人', '典型所需应答', '启用', '适用项目类型', '去重归属']];
+  const ref = (id?: string) => { const t = cl.items.find((x) => x.id === id); const m = cl.modules.find((x) => x.id === t?.moduleId); return t ? `${m?.name.slice(0, 2) || ''} ${t.name}` : ''; };
   for (const m of cl.modules) for (const i of cl.items.filter((x) => x.moduleId === m.id)) rows.push([
     m.name, m.subcategories.find((s) => s.id === i.subcategoryId)?.name || '', i.name, i.ask,
     i.redLines.map((r) => `${r.text}｜${lv[r.level]}`).join('\n'), i.terms.join('、'), i.owner || '', i.supporters.join('、'), i.typicalResponses.join('、'), i.enabled ? '是' : '否',
+    (i.applicability || ['全部']).join('、'),
+    !i.dedupe ? '' : i.dedupe.role === 'primary' ? `主条目（${i.dedupe.topic || ''}）` : `也涉及 → ${ref(i.dedupe.primaryItemId)}`,
   ]);
   return rows.map((r) => r.map(q).join(',')).join('\r\n');
 }

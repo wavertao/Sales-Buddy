@@ -1,17 +1,21 @@
 import { z } from 'zod';
-import type { ChecklistModule, ChecklistOp, ReviewItem } from './tender.ts';
+import type { ChecklistModule, ChecklistOp, ChecklistRole, ReviewItem } from './tender.ts';
 
-export type ChecklistDraft = { modules: ChecklistModule[]; items: ReviewItem[] };
+export type ChecklistDraft = { modules: ChecklistModule[]; items: ReviewItem[]; roles?: ChecklistRole[] };
 
 const name = z.string().trim().min(1).max(120);
 const id = z.string().trim().min(1).max(80);
-export const checklistRoleSchema = z.enum(['SLS', 'PM', 'SC', 'QA', 'AMD', 'BSD']);
+export const checklistRoleSchema = z.string().trim().min(1).max(80).transform((code) => code === 'BSD' ? 'BSPD' : code);
+export const checklistRoleEntrySchema = z.object({ code: checklistRoleSchema, label: z.string().trim().max(120) });
+export const checklistApplicabilitySchema = z.array(z.enum(['全部', 'EPC', '仅供货', '纯设备', 'LTSA·运维'])).min(1).max(5);
+export const checklistDedupeSchema = z.object({ role: z.enum(['primary', 'related']), primaryItemId: id.optional(), topic: z.string().trim().max(120).optional() });
 export const checklistRiskSchema = z.enum(['veto', 'high', 'medium', 'low']);
 const list = z.array(z.string().trim().min(1).max(150)).max(100);
 const lineText = z.string().trim().min(1).max(2000);
 export const checklistItemFields = z.object({
   name, ask: z.string().trim().max(12000), owner: checklistRoleSchema.optional(),
-  supporters: z.array(checklistRoleSchema).max(6), typicalResponses: list,
+  supporters: z.array(checklistRoleSchema).max(10), typicalResponses: list,
+  applicability: checklistApplicabilitySchema.optional(), dedupe: checklistDedupeSchema.optional(),
   redLines: z.array(z.object({ id, text: lineText, level: checklistRiskSchema })).max(100),
   terms: list, enabled: z.boolean(),
 });
@@ -29,6 +33,15 @@ export const checklistOpSchema = z.discriminatedUnion('op', [
 
 export const checklistNameKey = (value: string) => value.trim().normalize('NFKC').toLowerCase();
 
+export function checklistRolesInUse(draft: ChecklistDraft): string[] {
+  return [
+    ...draft.modules.flatMap(({ defaults, deliverables }) => [
+      defaults.owner, defaults.reviewer, ...defaults.supporters, ...deliverables.map(({ owner }) => owner),
+    ]),
+    ...draft.items.flatMap(({ owner, supporters }) => owner ? [owner, ...supporters] : supporters),
+  ];
+}
+
 export function nextChecklistId(prefix: string, entries: readonly { id: string }[]): string {
   const reserved = new Set(entries.map((entry) => entry.id));
   let position = entries.length + 1;
@@ -38,6 +51,8 @@ export function nextChecklistId(prefix: string, entries: readonly { id: string }
 }
 
 function itemProblem(draft: ChecklistDraft, item: Omit<ReviewItem, 'id'>, exclude?: string) {
+  const unknown = draft.roles && [item.owner, ...item.supporters].find((code) => code && !draft.roles?.some((role) => role.code === code));
+  if (unknown) return '角色「' + unknown + '」不在字典中';
   const module = draft.modules.find((entry) => entry.id === item.moduleId);
   if (!module) return '审查项「' + item.name + '」的模块不存在';
   if (item.subcategoryId && !module.subcategories.some((sub) => sub.id === item.subcategoryId)) return '审查项「' + item.name + '」的子类别不存在';
@@ -50,10 +65,12 @@ function applyOne(draft: ChecklistDraft, op: ChecklistOp): string | null {
   if (op.op === 'addModule') {
     if (draft.modules.some((module) => checklistNameKey(module.name) === checklistNameKey(op.module.name))) return '模块「' + op.module.name + '」已存在';
     const moduleId = nextChecklistId('m', draft.modules);
+    const owner = draft.roles?.find(({ code }) => code === 'SC')?.code ?? draft.roles?.[0]?.code ?? 'SC';
+    const reviewer = draft.roles?.find(({ code }) => code === 'PM')?.code ?? (draft.roles ? owner : 'PM');
     draft.modules.push({
       id: moduleId, name: op.module.name, order: Math.max(0, ...draft.modules.map((module) => module.order)) + 1,
-      builtin: false, defaults: { owner: 'SC', supporters: [], reviewer: 'PM', dueOffsetDays: 5 },
-      subcategories: [], deliverables: [{ id: moduleId + '-carry', name: op.module.name + '响应表', mode: 'carry', owner: 'SC' }],
+      builtin: false, defaults: { owner, supporters: [], reviewer, dueOffsetDays: 5 },
+      subcategories: [], deliverables: [{ id: moduleId + '-carry', name: op.module.name + '响应表', mode: 'carry', owner }],
     });
     return null;
   }

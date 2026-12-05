@@ -14,7 +14,9 @@ export const feedbackForBid = (bidId: string) => list<TenderFeedback>('tender_fe
 /** 把一条人工结论应用到结果和已排除列表上，都是原地修改。 */
 function applyOne(r: TenderParseResult, excluded: ExcludedClause[], rules: TenderRuleSet, f: TenderFeedback) {
   const at = r.items.findIndex((i) => i.clauseKey === f.clauseKey);
-  const human = { source: 'human' as const, needsReview: undefined, reviewReasons: undefined, reason: f.note || undefined, workItemKey: f.workItemKey };
+  const human = { source: 'human' as const, needsReview: undefined, reviewReasons: undefined, reason: f.note || undefined, workItemKey: f.workItemKey,
+    ...(f.applicable === undefined ? {} : { applicable: f.applicable }),
+  };
   // 判为不是要求、或归业主 / 其他承包商，都移出我方分解表，原因写明归谁
   const others = f.party === 'owner' ? '业主的责任' : f.party === 'other' ? '其他承包商的责任' : '';
   if (!f.isRequirement || others) {
@@ -71,7 +73,7 @@ export function reviewClause(by: string, bidId: string, r: TenderParseResult, ru
   // 同一条再次改判时保留最初的判断，自进化要对比的是机器原本怎么判
   const prior = get<TenderFeedback>('tender_feedback', feedbackId(bidId, key));
   const f: TenderFeedback = {
-    ...body, bidId, clauseKey: key, text: (it || ex)!.text, fileName: (it || ex)!.fileName, section: (it || ex)!.section,
+    ...body, applicable: body.applicable ?? prior?.applicable, bidId, clauseKey: key, text: (it || ex)!.text, fileName: (it || ex)!.fileName, section: (it || ex)!.section,
     before: prior?.before || (it ? { isRequirement: true, category: it.category, strength: it.strength, source: it.source } : { isRequirement: false, category: ex!.ruleCategory, strength: ex!.ruleStrength }),
     by, at: now(), ruleVersion: prior?.ruleVersion ?? r.ruleVersion, runId: prior?.runId ?? r.id,
   };

@@ -8,10 +8,21 @@ process.env.DATABASE_PATH = join(mkdtempSync(join(process.cwd(), 'data-test-tend
 process.env.TENDER_JUDGE_RETRY_MS = '0';
 const { DEFAULT_RULES } = await import('../apps/server/src/tender/default-rules.ts');
 const { parsePackage, previewText } = await import('../apps/server/src/tender/pipeline.ts');
-const { getRules, saveRules, resetRules, restoreRules } = await import('../apps/server/src/tender/rules.ts');
+const { getRules, saveRules, resetRules, restoreRules, upgrade } = await import('../apps/server/src/tender/rules.ts');
 import type { TenderRuleSet } from '../packages/contracts/tender.ts';
 
-const rules = (): TenderRuleSet => ({ ...structuredClone(DEFAULT_RULES), version: 1, updatedAt: '', updatedBy: 'test' });
+const { LEGACY_DEFAULT_ITEMS } = await import('../apps/server/src/tender/default-checklist.ts');
+const { put: putFixture } = await import('../apps/server/src/db.ts');
+const legacyChecklist = { modules: undefined, roles: undefined, items: LEGACY_DEFAULT_ITEMS };
+const rules = (): TenderRuleSet => upgrade({
+  ...structuredClone(DEFAULT_RULES), ...structuredClone(legacyChecklist), version: 1, updatedAt: '', updatedBy: 'test',
+});
+
+function seedLegacyChecklist() {
+  const snapshot = { ...getRules(), ...legacyChecklist };
+  putFixture('tender_rules', 'active', snapshot);
+  putFixture('tender_rules_history', 'v' + snapshot.version, snapshot);
+}
 const txt = (name: string, s: string) => ({ name, path: name, bytes: new TextEncoder().encode(s) });
 const admin = { id: 'u1', name: '管理员', role: 'admin' as const, teamId: 't' };
 
@@ -257,6 +268,7 @@ test('TENDER-12 旧规则补默认 judge；后台任务完成写入、失败如�
 });
 
 test('TENDER-13 人工复核：改判、排除、捞回同步分解条目，重传后保留，且只给主管和管理员', async () => {
+  seedLegacyChecklist();
   const { seed } = await import('../apps/server/src/seed.ts');
   const { seedP9 } = await import('../apps/server/src/p9/seed-p9.ts');
   const C = await import('../apps/server/src/crm.ts');
@@ -373,6 +385,7 @@ The Supplier must:
 });
 
 test('TENDER-15 工作项归纳：模型分组写回条目，漏分的兜底，坏回复整批兜底，改判后保持分组', async () => {
+  seedLegacyChecklist();
   const { makeGrouper } = await import('../apps/server/src/tender/workitems.ts');
   const { seed } = await import('../apps/server/src/seed.ts');
   const { seedP9 } = await import('../apps/server/src/p9/seed-p9.ts');
@@ -496,6 +509,7 @@ test('TENDER-18 BSD 审核：提交即锁定，退回要写意见并解锁，通
 });
 
 test('TENDER-19 自进化：改进库标冲突；建议分示例 / 口径 / 放宽否决；回放拦截退步；示例回放通过自动生效；口径人工发布出新版本', async () => {
+  seedLegacyChecklist();
   const { seed } = await import('../apps/server/src/seed.ts');
   const { seedP9 } = await import('../apps/server/src/p9/seed-p9.ts');
   const C = await import('../apps/server/src/crm.ts');
@@ -590,6 +604,7 @@ test('TENDER-20 关键词规则：只填词就能命中（含通配、英文词�
 });
 
 test('TENDER-21 审查清单三层：审查项注入提示词；AI 抽数值、程序比阈值并以程序为准；资质缺口；整项缺数值只标一次', async () => {
+  seedLegacyChecklist();
   const { parsePackage } = await import('../apps/server/src/tender/pipeline.ts');
   const { makeJudge, itemsSection } = await import('../apps/server/src/tender/judge.ts');
   const { getRules } = await import('../apps/server/src/tender/rules.ts');
@@ -638,4 +653,39 @@ test('TENDER-22 锁定段（安全约束、适用方、输出格式）只有管�
   // 主管改别的地方不受影响
   const next = await saveRules(manager, { ...structuredClone(ok), judge: { ...ok.judge, prompt: ok.judge.prompt + '\n多看付款条件。' } });
   assert.match(next.judge.prompt, /多看付款条件/);
+});
+
+test('同源需求按原文拆解，去重归属只合并相同需求，适用范围缺省保留', async () => {
+  const cfg = rules();
+  const active = cfg.items.filter((item) => item.enabled);
+  const primary = { ...active[0], applicability: ['EPC' as const], dedupe: { role: 'primary' as const, topic: '验证去重' } };
+  const related = { ...active[1], applicability: ['仅供货' as const], dedupe: { role: 'related' as const, primaryItemId: primary.id } };
+  cfg.items = [primary, related];
+  const efficiency = '储能系统往返效率应不低于 88%';
+  const cycles = '电芯循环寿命不少于 8000 次循环';
+  const files = [txt('招标文件正文.txt', `第四章 技术要求\n4.1 ${efficiency}并且${cycles}。`)];
+  const parse = (sameExcerpt: boolean, projectType?: 'EPC') => {
+    const judge = makeJudge(async (_system, user) => {
+      const batch = JSON.parse(user) as { key: string; text: string }[];
+      return JSON.stringify({ results: batch.map((clause) => ({
+        key: clause.key, isRequirement: clause.text.includes(efficiency), party: 'bidder',
+        category: 'commercial', strength: 'required', reviewItem: primary.id, values: [], risks: [],
+        summary: '储能系统技术要求', quote: clause.text.slice(0, 12), reason: '', confidence: .9,
+        requirements: [{ text: efficiency, reviewItem: primary.id }, { text: sameExcerpt ? efficiency : cycles, reviewItem: related.id }],
+      })) });
+    }, 'model', `test-005-${sameExcerpt}`);
+    return parsePackage(cfg, '测试包', files, 'upload', { judge, projectType });
+  };
+  const split = await parse(false, 'EPC');
+  const byItem = new Map(split.items.map((item) => [item.reviewItem, item]));
+  assert.equal(byItem.get(primary.id)?.text, efficiency);
+  assert.equal(byItem.get(related.id)?.text, cycles);
+  assert.notEqual(byItem.get(primary.id)?.clauseKey, byItem.get(related.id)?.clauseKey);
+  assert.equal(byItem.get(related.id)?.applicable, false);
+  const unknown = await parse(false);
+  assert.equal(unknown.items.find((item) => item.reviewItem === related.id)?.text, cycles);
+  assert.equal(unknown.items.find((item) => item.reviewItem === related.id)?.applicable, undefined);
+  const consolidated = await parse(true, 'EPC');
+  assert.equal(consolidated.items.filter((item) => item.reviewItem === related.id).length, 0);
+  assert.deepEqual(consolidated.items.find((item) => item.reviewItem === primary.id)?.alsoInvolved, [related.id]);
 });

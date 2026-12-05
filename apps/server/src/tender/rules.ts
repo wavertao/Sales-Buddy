@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { db, get, list, now, put } from '../db.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
+import { checklistApplicabilitySchema, checklistDedupeSchema, checklistRoleEntrySchema, checklistRoleSchema, checklistRolesInUse } from '../../../../packages/contracts/checklist-ops.ts';
 import type { ChecklistModule, OwnerRule, ReviewItem, TenderRuleSet, TrialReport } from '../../../../packages/contracts/tender.ts';
 import { DEFAULT_RULES } from './default-rules.ts';
 import { DEFAULT_GUARDS, LEGACY_DEFAULT_ITEMS } from './default-checklist.ts';
@@ -17,7 +18,7 @@ const id = z.string().min(1).max(60);
 const label = z.string().min(1, '名称不能为空').max(80);
 const words = z.array(z.string().min(1).max(120)).max(200);
 const category = id;
-const role = z.enum(['SLS', 'PM', 'SC', 'QA', 'AMD', 'BSD']);
+const role = checklistRoleSchema;
 const regex = z.string().min(1, '正则不能为空').max(600).superRefine((s, ctx) => {
   try { new RegExp(s, 'iu'); } catch (e) { ctx.addIssue({ code: 'custom', message: `正则无效：${s}（${(e as Error).message}）` }); }
 });
@@ -33,12 +34,14 @@ const needsMatcher = (r: { label: string; pattern: string; keywords?: string[] }
 
 export const reviewItemSchema = z.object({
   id, moduleId: id, subcategoryId: id.optional(), name: label, ask: z.string().max(4000),
-  owner: role.optional(), supporters: z.array(role).max(6), typicalResponses: words, terms: words, enabled: z.boolean(),
+  owner: role.optional(), supporters: z.array(role).max(10), typicalResponses: words, terms: words, enabled: z.boolean(),
+  applicability: checklistApplicabilitySchema.optional(), dedupe: checklistDedupeSchema.optional(),
   redLines: z.array(z.object({ id, text: z.string().min(1).max(600).refine((text) => Boolean(text.trim()), '红线描述不能为空'), level: riskLevelSchema,
     compiled: compiledRedLineSchema.optional(), compiledText: z.string().max(600).optional() })).max(50),
 });
 
 export const ruleSetSchema = z.object({
+  roles: z.array(checklistRoleEntrySchema).max(200).optional(),
   version: z.number().int().min(0),
   fileRoles: z.array(z.object({
     id, label, enabled: z.boolean(), precedence: z.number().min(0).max(100), extractClauses: z.boolean(),
@@ -77,7 +80,7 @@ export const ruleSetSchema = z.object({
   }),
   modules: z.array(z.object({
     id, name: label, order: z.number().int().min(0), builtin: z.boolean(),
-    defaults: z.object({ owner: role, supporters: z.array(role).max(6), reviewer: role, dueOffsetDays: z.number().int().min(0).max(365) }),
+    defaults: z.object({ owner: role, supporters: z.array(role).max(10), reviewer: role, dueOffsetDays: z.number().int().min(0).max(365) }),
     subcategories: z.array(z.object({ id, name: label })).max(200),
     deliverables: z.array(z.object({ id, name: label, mode: z.enum(['carry', 'always', 'when-related']), owner: role })).max(200),
   })).max(200),
@@ -88,15 +91,30 @@ export const ruleSetSchema = z.object({
   }).optional(),
 });
 
-type StoredRules = Omit<TenderRuleSet, 'modules' | 'items'> & {
+type StoredRules = Omit<TenderRuleSet, 'modules' | 'items' | 'roles'> & {
+  roles?: TenderRuleSet['roles'];
   owners?: OwnerRule[]; modules?: ChecklistModule[]; items?: ReviewItem[] | LegacyItem[];
 };
 
 export function upgrade(rules: StoredRules): TenderRuleSet {
-  const { owners, modules, items, ...rest } = rules;
+  const { owners, modules, items, roles, ...rest } = rules;
   const checklist = modules && items ? items as ReviewItem[] : upgradeChecklist((items as LegacyItem[]) ?? LEGACY_DEFAULT_ITEMS);
+  const rename = (code: string) => code === 'BSD' ? 'BSPD' : code;
+  const checklistModules = (modules ?? defaultModules(owners)).map((module) => ({
+    ...module,
+    defaults: { ...module.defaults, owner: rename(module.defaults.owner), reviewer: rename(module.defaults.reviewer), supporters: [...new Set(module.defaults.supporters.map(rename))] },
+    deliverables: module.deliverables.map((item) => ({ ...item, owner: rename(item.owner) })),
+  }));
+  const checklistItems = checklist.map((item) => ({
+    ...item, owner: item.owner === undefined ? undefined : rename(item.owner), supporters: [...new Set(item.supporters.map(rename))],
+  }));
+  const activeRoles = new Map((roles ?? DEFAULT_RULES.roles.filter(({ code }) => ['SLS', 'PM', 'SC', 'QA', 'AMD', 'BSPD'].includes(code)))
+    .map((role) => [rename(role.code), { ...role, code: rename(role.code) }]));
+  for (const code of checklistRolesInUse({ modules: checklistModules, items: checklistItems })) {
+    if (!activeRoles.has(code)) activeRoles.set(code, { code, label: '' });
+  }
   return {
-    ...rest, modules: modules ?? defaultModules(owners), items: checklist,
+    ...rest, modules: checklistModules, items: checklistItems, roles: [...activeRoles.values()],
     judge: rules.judge ? { ...rules.judge, locked: rules.judge.locked || DEFAULT_LOCKED } : structuredClone(DEFAULT_RULES.judge),
     guards: rules.guards ?? structuredClone(DEFAULT_GUARDS),
   };
@@ -107,7 +125,7 @@ function seedDefault(): TenderRuleSet {
 }
 
 const defaultChecks = new Map(LEGACY_DEFAULT_ITEMS.map((item) => [item.id, new Map(item.checks.map((check) => [check.id, legacyCheckText(check)]))]));
-const defaultItems = new Map(DEFAULT_RULES.items.map((item) => [item.id, item]));
+const defaultItems = new Map(upgradeChecklist(LEGACY_DEFAULT_ITEMS).map((item) => [item.id, item]));
 function refreshDefaultRedLineText(rules: TenderRuleSet, baseline: TenderRuleSet = rules): TenderRuleSet {
   const baselineItems = new Map(baseline.items.map((item) => [item.id, item]));
   return { ...rules, items: rules.items.map((item) => {
@@ -138,13 +156,14 @@ export function getRules(): TenderRuleSet {
   return seeded;
 }
 
-type DraftState = { draft: TenderRuleSet | null; draftRev: number };
+type DraftState = { draft: TenderRuleSet | null; draftRev: number; replacedItemIds?: string[] };
 export function getChecklistDraft(): DraftState {
   const state = get<DraftState>('tender_rules', 'draft') ?? { draft: null, draftRev: 0 };
   if (!state.draft) return state;
   const active = get<StoredRules>('tender_rules', ACTIVE);
-  if (active?.updatedBy !== '系统默认' || active.version !== 1 || state.draft.version !== active.version) return state;
-  return { ...state, draft: refreshDefaultRedLineText(state.draft, upgrade(active)) };
+  const draft = upgrade(state.draft);
+  if (active?.updatedBy !== '系统默认' || active.version !== 1 || draft.version !== active.version) return { ...state, draft };
+  return { ...state, draft: refreshDefaultRedLineText(draft, upgrade(active)) };
 }
 export function checklistTrialSummaries() {
   return Object.fromEntries(list<TrialReport>('tender_item_trials').map(({ itemId, itemHash, passed, at }) => [itemId, { itemHash, passed, at }]));
@@ -165,6 +184,10 @@ function validateRules(rules: TenderRuleSet, forPublish = false) {
   unique([rules.fileRoles, rules.headings, rules.categories, rules.mandatory, rules.fields, rules.risks].flatMap((group) => group.map((r) => r.id)), '规则编号重复，请检查后保存');
   if (rules.options.clauseMinLength >= rules.options.clauseMaxLength) throw invalid('条款最短长度必须小于最长长度');
   const modules = new Map(rules.modules.map((m) => [m.id, m]));
+  const codes = rules.roles.map(({ code }) => code);
+  unique(codes, '角色代码重复，请检查后保存');
+  const unknown = checklistRolesInUse(rules).find((code) => !codes.includes(code));
+  if (unknown) throw invalid(`角色「${unknown}」仍被审查项或模块引用，不能移除`);
   unique(rules.modules.map((m) => m.id), '模块编号重复，请检查后保存');
   unique(rules.items.map((i) => i.id), '审查项编号重复，请检查后保存');
   for (const m of rules.modules) {
@@ -175,26 +198,38 @@ function validateRules(rules: TenderRuleSet, forPublish = false) {
     const names = rules.items.filter((i) => i.moduleId === m.id).map((i) => i.name.trim().normalize('NFKC').toLowerCase());
     unique(names, `「${m.name}」里有重名的审查项，请修改名称`);
   }
+  const itemById = new Map(rules.items.map((item) => [item.id, item]));
   for (const item of rules.items) {
     const module = modules.get(item.moduleId);
     if (!module || (item.subcategoryId && !module.subcategories.some((s) => s.id === item.subcategoryId))) throw invalid(`请选择「${item.name}」所属的模块和子类别`);
     unique(item.redLines.map((line) => line.id), `「${item.name}」有重复的红线编号`);
+    if (item.dedupe?.role === 'related' && (
+      !item.dedupe.primaryItemId || itemById.get(item.dedupe.primaryItemId)?.dedupe?.role !== 'primary'
+    )) throw invalid(`「${item.name}」引用的去重主条目不存在`);
   }
 }
 
-export async function saveChecklistDraft(user: User, body: { baseVersion: number; draftRev: number; rules: unknown }, call?: ModelCall): Promise<DraftState & { draft: TenderRuleSet }> {
+export async function saveChecklistDraft(user: User, body: { baseVersion: number; draftRev: number; rules: unknown }, call?: ModelCall, importMode?: 'merge' | 'replace'): Promise<DraftState & { draft: TenderRuleSet }> {
   const state = requireDraftRev(body.draftRev);
   const cur = getRules();
   if (body.baseVersion !== cur.version) throw conflict('已发布的规则有更新，请刷新后再保存');
   const parsed = ruleSetSchema.parse(body.rules);
-  const draft: TenderRuleSet = { ...parsed, version: cur.version, updatedAt: now(), updatedBy: user.name };
+  const priorRoles = (state.draft ?? cur).roles;
+  const draft: TenderRuleSet = { ...parsed, roles: parsed.roles ?? priorRoles, version: cur.version, updatedAt: now(), updatedBy: user.name };
+  const additionsOnly = importMode && priorRoles.every((role) => draft.roles.some((next) => isDeepStrictEqual(role, next)));
+  if (!isDeepStrictEqual(draft.roles, priorRoles) && user.role !== 'admin' && !additionsOnly)
+    throw new AppError('FORBIDDEN', '只有管理员可以编辑角色字典', 403);
   if ((draft.judge.locked ?? '') !== (cur.judge.locked ?? '') && user.role !== 'admin') throw new AppError('FORBIDDEN', '安全约束、适用方、输出格式只有管理员能改', 403);
   validateRules(draft);
   const prior = new Map((state.draft?.items ?? cur.items).map((item) => [item.id, item]));
   draft.items = await Promise.all(draft.items.map((item) => compileChecklistItem(item, prior.get(item.id), call)));
   requireDraftRev(body.draftRev);
   if (getRules().version !== cur.version) throw conflict('已发布的规则有更新，请刷新后再保存');
-  const next = { draft, draftRev: state.draftRev + 1 };
+  const draftIds = new Set(draft.items.map(({ id }) => id));
+  const priorReplacedIds = state.draft?.version === cur.version ? state.replacedItemIds ?? [] : [];
+  const replacedItemIds = (importMode === 'replace' ? cur.items.map(({ id }) => id) : priorReplacedIds)
+    .filter((id) => !draftIds.has(id));
+  const next = { draft, draftRev: state.draftRev + 1, ...(replacedItemIds.length ? { replacedItemIds } : {}) };
   put('tender_rules', 'draft', next);
   return next;
 }
@@ -206,10 +241,10 @@ export function discardChecklistDraft(revision?: number) {
   return next;
 }
 
-function validateTrials(cur: TenderRuleSet, draft: TenderRuleSet, override?: { reason: string }) {
+function validateTrials(cur: TenderRuleSet, draft: TenderRuleSet, replacedItemIds: readonly string[], override?: { reason: string }) {
   const before = new Map(cur.items.map((item) => [item.id, checklistItemHash(item)]));
   const nextIds = new Set(draft.items.map((item) => item.id));
-  const removed = cur.items.filter((item) => !nextIds.has(item.id));
+  const removed = cur.items.filter((item) => !nextIds.has(item.id) && !replacedItemIds.includes(item.id));
   if (removed.length) throw invalid(`请停用审查项以保留历史记录：${removed.map((item) => item.name).join('、')}`);
   const missing: string[] = [], failed: string[] = [];
   for (const item of draft.items) {
@@ -237,13 +272,13 @@ function writeVersion(next: TenderRuleSet, clearDraftRev?: number) {
 }
 
 export function publishChecklistDraft(user: User, body: { draftRev: number; note?: string; override?: { reason: string } }) {
-  const { draft, draftRev } = requireDraftRev(body.draftRev);
+  const { draft, draftRev, replacedItemIds } = requireDraftRev(body.draftRev);
   if (!draft) throw conflict('当前没有草稿，请先暂存');
   const cur = getRules();
   if (draft.version !== cur.version) throw conflict('已发布的规则有更新，请刷新后再保存草稿');
   if ((draft.judge.locked ?? '') !== (cur.judge.locked ?? '') && user.role !== 'admin') throw new AppError('FORBIDDEN', '安全约束、适用方、输出格式只有管理员能改', 403);
   validateRules(draft, true);
-  validateTrials(cur, draft, body.override);
+  validateTrials(cur, draft, replacedItemIds ?? [], body.override);
   const changeNote = [body.note?.trim(), body.override?.reason.trim() && `试跑未通过的发布理由：${body.override.reason.trim()}`].filter(Boolean).join('\n');
   const next = { ...draft, version: cur.version + 1, updatedAt: now(), updatedBy: user.name, changeNote };
   writeVersion(next, draftRev + 1);
@@ -266,6 +301,7 @@ export function resetRules(user: User): TenderRuleSet {
   const cur = getRules();
   if (user.role !== 'admin' && cur.judge.locked !== DEFAULT_LOCKED) throw new AppError('FORBIDDEN', '当前安全约束由管理员修改过，请由管理员恢复默认', 403);
   const next = { ...seedDefault(), version: cur.version + 1, updatedBy: `${user.name}（恢复默认）` };
+  if (user.role !== 'admin' && !isDeepStrictEqual(cur.roles, next.roles)) throw new AppError('FORBIDDEN', '只有管理员可以恢复含不同角色字典的版本', 403);
   writeVersion(next);
   return next;
 }
@@ -274,7 +310,7 @@ export function resetRules(user: User): TenderRuleSet {
 export function publishRules(by: string, note: string, mutate: (r: TenderRuleSet) => TenderRuleSet): TenderRuleSet {
   const cur = getRules();
   const next = { ...mutate(structuredClone(cur)), version: cur.version + 1, updatedAt: now(), updatedBy: by, changeNote: note };
-  if (JSON.stringify([cur.modules, cur.items]) !== JSON.stringify([next.modules, next.items])) throw conflict('请将审查清单的改动暂存并试跑后发布');
+  if (JSON.stringify([cur.modules, cur.items, cur.roles]) !== JSON.stringify([next.modules, next.items, next.roles])) throw conflict('请将审查清单的改动暂存并试跑后发布');
   writeVersion(next);
   return next;
 }
@@ -317,6 +353,7 @@ export function restoreRules(user: User, version: number): TenderRuleSet {
   if (!old) throw new AppError('NOT_FOUND', `没有 v${version} 的规则快照`, 404);
   const cur = getRules();
   if (user.role !== 'admin' && old.judge.locked !== cur.judge.locked) throw new AppError('FORBIDDEN', '只有管理员可以恢复含不同安全约束的版本', 403);
+  if (user.role !== 'admin' && !isDeepStrictEqual(cur.roles, old.roles)) throw new AppError('FORBIDDEN', '只有管理员可以恢复含不同角色字典的版本', 403);
   const next: TenderRuleSet = { ...structuredClone(old), version: cur.version + 1, updatedAt: now(), updatedBy: `${user.name}（回滚到 v${version}）` };
   writeVersion(next);
   return next;

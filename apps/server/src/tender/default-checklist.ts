@@ -1,11 +1,12 @@
-import type { Guards } from '../../../../packages/contracts/tender.ts';
+import type { Guards, TenderRuleSet } from '../../../../packages/contracts/tender.ts';
+import dorChecklist from './dor-checklist-data.json' with { type: 'json' };
 
 /**
  * 出厂审查清单：储能（BESS）投标常见的审查项，团队按需增删。
  * 每项用业务语言写「要审什么 / 关注点 / 结论档位」，数值类红线写成程序校验，由 AI 抽数、程序比较。
  * 检索词保证相关条款一定送审，中英文都给；新增审查项时由 AI 生成。
  */
-import { upgradeChecklist, type LegacyItem } from './checklist-migration.ts';
+import type { LegacyItem } from './checklist-migration.ts';
 const item = (id: string, category: LegacyItem['category'], name: string, ask: string, focus: string[], levels: LegacyItem['levels'], terms: string[], checks: LegacyItem['checks'] = [], owner?: LegacyItem['owner']): LegacyItem =>
   ({ id, category, name, ask, focus, levels, checks, terms, owner, enabled: true });
 
@@ -127,4 +128,4 @@ export const DEFAULT_GUARDS: Guards = {
   ],
 };
 
-export const DEFAULT_ITEMS = upgradeChecklist(LEGACY_DEFAULT_ITEMS);
+export const DEFAULT_CHECKLIST = dorChecklist as Pick<TenderRuleSet, 'modules' | 'items' | 'roles'>;

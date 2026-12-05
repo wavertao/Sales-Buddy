@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import JSZip from 'jszip';
 import { dbPath, get, list, now, put, uid } from '../db.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
-import type { TenderJob, TenderParseResult, TenderProgress } from '../../../../packages/contracts/tender.ts';
+import type { TenderJob, TenderParseResult, TenderProgress, TenderProjectType } from '../../../../packages/contracts/tender.ts';
 import { modelStatus } from '../model.ts';
 import { getRules } from './rules.ts';
 import { parsePackage } from './pipeline.ts';
@@ -78,11 +78,11 @@ type OnProgress = (p: TenderProgress) => void;
 const uploadRoot = (runId: string) => join(dirname(dbPath), 'tender-uploads', runId);
 const safeSegments = (path: string) => path.split(/[\\/]/).filter((s) => s && s !== '.' && s !== '..');
 
-async function run(by: string, name: string, files: SourceFile[], source: 'sample' | 'upload', onProgress?: OnProgress, sampleId?: string) {
+async function run(by: string, name: string, files: SourceFile[], source: 'sample' | 'upload', onProgress?: OnProgress, sampleId?: string, projectType?: TenderProjectType) {
   const rules = getRules();
   // 没配模型就走规则，结果上会明确标「未经模型复核」
   const judge = rules.judge.enabled && modelStatus().configured ? makeJudge() : undefined;
-  const result = await parsePackage(rules, name, files, source, { judge, onProgress, onExcluded: (runId, excluded) => put('tender_excluded', runId, excluded) });
+  const result = await parsePackage(rules, name, files, source, { judge, onProgress, projectType, onExcluded: (runId, excluded) => put('tender_excluded', runId, excluded) });
   if (sampleId) result.sampleId = sampleId;
   if (source === 'upload') {
     for (const f of files) {
@@ -97,7 +97,10 @@ async function run(by: string, name: string, files: SourceFile[], source: 'sampl
   return result;
 }
 
-export const parseSample = (by: string, id: string, onProgress?: OnProgress) => { const s = loadSample(id); return run(by, s.name, s.files, 'sample', onProgress, id); };
+export const parseSample = (by: string, id: string, onProgress?: OnProgress, projectType?: TenderProjectType) => {
+  const s = loadSample(id);
+  return run(by, s.name, s.files, 'sample', onProgress, id, projectType);
+};
 
 const MIME: Record<string, string> = {
   pdf: 'application/pdf', txt: 'text/plain; charset=utf-8', md: 'text/plain; charset=utf-8', csv: 'text/csv; charset=utf-8',
@@ -141,9 +144,9 @@ export async function readRunFile(runId: string, fileId: string) {
   const ext = f.ext.toLowerCase();
   return { name: f.name, bytes, mime: MIME[ext] || 'application/octet-stream', inline: INLINE.has(ext) };
 }
-export const parseUpload = (by: string, name: string, files: SourceFile[], onProgress?: OnProgress) => {
+export const parseUpload = (by: string, name: string, files: SourceFile[], onProgress?: OnProgress, projectType?: TenderProjectType) => {
   if (!files.length) throw new AppError('INVALID_ARGUMENT', '请至少上传一个文件', 400);
-  return run(by, name || files[0].name, files, 'upload', onProgress);
+  return run(by, name || files[0].name, files, 'upload', onProgress, undefined, projectType);
 };
 
 // ---- 后台解析任务：接入模型后大包要几分钟，不能占着一个 HTTP 请求 ----

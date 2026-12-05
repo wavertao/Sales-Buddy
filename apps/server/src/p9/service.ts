@@ -10,7 +10,7 @@ import { allocateBidNumber, canViewQuote, childById, children, collections, load
 import { allowedRecord, canAccess } from '../crm.ts';
 import { allRecords, put, record } from '../db.ts';
 import { tenderCategoryLabel } from '../../../../packages/contracts/tender.ts';
-import type { ChecklistModule, ClauseReview, DecompItem, TenderParseResult, TenderProgress, TenderWorkItem } from '../../../../packages/contracts/tender.ts';
+import type { ChecklistModule, ClauseReview, DecompItem, TenderParseResult, TenderProgress, TenderProjectType, TenderWorkItem } from '../../../../packages/contracts/tender.ts';
 import { getRun, parseSample, parseUpload, readRunFile, runningJobForBid, startJob } from '../tender/service.ts';
 import { getRules } from '../tender/rules.ts';
 import { applyFeedback, excludedOf, reviewClause } from '../tender/review.ts';
@@ -721,9 +721,11 @@ export function aiCheck(user: User, id: string) {
  * 合并成拆标分解条目写回 bid_item（node 3 标书分解），计划 / 待办沿用原有逻辑往下走。
  * 同一类别同一文件的条目按 tenderKey 覆盖更新（仅限未开始的），重传新版不会重复生成。
  */
-export async function parseTenderForBid(user: User, bidId: string, input: { sample?: string; upload?: { name: string; files: SourceFile[] } }, onProgress?: (p: TenderProgress) => void, deps: { grouper?: Grouper } = {}) {
+export async function parseTenderForBid(user: User, bidId: string, input: { sample?: string; projectType?: TenderProjectType; upload?: { name: string; files: SourceFile[] } }, onProgress?: (p: TenderProgress) => void, deps: { grouper?: Grouper } = {}) {
   const bid = loadBid(user, bidId);
-  const result = input.sample ? await parseSample(user.name, input.sample, onProgress) : await parseUpload(user.name, input.upload?.name || '', input.upload?.files || [], onProgress);
+  const result = input.sample
+    ? await parseSample(user.name, input.sample, onProgress, input.projectType)
+    : await parseUpload(user.name, input.upload?.name || '', input.upload?.files || [], onProgress, input.projectType);
   const doc: BidDoc = {
     ...childBase(bid, newId('DOC'), 'bid_doc', result.packageName), filename: result.packageName,
     category: '招标文件原件', version: 'v' + (children<BidDoc>(bid.id, 'bid_doc').filter((d) => d.tenderRunId).length + 1),
@@ -735,8 +737,9 @@ export async function parseTenderForBid(user: User, bidId: string, input: { samp
   applyFeedback(bid.id, result, rules);
   // 模型判断过的结果再归纳成工作项；没配模型或判断没走模型时按「类别 + 文件」分组
   const grouper = deps.grouper ?? (result.judge?.mode === 'model' && rules.judge.enabled && modelStatus().configured ? makeGrouper() : undefined);
-  if (grouper && result.items.length) {
-    try { result.workItems = await grouper(result.items, result.schedules || [], onProgress || (() => undefined), rules.modules); }
+  const applicableItems = result.items.filter((item) => item.applicable !== false);
+  if (grouper && applicableItems.length) {
+    try { result.workItems = await grouper(applicableItems, result.schedules || [], onProgress || (() => undefined), rules.modules, rules.roles); }
     catch { result.workItems = undefined; }
     put('tender_runs', result.id, result);
   }
@@ -750,7 +753,8 @@ export async function parseTenderForBid(user: User, bidId: string, input: { samp
  * 已开始的条目不动；没开始的条目如果要求被改走了，清零留痕，不删除。
  */
 function syncTenderItems(bid: P9Bid, result: TenderParseResult, modules: ChecklistModule[]) {
-  const byKey = new Map(result.items.map((i) => [i.clauseKey || i.id, i]));
+  const applicableItems = result.items.filter((item) => item.applicable !== false);
+  const byKey = new Map(applicableItems.map((i) => [i.clauseKey || i.id, i]));
   const placed = new Set<string>();
   const plan: { w: TenderWorkItem; its: DecompItem[] }[] = [];
   for (const w of result.workItems || []) {
@@ -758,7 +762,7 @@ function syncTenderItems(bid: P9Bid, result: TenderParseResult, modules: Checkli
     its.forEach((i) => placed.add(i.clauseKey || i.id));
     if (its.length) plan.push({ w, its });
   }
-  for (const w of fallbackGroups(result.items.filter((i) => !placed.has(i.clauseKey || i.id)), modules)) {
+  for (const w of fallbackGroups(applicableItems.filter((i) => !placed.has(i.clauseKey || i.id)), modules)) {
     const prev = plan.find((p) => p.w.key === w.key);
     const its = w.requirementKeys.map((k) => byKey.get(k)!);
     if (prev) prev.its.push(...its); else plan.push({ w, its });
@@ -909,7 +913,7 @@ export function tenderExcluded(user: User, bidId: string) {
   return excludedOf(latestRun(bidId).id);
 }
 /** 后台跑解析：立即返回任务，前端轮询 /tender/jobs/:id。同一个投标同时只跑一个。 */
-export function startTenderJobForBid(user: User, bidId: string, input: { sample?: string; upload?: { name: string; files: SourceFile[] } }) {
+export function startTenderJobForBid(user: User, bidId: string, input: { sample?: string; projectType?: TenderProjectType; upload?: { name: string; files: SourceFile[] } }) {
   loadBid(user, bidId);
   if (runningJobForBid(bidId)) throw new AppError('CONFLICT', '这个投标正在解析，请等当前解析完成', 409);
   if (bsdOf(bidId)?.status === 'pending') throw new AppError('CONFLICT', '拆标分解表正在 BSD 审核，审核完成前不能重新解析', 409);

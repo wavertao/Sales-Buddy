@@ -135,3 +135,25 @@ test('试跑选已审核版本，晚于审核的新版改判不改历史答案�
   assert.equal(marked.bids[0].rows[0].gold, 'low');
   assert.equal(marked.passed, true);
 });
+
+test('试跑发现同一需求仍归主条目时，没有额外的关联确认项', async () => {
+  const primary = { ...item, id: 'ri-trial-primary', name: '质保主条目', dedupe: { role: 'primary' as const } };
+  const related = { ...item, dedupe: { role: 'related' as const, primaryItemId: primary.id } };
+  const current = { ...getRules(), items: [primary, related] };
+  const source = clause('related', '4.1 质保是五年');
+  const pools = [{ bid, clauses: [{ source, gold: 'none' as const, marked: false }] }];
+  const run = (isRelated: boolean) => compareItemTrial(related, current, pools, progress, async (_candidates, _config, _progress, _risk, items) => {
+    assert.deepEqual(items?.map(({ id }) => id), [related.id, primary.id]);
+    return {
+      source: 'model', model: 'fake', batches: 1, failedBatches: 0, cached: 0,
+      verdicts: new Map([[source.clauseKey, {
+        isRequirement: true, party: 'bidder', category: related.moduleId, risks: [],
+        quote: source.text, summary: '', reason: '', confidence: 1, reviewItem: isRelated ? primary.id : related.id,
+        requirements: [{ text: source.text, reviewItem: isRelated ? primary.id : related.id,
+          alsoInvolved: isRelated ? [related.id] : [] }],
+      }]]),
+    };
+  });
+  assert.equal((await run(true)).bids[0].counts.extra, 0);
+  assert.equal((await run(false)).bids[0].counts.extra, 1);
+});

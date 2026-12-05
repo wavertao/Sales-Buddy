@@ -1,6 +1,7 @@
 import express from 'express';
 import multer from 'multer';
 import { z } from 'zod';
+import { TENDER_PROJECT_TYPES } from '../../../../packages/contracts/tender.ts';
 import {
   bafoRoundSchema, chatSchema, clarificationSchema, clarificationUpdateSchema,
   closeSchema, commentSchema, completeTodoSchema, createBidSchema, docSchema, meetingSchema,
@@ -75,17 +76,19 @@ r.post('/bids/:id/assistant/chat', async (req, res) => res.json(await S.assistan
 r.post('/bids/:id/ai/plan', async (req, res) => res.json(await S.aiPlanRoute(u(req, res), req.params.id)));
 // 招标文件解析：选样本（JSON {sample}）或上传整包（multipart files）→ 后台跑标书解析流水线 → 写回分解条目；这两个接口返回任务，进度查 /tender/jobs/:id
 r.get('/bids/:id/tender', (req, res) => res.json(S.tenderForBid(u(req, res), req.params.id)));
-r.post('/bids/:id/tender/parse', (req, res) => res.json(S.startTenderJobForBid(u(req, res), req.params.id, { sample: z.object({ sample: z.string().min(1).max(400) }).parse(req.body).sample })));
+r.post('/bids/:id/tender/parse', (req, res) => res.json(S.startTenderJobForBid(u(req, res), req.params.id, z.object({ sample: z.string().min(1).max(400), projectType: z.enum(TENDER_PROJECT_TYPES).optional() }).parse(req.body))));
 r.post('/bids/:id/tender/upload', upload.array('files', 60), (req, res) => {
   const files = ((req.files as Express.Multer.File[]) || []).map((f) => {
     const name = Buffer.from(f.originalname, 'latin1').toString('utf8');
     return { name: name.split(/[\\/]/).pop()!, path: name, bytes: new Uint8Array(f.buffer) };
   });
-  res.json(S.startTenderJobForBid(u(req, res), String(req.params.id), { upload: { name: String((req.body as { name?: string }).name || ''), files } }));
+  const { name, projectType } = z.object({ name: z.string().optional(), projectType: z.enum(TENDER_PROJECT_TYPES).optional() }).parse(req.body ?? {});
+  res.json(S.startTenderJobForBid(u(req, res), String(req.params.id), { projectType, upload: { name: name || '', files } }));
 });
 // 人工复核：改判 / 确认 / 排除 / 捞回都走这一个接口，只给主管和管理员
 const clauseReviewSchema = z.object({
   isRequirement: z.boolean(),
+  applicable: z.boolean().optional(),
   category: z.string().trim().min(1).max(80).optional(),
   strength: z.enum(['prohibited', 'mandatory', 'required', 'recommended']).optional(),
   note: z.string().max(300).optional(),

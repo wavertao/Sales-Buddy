@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, ChevronDown, ChevronRight, CircleAlert, ExternalLink, FlaskConical, Loader2, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
-import type { ChecklistModule, ChecklistOp, CkItem, RiskLevel, Role, TrialBid, TrialBidOption, TrialReport, TrialRow } from './types';
-import { KIND_LABEL, LEVEL_LABEL, LEVEL_OPTIONS, OUTCOME_LABEL, ROLES, ROLE_NAME } from './types';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { CheckCircle2, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, ExternalLink, Layers, FlaskConical, Loader2, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
+import type { Applicability, ChecklistModule, ChecklistOp, CkItem, Dedupe, RiskLevel, Role, RoleDef, TrialBid, TrialBidOption, TrialReport, TrialRow } from './types';
+import { APPLICABILITY, DEFAULT_ROLES, KIND_LABEL, LEVEL_LABEL, LEVEL_OPTIONS, OUTCOME_LABEL, roleText } from './types';
 import { uid, type Source } from './data';
 import { openTenderFile } from '../open-file';
 import { MultiSelect, Select, type Option } from './Select';
@@ -12,15 +12,58 @@ export type TrialState = { status: 'none' | 'stale' | 'passed' | 'failed'; at?: 
 export function Switch({ on, onChange, disabled }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return <label className="tp-switch" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} /><i /></label>;
 }
-const ROLE_OPTS: Option<Role>[] = ROLES.map((r) => ({ value: r, label: ROLE_NAME[r] }));
+/** 角色字典：由页面按当前清单提供，下拉选项都从这里取 */
+export const RolesCtx = createContext<RoleDef[]>(DEFAULT_ROLES);
+function useRoleOpts(extra: (Role | undefined)[]): Option<Role>[] {
+  const roles = useContext(RolesCtx);
+  const opts = roles.map((r) => ({ value: r.code, label: roleText(r.code, roles) }));
+  // 已经选了但字典里没有的角色也要显示出来，不然看不到、删不掉
+  for (const c of extra) if (c && !opts.some((o) => o.value === c)) opts.push({ value: c, label: `${c}（不在角色字典里）` });
+  return opts;
+}
 /** 角色单选；给了 fallback 时第一项是「按模块默认」，值为空 */
 export function RoleSelect({ value, onChange, fallback, disabled }: { value?: Role; onChange: (v?: Role) => void; fallback?: Role; disabled?: boolean }) {
+  const ROLE_OPTS = useRoleOpts([value]);
   const opts = fallback !== undefined ? [{ value: '' as Role, label: `按模块默认（${fallback}）` }, ...ROLE_OPTS] : ROLE_OPTS;
   return <Select<Role> value={value || ''} options={opts} disabled={disabled} onChange={(v) => onChange(v || undefined)} />;
 }
 /** 角色多选：点标签上的 × 删除，点空白处打开下拉 */
 export function MultiRole({ value, onChange, placeholder, disabled }: { value: Role[]; onChange: (v: Role[]) => void; placeholder?: string; disabled?: boolean }) {
+  const ROLE_OPTS = useRoleOpts(value);
   return <MultiSelect<Role> value={value} options={ROLE_OPTS} disabled={disabled} placeholder={placeholder || '不需要'} onChange={onChange} />;
+}
+/** 适用项目类型：「全部」和具体类型互斥，清空等于全部 */
+function ApplicabilitySelect({ value, onChange, disabled }: { value?: Applicability[]; onChange: (v?: Applicability[]) => void; disabled?: boolean }) {
+  const cur: Applicability[] = value?.length ? value : ['全部'];
+  return <MultiSelect<Applicability> value={cur} disabled={disabled} options={APPLICABILITY.map((a) => ({ value: a, label: a }))}
+    onChange={(v) => {
+      const added = v.find((x) => !cur.includes(x));
+      const next = added === '全部' ? [] : v.filter((x) => x !== '全部');
+      onChange(next.length ? next : undefined);
+    }} />;
+}
+/** 去重归属的说明文字，标题旁的小标签和下拉共用 */
+export type DedupeInfo = { related: number; primary?: { id: string; label: string } };
+function DedupeTag({ d, info, onJump }: { d?: Dedupe; info: DedupeInfo; onJump: (id: string) => void }) {
+  if (d?.role === 'primary') return <span className="rp-tag cl-dedupe" title={`同一条款命中「${d.topic || '本主题'}」下多个审查项时，只在这里生成确认项`}><Layers size={11} />主条目{d.topic ? ` · ${d.topic}` : ''}{info.related ? `（${info.related} 条也涉及）` : ''}</span>;
+  if (d?.role === 'related' && info.primary) {
+    const id = info.primary.id;
+    return <button className="rp-tag cl-dedupe is-link" title="同一条款优先归到主条目，点击跳过去" onClick={(e) => { e.stopPropagation(); onJump(id); }}><CornerDownRight size={11} />也涉及 → {info.primary.label}</button>;
+  }
+  return null;
+}
+function DedupeField({ item, primaries, set, disabled }: { item: CkItem; primaries: { id: string; label: string }[]; set: (p: Partial<CkItem>) => void; disabled: boolean }) {
+  const d = item.dedupe;
+  const value = !d ? '' : d.role === 'primary' ? 'primary' : d.primaryItemId || '';
+  const opts = [{ value: '', label: '不参与去重' }, { value: 'primary', label: '作为主条目' },
+    ...primaries.filter((p) => p.id !== item.id).map((p) => ({ value: p.id, label: `也涉及 → ${p.label}` }))];
+  return (
+    <div className="cl-dedupe-field">
+      <Select value={value} disabled={disabled} options={opts}
+        onChange={(v) => set({ dedupe: !v ? undefined : v === 'primary' ? { role: 'primary', topic: d?.topic || item.name } : { role: 'related', primaryItemId: v } })} />
+      {d?.role === 'primary' && <input className="cl-input" value={d.topic || ''} disabled={disabled} placeholder="主题，例如：性能担保" onChange={(e) => set({ dedupe: { ...d, topic: e.target.value } })} />}
+    </div>
+  );
 }
 /** 标签式输入：回车或失焦添加，× 删除；editable 时点标签可以就地改 */
 export function TagInput({ value, onChange, addLabel, editable, disabled }: { value: string[]; onChange: (v: string[]) => void; addLabel: string; editable?: boolean; disabled?: boolean }) {
@@ -91,10 +134,10 @@ function TrialPicker({ source, onCancel, onStart }: { source: Source; onCancel: 
     <div className="cl-modal-mask" onClick={onCancel}>
       <div className="cl-modal" onClick={(e) => e.stopPropagation()}>
         <header><b>选择用来试跑的历史投标</b><button className="rp-icon" onClick={onCancel}><X size={14} /></button></header>
-        <p className="rp-hint">只列出标书拆解已通过 BSD 审核的投标，它们的拆解结果就是标准答案。最多选 5 个。</p>
+        <p className="rp-hint">只列出标书拆解已通过 BSPD 审核的投标，它们的拆解结果就是标准答案。最多选 5 个。</p>
         {err && <p className="rp-msg is-red">{err}</p>}
         {!bids && !err && <p className="rp-hint">正在读取…</p>}
-        {bids && !bids.length && <p className="rp-hint">还没有通过 BSD 审核的投标，暂时没有标准答案可以对比。</p>}
+        {bids && !bids.length && <p className="rp-hint">还没有通过 BSPD 审核的投标，暂时没有标准答案可以对比。</p>}
         <div className="cl-pick-list">
           {bids?.map((b) => (
             <label key={b.bidId} className="cl-pick">
@@ -205,6 +248,8 @@ function TrialResult({ report, onAdopt, onAnswer, preview }: { report: TrialRepo
 export function ItemCard(props: {
   item: CkItem; modules: ChecklistModule[]; open: boolean; toggle: () => void; onChange: (i: CkItem) => void; onRemove: () => void;
   source: Source; canEdit: boolean; trial: TrialState; onTrialDone: (r: TrialReport) => void; onApplyOps: (ops: ChecklistOp[]) => void;
+  /** 去重归属：本条的主条目 / 也涉及数量、可选的主条目、跳转 */
+  dedupe: DedupeInfo; primaries: { id: string; label: string }[]; onJump: (id: string) => void;
 }) {
   const { item, modules, open, toggle, onChange, source, canEdit, trial } = props;
   const mod = modules.find((m) => m.id === item.moduleId);
@@ -234,10 +279,11 @@ export function ItemCard(props: {
   }
 
   if (!open) return (
-    <div className={'cl-item' + (item.enabled ? '' : ' off')} onClick={toggle}>
+    <div id={'cl-item-' + item.id} className={'cl-item' + (item.enabled ? '' : ' off')} onClick={toggle}>
       <div className="cl-item-head">
         <ChevronRight size={14} />
         <b>{item.name}</b>
+        <DedupeTag d={item.dedupe} info={props.dedupe} onJump={props.onJump} />
         <span className="cl-sub">{item.ask}</span>
         <span className="rp-grow" />
         {status}
@@ -249,13 +295,14 @@ export function ItemCard(props: {
   );
 
   return (
-    <div className={'cl-item open' + (item.enabled ? '' : ' off')}>
+    <div id={'cl-item-' + item.id} className={'cl-item open' + (item.enabled ? '' : ' off')}>
       <div className="cl-item-head">
         <button className="rp-icon" onClick={toggle}><ChevronDown size={14} /></button>
         {editName && !disabled
           ? <input autoFocus className="cl-input cl-name" value={item.name} onChange={(e) => set({ name: e.target.value })} onBlur={() => setEditName(false)} onKeyDown={(e) => e.key === 'Enter' && setEditName(false)} />
           : <b className="cl-name-text" onClick={() => setEditName(true)}>{item.name || '未命名审查项'}</b>}
         {!disabled && !editName && <button className="rp-icon cl-pen" title="改名" onClick={() => setEditName(true)}><Pencil size={12} /></button>}
+        <DedupeTag d={item.dedupe} info={props.dedupe} onJump={props.onJump} />
         <span className="rp-tag is-gray">红线 {item.redLines.length}</span>
         <span className="rp-grow" />
         {status}
@@ -271,6 +318,8 @@ export function ItemCard(props: {
             <Select value={item.subcategoryId || ''} disabled={disabled} options={[{ value: '', label: '未分子类别' }, ...(mod?.subcategories || []).map((s) => ({ value: s.id, label: s.name }))]} onChange={(v) => set({ subcategoryId: v || undefined })} /></label>
           <label><small>建议主责人</small><RoleSelect value={item.owner} fallback={mod?.defaults.owner} disabled={disabled} onChange={(v) => set({ owner: v })} /></label>
           <label><small>支持人</small><MultiRole value={item.supporters} disabled={disabled} placeholder={mod?.defaults.supporters.length ? `按模块默认（${mod.defaults.supporters.join('、')}）` : '不需要'} onChange={(v) => set({ supporters: v })} /></label>
+          <label><small>适用项目类型</small><ApplicabilitySelect value={item.applicability} disabled={disabled} onChange={(v) => set({ applicability: v })} /></label>
+          <label><small>去重归属</small><DedupeField item={item} primaries={props.primaries} set={set} disabled={disabled} /></label>
         </div>
         <div className="cl-field"><small>要审什么</small><AutoText value={item.ask} disabled={disabled} placeholder="这个审查项要看哪些条款、关注什么" onChange={(v) => set({ ask: v })} /></div>
         <div className="cl-field"><small>典型所需应答</small><div className="cl-input cl-tagbox"><TagInput value={item.typicalResponses} disabled={disabled} addLabel="添加" onChange={(v) => set({ typicalResponses: v })} /></div></div>

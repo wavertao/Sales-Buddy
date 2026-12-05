@@ -1,6 +1,7 @@
 import express from 'express';
 import multer from 'multer';
 import { z } from 'zod';
+import { TENDER_PROJECT_TYPES } from '../../../../packages/contracts/tender.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
 import { addKeyword, getRules, resetRules, restoreRules, ruleHistory, ruleSetSchema, saveRules, getChecklistDraft, saveChecklistDraft, discardChecklistDraft, publishChecklistDraft, checklistTrialSummaries, reviewItemSchema, upgrade } from './rules.ts';
@@ -103,15 +104,16 @@ r.post('/tender/evolve/suggestions/:id/reject', (req, res) => res.json(reject(re
 r.get('/tender/evolve/versions', (_req, res) => res.json(versions()));
 r.get('/tender/samples', (_req, res) => res.json(listSamples()));
 r.post('/tender/parse', async (req, res) => {
-  const { sample } = z.object({ sample: z.string().min(1).max(400) }).parse(req.body);
-  res.json(await parseSample(user(res).name, sample));
+  const { sample, projectType } = z.object({ sample: z.string().min(1).max(400), projectType: z.enum(TENDER_PROJECT_TYPES).optional() }).parse(req.body);
+  res.json(await parseSample(user(res).name, sample, undefined, projectType));
 });
 r.post('/tender/upload', upload.array('files', 60), async (req, res) => {
   const files = ((req.files as Express.Multer.File[]) || []).map((f) => {
     const name = Buffer.from(f.originalname, 'latin1').toString('utf8');
     return { name: name.split(/[\\/]/).pop()!, path: name, bytes: new Uint8Array(f.buffer) };
   });
-  res.json(await parseUpload(user(res).name, String((req.body as { name?: string }).name || ''), files));
+  const { name, projectType } = z.object({ name: z.string().optional(), projectType: z.enum(TENDER_PROJECT_TYPES).optional() }).parse(req.body ?? {});
+  res.json(await parseUpload(user(res).name, name || '', files, undefined, projectType));
 });
 r.get('/tender/jobs/:id', (req, res) => {
   const job = getJob(req.params.id);
