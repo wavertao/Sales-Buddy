@@ -210,7 +210,10 @@ export function checklistTrialInput(item: Pick<ReviewItem, 'moduleId' | 'name' |
 export interface StandardEntry { id: string; code: string; status: 'have' | 'missing' | 'version'; expires?: string; note?: string }
 export interface Guards { mustWords: MustWord[]; standards: StandardEntry[] }
 
+export const DEFAULT_BIDDER_ALIASES = ['BESS Supplier', 'BESS Contractor', 'BESS OEM', 'Supplier', 'Contractor（BESS）', 'Respondent', 'Tenderer'] as const;
+
 export interface TenderRuleSet {
+  bidderAliases?: string[];
   roles: ChecklistRole[];
   modules: ChecklistModule[];
   items: ReviewItem[];
@@ -255,7 +258,17 @@ export interface OverrideLink {
   /** 被修订的原条款（能定位到时） */
   target?: { fileName: string; section: string; page: number };
 }
-export interface DecompItem {
+export const TENDER_REQUIREMENT_TYPE_LABEL = { confirmation: '要求确认', fill: '填报', attachment: '附件' } as const;
+
+interface ClauseTableDetails {
+  location?: string;
+  evidence?: string;
+  tags?: string[];
+  party?: 'bidder' | 'owner' | 'other';
+}
+
+export interface DecompItem extends ClauseTableDetails {
+  requirementType?: keyof typeof TENDER_REQUIREMENT_TYPE_LABEL;
   applicable?: boolean;
   alsoInvolved?: string[];
   supporters?: TeamRole[];
@@ -285,6 +298,7 @@ export type JudgeSource = 'model' | 'rule' | 'mock' | 'human';
 /** 工作项：一组服务于同一交付物的要求。model = 模型归纳，fallback = 按「类别 + 文件」兜底分组 */
 export interface TenderWorkItem {
   key: string; category: TenderCategory; title: string; deliverable: string; owner?: TeamRole;
+  suggestedOwner?: TeamRole; ownerReason?: string;
   /** 包含的要求，按 clauseKey 记，改判、重排编号后仍能对上 */
   requirementKeys: string[]; source: 'model' | 'fallback';
 }
@@ -309,7 +323,7 @@ export interface JudgeSummary {
   cached: number; unverified: number; excluded: number; needsReview: number; note?: string;
 }
 /** 没进分解表的条款（模型判定不是要求、规则没选中、人工排除），留着供核对和捞回。 */
-export interface ExcludedClause {
+export interface ExcludedClause extends ClauseTableDetails {
   clauseKey: string; text: string; fileId: string; fileName: string; fileRole: FileRole; section: string; page: number; reason: string;
   score: number; amended: boolean; ruleCategory?: TenderCategory; ruleStrength?: Strength;
 }
@@ -328,6 +342,8 @@ export interface TenderModelUsage {
   calls: number; retries: number; failedCalls: number;
   inputTokens: number | null; outputTokens: number | null; cachedInputTokens?: number | null;
   usageCoveredCalls?: number; missingUsageCalls?: number; missingCachedInputCalls?: number;
+  reasoningTokens?: number | null; missingReasoningCalls?: number;
+  reasoningContentCalls?: number; noThinkingRequestedCalls?: number;
   latencyMs: { p50: number; p95: number; max: number };
   promptChars: { avg: number; max: number };
 }

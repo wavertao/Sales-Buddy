@@ -4,6 +4,7 @@ import { db, get, list, now, put } from '../db.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
 import { checklistApplicabilitySchema, checklistDedupeSchema, checklistRoleEntrySchema, checklistRoleSchema, checklistRolesInUse } from '../../../../packages/contracts/checklist-ops.ts';
+import { DEFAULT_BIDDER_ALIASES } from '../../../../packages/contracts/tender.ts';
 import type { ChecklistModule, OwnerRule, ReviewItem, TenderRuleSet, TrialReport } from '../../../../packages/contracts/tender.ts';
 import { DEFAULT_RULES } from './default-rules.ts';
 import { DEFAULT_GUARDS, LEGACY_DEFAULT_ITEMS } from './default-checklist.ts';
@@ -42,6 +43,7 @@ export const reviewItemSchema = z.object({
 
 export const ruleSetSchema = z.object({
   roles: z.array(checklistRoleEntrySchema).max(200).optional(),
+  bidderAliases: z.array(z.string().trim().min(1).max(80)).max(50).optional(),
   version: z.number().int().min(0),
   fileRoles: z.array(z.object({
     id, label, enabled: z.boolean(), precedence: z.number().min(0).max(100), extractClauses: z.boolean(),
@@ -117,11 +119,12 @@ export function upgrade(rules: StoredRules): TenderRuleSet {
     ...rest, ...upgradeSubcategoryIds({ modules: checklistModules, items: checklistItems }), roles: [...activeRoles.values()],
     judge: rules.judge ? { ...rules.judge, locked: rules.judge.locked || DEFAULT_LOCKED } : structuredClone(DEFAULT_RULES.judge),
     guards: rules.guards ?? structuredClone(DEFAULT_GUARDS),
+    bidderAliases: rules.bidderAliases ?? [...DEFAULT_BIDDER_ALIASES],
   };
 }
 
 function seedDefault(): TenderRuleSet {
-  return structuredClone({ ...DEFAULT_RULES, guards: DEFAULT_GUARDS, version: 1, updatedAt: now(), updatedBy: '系统默认' });
+  return structuredClone({ ...DEFAULT_RULES, guards: DEFAULT_GUARDS, bidderAliases: [...DEFAULT_BIDDER_ALIASES], version: 1, updatedAt: now(), updatedBy: '系统默认' });
 }
 
 const defaultChecks = new Map(LEGACY_DEFAULT_ITEMS.map((item) => [item.id, new Map(item.checks.map((check) => [check.id, legacyCheckText(check)]))]));
@@ -230,13 +233,22 @@ function validateRules(rules: TenderRuleSet, forPublish = false) {
   }
 }
 
+function requireAliasAdmin(user: User, current: TenderRuleSet, next: Pick<TenderRuleSet, 'bidderAliases'>) {
+  if (user.role !== 'admin' && !isDeepStrictEqual(current.bidderAliases ?? DEFAULT_BIDDER_ALIASES, next.bidderAliases ?? DEFAULT_BIDDER_ALIASES)) {
+    throw new AppError('FORBIDDEN', '只有管理员可以修改我方在招标文件中的叫法', 403);
+  }
+}
+
 export async function saveChecklistDraft(user: User, body: { baseVersion: number; draftRev: number; rules: unknown }, call?: ModelCall, importMode?: 'merge' | 'replace'): Promise<DraftState & { draft: TenderRuleSet }> {
   const state = requireDraftRev(body.draftRev);
   const cur = getRules();
   if (body.baseVersion !== cur.version) throw conflict('已发布的规则有更新，请刷新后再保存');
   const parsed = ruleSetSchema.parse(body.rules);
-  const priorRoles = (state.draft ?? cur).roles;
-  const draft: TenderRuleSet = { ...parsed, roles: parsed.roles ?? priorRoles, version: cur.version, updatedAt: now(), updatedBy: user.name };
+  const priorRules = state.draft ?? cur;
+  const priorRoles = priorRules.roles;
+  const bidderAliases = parsed.bidderAliases === undefined ? priorRules.bidderAliases : [...new Set(parsed.bidderAliases)];
+  requireAliasAdmin(user, priorRules, { bidderAliases });
+  const draft: TenderRuleSet = { ...parsed, roles: parsed.roles ?? priorRoles, bidderAliases, version: cur.version, updatedAt: now(), updatedBy: user.name };
   const additionsOnly = importMode && priorRoles.every((role) => draft.roles.some((next) => isDeepStrictEqual(role, next)));
   if (!isDeepStrictEqual(draft.roles, priorRoles) && user.role !== 'admin' && !additionsOnly)
     throw new AppError('FORBIDDEN', '只有管理员可以编辑角色字典', 403);
@@ -306,6 +318,7 @@ export function publishChecklistDraft(user: User, body: { draftRev: number; note
   if (!draft) throw conflict('当前没有草稿，请先暂存');
   const cur = getRules();
   if (draft.version !== cur.version) throw conflict('已发布的规则有更新，请刷新后再保存草稿');
+  requireAliasAdmin(user, cur, draft);
   if ((draft.judge.locked ?? '') !== (cur.judge.locked ?? '') && user.role !== 'admin') throw new AppError('FORBIDDEN', '安全约束、适用方、输出格式只有管理员能改', 403);
   validateRules(draft, true);
   validateItemRemoval(cur, draft, replacedItemIds ?? []);
@@ -347,6 +360,7 @@ export function resetRules(user: User): TenderRuleSet {
   const cur = getRules();
   if (user.role !== 'admin' && cur.judge.locked !== DEFAULT_LOCKED) throw new AppError('FORBIDDEN', '当前安全约束由管理员修改过，请由管理员恢复默认', 403);
   const next = { ...seedDefault(), version: cur.version + 1, updatedBy: `${user.name}（恢复默认）` };
+  requireAliasAdmin(user, cur, next);
   if (user.role !== 'admin' && !isDeepStrictEqual(cur.roles, next.roles)) throw new AppError('FORBIDDEN', '只有管理员可以恢复含不同角色字典的版本', 403);
   writeVersion(next);
   return next;
@@ -400,6 +414,7 @@ export function restoreRules(user: User, version: number): TenderRuleSet {
   if (!old) throw new AppError('NOT_FOUND', `没有 v${version} 的规则快照`, 404);
   const cur = getRules();
   if (user.role !== 'admin' && old.judge.locked !== cur.judge.locked) throw new AppError('FORBIDDEN', '只有管理员可以恢复含不同安全约束的版本', 403);
+  requireAliasAdmin(user, cur, old);
   if (user.role !== 'admin' && !isDeepStrictEqual(cur.roles, old.roles)) throw new AppError('FORBIDDEN', '只有管理员可以恢复含不同角色字典的版本', 403);
   const next: TenderRuleSet = { ...structuredClone(old), forced: undefined, version: cur.version + 1, updatedAt: now(), updatedBy: `${user.name}（回滚到 v${version}）` };
   writeVersion(next);

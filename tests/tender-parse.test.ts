@@ -37,6 +37,31 @@ const RFP = `第一章 招标公告
 const AMD = `Amendment-01
 Clause 4.1 stands modified as: 往返效率应不低于 85%。往返效率 85%`;
 
+test('工作项主责按审查项出现次数和模块分工确定', async () => {
+  const { resolveWorkItemOwner } = await import('../apps/server/src/tender/workitems.ts');
+  const current = rules();
+  const module = current.modules.find(({ id }) => id === 'technical')!;
+  const review = current.items[0];
+  const dor = new Map([
+    ['many', { ...review, id: 'many', name: '主审查项', owner: 'BSPD' }],
+    ['few-x', { ...review, id: 'few-x', owner: 'SLS' }],
+    ['few-y', { ...review, id: 'few-y', owner: 'SLS' }],
+    ['unspecified', { ...review, id: 'unspecified', owner: undefined }],
+  ]);
+  const parsed = await parsePackage(current, '测试包', [txt('正文.txt', RFP)], 'upload');
+  const item = parsed.items[0];
+  const votes = (ids: string[]) => ids.map((reviewItem) => ({ ...item, reviewItem }));
+  const group = { key: 'wi', category: module.id, title: '归纳', deliverable: '', suggestedOwner: 'SLS',
+    source: 'model' as const, requirementKeys: [] };
+  const counted = resolveWorkItemOwner(group, votes(['few-x', 'few-y', 'many', 'many', 'few-x']), dor, [module]);
+  assert.equal(counted.owner, 'SLS', '审查项得票并列时按编号排序');
+  const leader = resolveWorkItemOwner(group, votes(['few-x', 'few-y', 'many', 'many', 'few-y', 'few-x', 'many']), dor, [module]);
+  assert.equal(leader.owner, 'BSPD', '按审查项计数');
+  assert.match(leader.ownerReason, /主审查项.*模型建议（供参考）：SLS/);
+  const fallback = resolveWorkItemOwner(group, votes(['many', 'unspecified', 'unspecified']), dor, [module]);
+  assert.equal(fallback.owner, module.defaults.owner, '出现最多的审查项没有建议主责时用模块默认');
+});
+
 test('TENDER-01 整包解析：角色、分类、强制项、风险、字段、修订引用、倒排截止', async () => {
   const r = await parsePackage(rules(), '测试包', [txt('招标文件正文.txt', RFP), txt('Amendment-01.txt', AMD)], 'upload');
   assert.equal(r.timing?.groupMs, 0, '独立解析未归纳工作项，不记录归纳耗时');

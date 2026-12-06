@@ -279,3 +279,6 @@ select.cl-input { cursor: pointer; }
 .cl-nav-mod b { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cl-nav-flag { flex: none; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #F59E0B; color: #fff; font-size: 10.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
 .cl-nav-sub span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+.cl-bidder-aliases { display: grid; gap: 8px; padding: 14px; }
+.cl-bidder-aliases textarea { width: 100%; max-width: 420px; padding: 8px; border: 1px solid var(--rp-line); border-radius: 8px; font: inherit; resize: vertical; }

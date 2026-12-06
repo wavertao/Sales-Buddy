@@ -12,6 +12,7 @@ import type { ChecklistModule, FileRole, JudgeConfig, JudgeSource, ReviewItem, S
  */
 export type Candidate = {
   key: string; text: string; section: string; fileName: string; fileRole: FileRole;
+  matchOnly?: boolean;
   hint: { category?: TenderCategory; strength?: Strength; risks: string[]; items?: string[] };
 };
 type JudgeModule = Pick<ChecklistModule, 'id' | 'name'>;
@@ -33,7 +34,7 @@ export type JudgeRunner = (cands: Candidate[], cfg: JudgeConfig, onProgress: (p:
 export type ModelCall = (system: string, user: string) => Promise<string>;
 export type Party = 'bidder' | 'owner' | 'other';
 /** 下面固定指令改动时加一，旧缓存随之失效 */
-const PROMPT_VERSION = 6;
+const PROMPT_VERSION = 7;
 
 /** 连续这么多批调用失败就停（密钥错、服务挂了），不再把整包发一遍 */
 const MAX_CONSECUTIVE_FAILURES = 3;
@@ -41,6 +42,13 @@ export const RETRY_DELAY_MS = Number(process.env.TENDER_JUDGE_RETRY_MS || 3000);
 const compact = (s: string) => s.replace(/\s+/g, '').toLowerCase();
 
 export const clauseKey = (text: string) => createHash('sha256').update(compact(text)).digest('hex').slice(0, 16);
+
+const matchSchema = z.object({
+  key: z.string(),
+  category: z.string().min(1).max(60),
+  reviewItem: z.string().max(60).nullish(),
+  summary: z.string().max(200).default(''),
+});
 
 const verdictSchema = z.object({
   key: z.string(),
@@ -111,9 +119,11 @@ export function buildPrompt(batch: Candidate[], cfg: JudgeConfig, riskLabels: st
     examples.length ? `## 标注示例\n${examples.join('\n')}` : '',
     itemsSection(batch, items),
     lockedInstructions(riskLabels, cfg.locked || DEFAULT_LOCKED),
+    '普通条款：summary 不超过 40 个汉字，reason 不超过 35 个汉字，quote 只摘 4–80 字的最短连续依据，单条风险 advice 不超过 35 个汉字。可选数组为空时省略。',
+    batch.some((c) => c.matchOnly) ? 'matchOnly=true 的结构化表格行已有规则结论，仅返回 key、category、reviewItem、summary（40 字以内），无需强度、原文引用、理由、子需求、数值或红线。' : '',
     `## 当前模块\n以下是 category 可用的模块编号和名称。每条要求和每个 requirements 子需求都选择一个模块。适用审查项时，用该审查项所属模块。没有合适的审查项时，reviewItem 填 null，仍按要求内容选择模块。模块也不确定时，category 填 unassigned。前文示例中的类别只在这里列出时才可用。\n${modules.map(({ id, name }) => `- [${id}] ${name}`).join('\n')}`,
   ].filter(Boolean).join('\n\n');
-  const user = JSON.stringify(batch.map((c) => ({ key: c.key, file: c.fileName, fileRole: c.fileRole, section: c.section, hint: c.hint, text: c.text })));
+  const user = JSON.stringify(batch.map((c) => ({ key: c.key, file: c.fileName, fileRole: c.fileRole, section: c.section, matchOnly: c.matchOnly || undefined, hint: c.hint, text: c.text })));
   return { system, user };
 }
 
@@ -127,6 +137,16 @@ export function parseVerdicts(raw: string, batch: Candidate[]): { ok: Map<string
     results = Array.isArray(j) ? j : Array.isArray(j?.results) ? j.results : [];
   } catch { /* 整批当没通过 */ }
   for (const r of results) {
+    const match = matchSchema.safeParse(r);
+    const candidate = match.success ? byKey.get(match.data.key) : undefined;
+    if (match.success && candidate?.matchOnly) {
+      const { category, reviewItem, summary } = match.data;
+      ok.set(candidate.key, {
+        isRequirement: true, party: 'bidder', category, reviewItem: reviewItem || undefined,
+        risks: [], summary, quote: '', reason: '', confidence: 1,
+      });
+      continue;
+    }
     const v = verdictSchema.safeParse(r);
     if (!v.success) continue;
     const c = byKey.get(v.data.key);
@@ -140,24 +160,28 @@ export function parseVerdicts(raw: string, batch: Candidate[]): { ok: Map<string
 const chunk = <T>(xs: T[], n: number) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
 /** 走仓库统一的模型入口。 */
-export async function callJudgeModel(system: string, user: string, signal?: AbortSignal) {
+async function callTenderModel(system: string, user: string, signal?: AbortSignal, maxTokens?: number) {
   const timeout = AbortSignal.timeout(Number(process.env.MODEL_TIMEOUT_MS || 120000));
-  const r = await modelTurn([{ role: 'system', content: system }, { role: 'user', content: user }], [], signal ? AbortSignal.any([signal, timeout]) : timeout, () => undefined);
+  const r = await modelTurn([{ role: 'system', content: system }, { role: 'user', content: user }], [], signal ? AbortSignal.any([signal, timeout]) : timeout, () => undefined, maxTokens === undefined ? undefined : { tenderMaxTokens: maxTokens });
   return r.content || '';
 }
 
-export const defaultModelCall: ModelCall = callJudgeModel;
+export function callJudgeModel(system: string, user: string, signal?: AbortSignal, maxTokens = 8192) {
+  return callTenderModel(system, user, signal, maxTokens);
+}
 
-export function makeJudge(call: ModelCall = defaultModelCall, source: JudgeSource = 'model', model: string | null = modelStatus().model, signal?: AbortSignal): JudgeRunner {
+export const defaultModelCall: ModelCall = callTenderModel;
+
+export function makeJudge(call: ModelCall = callJudgeModel, source: JudgeSource = 'model', model: string | null = modelStatus().model, signal?: AbortSignal): JudgeRunner {
   return async (cands, cfg, onProgress, riskLabels = [], items = [], modules = []) => {
     // 同一套配置和模型下，同样的条款不重复花钱
     const stamp = createHash('sha256').update(JSON.stringify([PROMPT_VERSION, cfg.prompt, cfg.locked || DEFAULT_LOCKED, cfg.policies, cfg.examples, riskLabels, model, modules, items.filter((i) => i.enabled).map(({ terms: _t, ...i }) => i)])).digest('hex').slice(0, 12);
-    const cacheId = (key: string) => `${stamp}:${key}`;
+    const cacheId = (c: Candidate) => `${stamp}:${c.matchOnly ? "match:" : ""}${c.key}`;
     const verdicts = new Map<string, Verdict>();
     const unique = [...new Map(cands.map((c) => [c.key, c])).values()];
     const pending: Candidate[] = [];
     for (const c of unique) {
-      const hit = get<Verdict>('tender_judgments', cacheId(c.key));
+      const hit = get<Verdict>('tender_judgments', cacheId(c));
       if (hit) verdicts.set(c.key, hit); else pending.push(c);
     }
     const cached = verdicts.size;
@@ -175,7 +199,10 @@ export function makeJudge(call: ModelCall = defaultModelCall, source: JudgeSourc
         const second = parseVerdicts(await withParseModelMeta({ retry: true }, () => call(retry.system, retry.user)), again);
         got = { ok: new Map([...got.ok, ...second.ok]), bad: second.bad };
       }
-      for (const [key, v] of got.ok) { verdicts.set(key, v); put('tender_judgments', cacheId(key), v); }
+      for (const c of batch) {
+        const v = got.ok.get(c.key);
+        if (v) { verdicts.set(c.key, v); put('tender_judgments', cacheId(c), v); }
+      }
     };
 
     let next = 0;

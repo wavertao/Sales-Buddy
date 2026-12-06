@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Check, ChevronDown, ChevronRight, FileText, GitBranch, ListChecks, RotateCcw, Search, Sparkles, X } from "lucide-react";
 import type { ClauseReview, DecompItem, ExcludedClause, FieldSummary, FileRole, JudgeSource, Severity, Strength, TenderCategory, TenderParseResult } from "../../../../packages/contracts/tender";
-import { TENDER_CATEGORIES } from "../../../../packages/contracts/tender";
+import { TENDER_CATEGORIES, TENDER_REQUIREMENT_TYPE_LABEL } from "../../../../packages/contracts/tender";
 import "./tender.css";
 
 /** 标书解析结果的展示件：投标「招标文件」Tab 与规则试跑共用。 */
@@ -10,6 +10,8 @@ export const ROLE_LABEL: Record<FileRole, string> = {
   notice: '招标公告', itb: '招标正文', contract: '合同 / 协议', technical_spec: '技术规范', amendment: '修订 / 补遗',
   clarification: '澄清 / 答疑', boq: '报价清单', drawing: '图纸', form: '格式表单', integrity: '廉洁协议', result: '中标结果', reference: '参考资料', other: '其他',
 };
+export const clauseLocation = (it: Pick<DecompItem, 'location' | 'page' | 'section'>) => it.location || `第 ${it.page} 页 · ${it.section}`;
+export const clauseTags = (it: DecompItem) => [...(it.requirementType ? [TENDER_REQUIREMENT_TYPE_LABEL[it.requirementType]] : []), ...(it.tags ?? [])];
 export const STRENGTH_LABEL: Record<Strength, string> = { prohibited: '禁止 / 否决', mandatory: '强制', required: '一般要求', recommended: '建议' };
 export const SEV_LABEL: Record<Severity, string> = { high: '高', medium: '中', low: '低' };
 export const STATUS_LABEL: Record<string, string> = { ok: '已解析', partial_scanned: '部分无文字层', scanned: '扫描件', unsupported: '不支持', error: '读取失败' };
@@ -86,7 +88,7 @@ export function ExcludedCard({ rows, onReview }: { rows: ExcludedClause[]; onRev
   const [q, setQ] = useState('');
   const [page, setPage] = useState(0);
   useEffect(() => { setPage(0); }, [q]);
-  const hit = useMemo(() => rows.filter((e) => !q || (e.text + e.fileName + e.section + e.reason).toLowerCase().includes(q.toLowerCase())), [rows, q]);
+  const hit = useMemo(() => rows.filter((e) => !q || (e.text + e.fileName + e.section + e.reason + (e.location ?? '') + (e.evidence ?? '')).toLowerCase().includes(q.toLowerCase())), [rows, q]);
   const PAGE = 20;
   const pages = Math.max(1, Math.ceil(hit.length / PAGE));
   return (
@@ -98,8 +100,8 @@ export function ExcludedCard({ rows, onReview }: { rows: ExcludedClause[]; onRev
           {hit.slice(page * PAGE, page * PAGE + PAGE).map((e) => (
             <tr key={e.clauseKey}>
               <td className="tp-req">{e.text}</td>
-              <td className="tp-small">{e.reason}</td>
-              <td className="tp-src" title={`${e.fileName} · ${e.section}`}>{e.fileName}<span>第 {e.page} 页 · {e.section}</span></td>
+              <td className="tp-small">{e.reason}{e.evidence && e.evidence !== e.reason && !e.reason.includes(e.evidence) && <div>依据：{e.evidence}</div>}</td>
+              <td className="tp-src" title={`${e.fileName} · ${e.section}`}>{e.fileName}<span>{clauseLocation(e)}</span></td>
               {onReview && <td><button type="button" className="tp-btn" onClick={() => void onReview(e.clauseKey, { isRequirement: true, category: e.ruleCategory || 'commercial', strength: e.ruleStrength })}><RotateCcw size={12} />捞回</button></td>}
             </tr>
           ))}
@@ -365,11 +367,12 @@ export function DecompRow({ it, open, toggle, onReview }: { it: DecompItem; open
           {it.fileRole === 'clarification' && <span className="tp-pill purple">澄清</span>}
           {it.needsReview && <span className="tp-pill orange" title={it.reviewReasons?.join('；')}>待确认</span>}
           {it.source === 'human' && <span className="tp-pill green">已复核</span>}
+          {clauseTags(it).map((tag) => <span className="tp-pill blue" key={tag}>{tag}</span>)}
           {it.summary || it.title}
         </td>
         <td>{it.strength ? <span className={'tp-pill ' + (it.strength === 'prohibited' ? 'red' : it.strength === 'mandatory' ? 'dark' : 'gray')}>{STRENGTH_LABEL[it.strength]}</span> : <span className="tp-muted">–</span>}</td>
         <td>{top ? <span className={'tp-pill sev-' + top}>{SEV_LABEL[top]} · {it.risks.length}</span> : <span className="tp-muted">–</span>}</td>
-        <td className="tp-src" title={`${it.fileName} · ${it.section}`}>{it.fileName}<span>第 {it.page} 页 · {it.section}</span></td>
+        <td className="tp-src" title={`${it.fileName} · ${it.section}`}>{it.fileName}<span>{clauseLocation(it)}</span></td>
         <td className="tp-owner">{it.owner}<span>{it.reviewer}</span></td>
         <td className="tp-num">{it.dueDate?.slice(5) || <span className="tp-muted">–</span>}</td>
       </tr>
@@ -377,6 +380,7 @@ export function DecompRow({ it, open, toggle, onReview }: { it: DecompItem; open
         <tr className="tp-detail"><td /><td colSpan={7}>
           <p>{it.text}</p>
           {!!it.reviewReasons?.length && <div className="tp-review"><AlertTriangle size={12} /><b>待确认</b>{it.reviewReasons.join('；')}</div>}
+          {it.evidence && <div className="tp-evidence"><b>依据</b>{it.evidence}</div>}
           {it.quote && <div className="tp-evidence"><b>依据原文</b>{it.quote}</div>}
           {it.reason && <div className="tp-evidence"><b>判断理由</b>{it.reason}</div>}
           {it.risks.map((x) => <div key={x.label} className={'tp-risk sev-' + x.severity}><AlertTriangle size={12} /><b>{x.label}</b>{x.advice}</div>)}

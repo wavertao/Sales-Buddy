@@ -5,10 +5,12 @@ type Phase = 'extract' | 'split' | 'judge' | 'group';
 type Usage = {
   prompt_tokens?: number;
   completion_tokens?: number;
+  completion_tokens_details?: { reasoning_tokens?: number };
+  reasoning_tokens?: number;
   prompt_tokens_details?: { cached_tokens?: number };
   prompt_cache_hit_tokens?: number;
 };
-type ModelAttempt = { retry: boolean; failed: boolean; latency: number; promptChars: number; usage: Usage | null };
+type ModelAttempt = { retry: boolean; failed: boolean; latency: number; promptChars: number; noThinkingRequested: boolean; hasReasoningContent: boolean; usage: Usage | null };
 type Stats = { startedAt: number; phases: Record<Phase, number>; attempts: ModelAttempt[] };
 const storage = new AsyncLocalStorage<{ stats: Stats; retry: boolean }>();
 
@@ -48,13 +50,13 @@ export function hasParseStats(): boolean {
   return !!storage.getStore();
 }
 
-export function startParseModelAttempt(messages: { content?: unknown }[]): (failed: boolean, usage: Usage | null) => void {
+export function startParseModelAttempt(messages: { content?: unknown }[], noThinkingRequested: boolean): (failed: boolean, usage: Usage | null, hasReasoningContent: boolean) => void {
   const context = storage.getStore();
   if (!context) return () => undefined;
   const promptChars = messages.reduce((length, message) => length + (typeof message.content === 'string' ? message.content.length : 0), 0);
   const startedAt = performance.now();
-  return (failed, usage) => {
-    context.stats.attempts.push({ retry: context.retry, failed, usage, promptChars, latency: Math.round(performance.now() - startedAt) });
+  return (failed, usage, hasReasoningContent) => {
+    context.stats.attempts.push({ retry: context.retry, failed, usage, promptChars, noThinkingRequested, hasReasoningContent, latency: Math.round(performance.now() - startedAt) });
   };
 }
 
@@ -91,6 +93,7 @@ export function finalizeParseStats(result: TenderParseResult): void {
   const input = attempts.map(({ usage }) => usage?.prompt_tokens);
   const output = attempts.map(({ usage }) => usage?.completion_tokens);
   const cached = attempts.map(({ usage }) => usage?.prompt_tokens_details?.cached_tokens ?? usage?.prompt_cache_hit_tokens);
+  const reasoning = attempts.map(({ usage }) => usage?.completion_tokens_details?.reasoning_tokens ?? usage?.reasoning_tokens);
   const calls = attempts.length;
   const usageCoveredCalls = attempts.filter((_, index) => tokenCount(input[index]) && tokenCount(output[index])).length;
   const latencies = attempts.map(({ latency }) => latency).sort((a, b) => a - b);
@@ -99,6 +102,9 @@ export function finalizeParseStats(result: TenderParseResult): void {
     calls, retries: attempts.filter(({ retry }) => retry).length, failedCalls: attempts.filter(({ failed }) => failed).length,
     inputTokens: sumTokens(input), outputTokens: sumTokens(output), cachedInputTokens: sumTokens(cached),
     usageCoveredCalls, missingUsageCalls: calls - usageCoveredCalls, missingCachedInputCalls: calls - cached.filter(tokenCount).length,
+    reasoningTokens: sumTokens(reasoning), missingReasoningCalls: calls - reasoning.filter(tokenCount).length,
+    reasoningContentCalls: attempts.filter(({ hasReasoningContent }) => hasReasoningContent).length,
+    noThinkingRequestedCalls: attempts.filter(({ noThinkingRequested }) => noThinkingRequested).length,
     latencyMs: { p50: percentile(latencies, 0.5), p95: percentile(latencies, 0.95), max: percentile(latencies, 1) },
     promptChars: {
       avg: calls ? Math.round(promptLengths.reduce((sum, length) => sum + length, 0) / calls) : 0,

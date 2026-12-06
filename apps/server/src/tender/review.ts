@@ -24,6 +24,7 @@ function applyOne(r: TenderParseResult, excluded: ExcludedClause[], rules: Tende
     const [it] = r.items.splice(at, 1);
     excluded.unshift({
       clauseKey: f.clauseKey, text: it.text, fileId: it.fileId, fileName: it.fileName, fileRole: it.fileRole, section: it.section, page: it.page,
+      location: it.location, evidence: it.evidence, tags: it.tags, party: f.party,
       reason: `人工判定：${others || '不是要求'}${f.note ? `（${f.note}）` : ''}`, score: it.score, amended: it.amended, ruleCategory: it.ruleCategory, ruleStrength: it.ruleStrength,
     });
     return;
@@ -34,7 +35,7 @@ function applyOne(r: TenderParseResult, excluded: ExcludedClause[], rules: Tende
   if (at >= 0) {
     const current = r.items[at];
     const changed = current.category !== category;
-    r.items[at] = { ...current, ...human, category, strength: f.strength, ...owner,
+    r.items[at] = { ...current, ...human, party: f.party ?? current.party, category, strength: f.strength, ...owner,
       ...(changed ? { reviewItem: reviewItem?.id, alsoInvolved: undefined, checks: undefined } : {}),
     };
     return;
@@ -46,6 +47,7 @@ function applyOne(r: TenderParseResult, excluded: ExcludedClause[], rules: Tende
   const item: DecompItem = {
     id: `R${String(no).padStart(4, '0')}`, no, category, title: titleOfClause(e.text), text: e.text, strength: f.strength, risks: [],
     fileId: e.fileId, fileName: e.fileName, fileRole: e.fileRole, section: e.section, page: e.page, ...owner,
+    location: e.location, evidence: e.evidence, tags: e.tags, party: f.party ?? 'bidder',
     score: e.score, amended: e.amended, clauseKey: e.clauseKey, ruleCategory: e.ruleCategory, ruleStrength: e.ruleStrength, ...human,
   };
   r.items.push(item);

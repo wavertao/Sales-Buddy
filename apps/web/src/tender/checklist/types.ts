@@ -74,7 +74,7 @@ export interface CkItem {
 }
 export interface StandardEntry { id: string; code: string; status: 'have' | 'missing' | 'version'; expires?: string; note?: string }
 /** 页面编辑的那部分规则；其余字段（系统设置里的）原样带回，不在这里改 */
-export interface Checklist { modules: ChecklistModule[]; items: CkItem[]; standards: StandardEntry[]; roles: RoleDef[] }
+export interface Checklist { modules: ChecklistModule[]; items: CkItem[]; standards: StandardEntry[]; roles: RoleDef[]; bidderAliases?: string[] }
 
 // ---------- 试跑 ----------
 export type Outcome = 'none' | 'normal' | RiskLevel;

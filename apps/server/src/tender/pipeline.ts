@@ -5,9 +5,10 @@ import type {
   DecompItem, ExcludedClause, FieldHit, FieldSummary, FileRole, JudgeSummary, OverrideLink, ParsedFile, RulePreviewClause, Severity, Strength,
   TenderCategory, TenderParseResult, TenderProgress, TenderProjectType, TenderRuleSet, ReviewItem,
 } from '../../../../packages/contracts/tender.ts';
-import { BUILTIN_MODULES, keywordsPattern, rulePattern } from '../../../../packages/contracts/tender.ts';
+import { BUILTIN_MODULES, DEFAULT_BIDDER_ALIASES, keywordsPattern, rulePattern } from '../../../../packages/contracts/tender.ts';
 import { missingChecks, programChecks } from './checks.ts';
 import { extOf, extractFile, HEADING_MARK, newDedupe, type Extracted, type SourceFile } from './extract.ts';
+import type { StructuredRow } from './structured-tables.ts';
 import { clauseKey, type Candidate, type JudgeOutcome, type JudgeRunner } from './judge.ts';
 import { mergeVerdict, type Merged } from './merge.ts';
 
@@ -76,7 +77,93 @@ function classifyRole(c: Compiled, f: Extracted): { role: FileRole; label: strin
 
 // ---------- 3 章节与条款切分 ----------
 type Section = { title: string; number?: string; page: number };
-type Clause = { text: string; page: number; section: Section };
+type Clause = { text: string; page: number; section: Section; location?: string; structured?: StructuredRow };
+
+type RowDecision = {
+  party?: 'bidder' | 'owner' | 'other';
+  evidence?: string;
+  tags?: string[];
+  requirementType?: DecompItem['requirementType'];
+  excludedBecause?: string;
+  reviewReason?: string;
+  reason?: string;
+};
+
+function partyName(value: string) {
+  return value.normalize('NFKC').toLowerCase().replace(/\s+responsibilit(?:y|ies)\s*$/i, '')
+    .replace(/[^a-z0-9]/g, '').replace(/^besssupplycontractor$/, 'besscontractor');
+}
+
+function decideStructured(row: StructuredRow, aliases: readonly string[]): RowDecision {
+  if (row.kind !== 'responsibility') {
+    return {
+      requirementType: row.kind === 'attachment' ? 'attachment' : row.requirement?.trim() ? 'confirmation' : 'fill',
+      tags: (row.options?.length ?? 0) > 1 ? ['分方案填报'] : undefined,
+      excludedBecause: row.automatic ? '自动计算，无需供应商填报' : undefined,
+    };
+  }
+  const names = new Set(aliases.map(partyName).filter(Boolean));
+  const parties = (row.parties || []).map(({ name, mark }) => ({
+    name, own: names.has(partyName(name)), mark: mark.trim().toLowerCase().replace(/[.。]/g, '').replace(/\s+/g, ' '),
+  }));
+  const own = parties.filter((p) => p.own);
+  if (!own.length) return { reviewReason: '责任矩阵里没找到我方所在列' };
+  const responsible = /^(responsible|r|lead)$/;
+  const support = /^(provide req(?:uirements?)?|support|c|comply with req(?:uirements?)?)$/;
+  const nil = /^(nil|n\/?a|[-–—]|)$/;
+  const others = parties.filter((p) => !p.own && responsible.test(p.mark));
+  const ownLead = own.filter((p) => responsible.test(p.mark));
+  const ownSupport = own.filter((p) => support.test(p.mark));
+  const evidence = (columns: { name: string }[]) => '责任矩阵 · ' + columns.map((p) => p.name + ' 列').join('、');
+  if (ownLead.length) return {
+    party: 'bidder', evidence: evidence(ownLead),
+    tags: others.length ? ['共同负责'] : undefined,
+    reason: others.length ? '其他共同负责方：' + others.map((p) => p.name).join('、') : undefined,
+  };
+  if (ownSupport.length) return {
+    party: 'bidder', evidence: evidence(ownSupport), tags: ['配合'], reviewReason: '责任矩阵标明我方配合，需确认配合范围',
+  };
+  if (own.every((p) => nil.test(p.mark)) && others.length) return {
+    party: others.every((p) => /^(principal|owner|company)$/.test(partyName(p.name))) ? 'owner' : 'other',
+    evidence: evidence(others), excludedBecause: others.map((p) => p.name).join('、') + ' 负责',
+  };
+  return { evidence: evidence(own), reviewReason: '责任矩阵里我方责任尚不明确' };
+}
+
+function segmentFile(c: Compiled, ex: Extracted, textPages: Extracted['pages'], includeProse: boolean) {
+  const ordinary = includeProse ? segment(c, textPages.filter((p) => !p.worksheet)) : { sections: [], clauses: [] };
+  const sections = new Map<string, Section>();
+  const getSection = (page: number, title: string) => {
+    const key = JSON.stringify([page, title]);
+    let section = sections.get(key);
+    if (!section) {
+      section = { title, number: sectionNumber(title), page };
+      sections.set(key, section);
+    }
+    return section;
+  };
+  const clauses = [...ordinary.clauses];
+  for (const p of ex.pages) {
+    if (p.worksheet) getSection(p.page, p.worksheet);
+    const rows: { row: number; clause: Clause }[] = [];
+    if (p.worksheet && includeProse) {
+      for (const row of p.rows || []) {
+        rows.push({ row: row.row, clause: {
+          text: row.text, page: p.page, section: getSection(p.page, row.section || p.worksheet),
+          location: p.worksheet + ' · 第 ' + row.row + ' 行',
+        } });
+      }
+    }
+    for (const row of p.structuredRows || []) {
+      rows.push({ row: row.row, clause: {
+        text: row.text, page: p.page, section: getSection(p.page, row.section || p.worksheet || '（文首）'),
+        location: row.location, structured: row,
+      } });
+    }
+    clauses.push(...rows.sort((a, b) => a.row - b.row).map(({ clause }) => clause));
+  }
+  return { clauses, sections: [...ordinary.sections, ...sections.values()] };
+}
 
 const ENUM_START = /^\s*(\(?[a-zA-Z]\)|\(?[ivxIVX]{1,4}\)|\(\d{1,2}\)|（\d{1,2}）|\d{1,2}[)、]|[•●▪◆■]\s|-\s|o\s+(?=[A-Z]))/;
 const SENTENCE_SPLIT = /(?<=[。；;！？])|(?<=\.)\s+(?=[A-Z(])/u;
@@ -396,7 +483,7 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
   const work: Work[] = extracted.map((ex, i) => {
     const r = classifyRole(c, ex);
     const textPages = ex.pages.filter((p) => p.text.replace(/\s/g, '').length >= minCharsPerPage);
-    const seg = r.extract && textPages.length ? segment(c, textPages) : { sections: [], clauses: [] };
+    const seg = segmentFile(c, ex, textPages, r.extract);
     const file: ParsedFile = {
       id: `F${String(i + 1).padStart(2, '0')}`, name: ex.name, path: ex.path, ext: ex.ext, size: ex.size,
       status: ex.status, note: ex.note, pages: ex.totalPages, textPages: textPages.length,
@@ -430,6 +517,7 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
   // 4 条款打标 → 拆标分解表
   const deadlineIso = deadlineOf(fields);
   const rows = work.flatMap((w) => w.clauses.map((cl) => {
+    const decision = cl.structured && decideStructured(cl.structured, rules.bidderAliases ?? DEFAULT_BIDDER_ALIASES);
     const raw = tagClause(c, cl.text, cl.section.title);
     // 强制和否决不能因为没命中分类词就丢（如「The Proposal must be submitted via Aconex」），按文件类型给个默认类别
     const hard = raw.strength === 'mandatory' || raw.strength === 'prohibited';
@@ -437,11 +525,12 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
     const strong = hard || tag.strength === 'required';
     const keep = tag.risks.length > 0 || hard || (strong && tag.score >= minCategoryScore) || (w.file.role === 'clarification' && tag.score >= minCategoryScore);
     const itemHits = c.items.filter((x) => x.re.test(cl.text)).map((x) => x.item);
-    return { w, cl, tag, keep, itemHits, clauseKey: clauseKey(cl.text), ruleRisks: tag.risks.map((r) => ({ label: r.label, severity: r.severity, advice: r.advice })) };
+    return { w, cl, tag, keep, itemHits, decision,
+      clauseKey: clauseKey(cl.location ? JSON.stringify([w.file.path, cl.location, cl.text]) : cl.text), ruleRisks: tag.risks.map((r) => ({ label: r.label, severity: r.severity, advice: r.advice })) };
   }));
   // 候选比规则的进表条件宽得多：有任何信号就交给模型，规则不再替人把条款删掉
-  const candidates: Candidate[] = opts.judge ? rows.filter((r) => r.tag.strength || r.tag.risks.length || r.tag.score > 0 || r.itemHits.length).map((r) => ({
-    key: r.clauseKey, text: r.cl.text.slice(0, CLAUSE_TEXT_CAP), section: r.cl.section.title, fileName: r.w.file.name, fileRole: r.w.file.role,
+  const candidates: Candidate[] = opts.judge ? rows.filter((r) => !r.decision?.excludedBecause && (r.decision || r.tag.strength || r.tag.risks.length || r.tag.score > 0 || r.itemHits.length)).map((r) => ({
+    key: r.clauseKey, matchOnly: Boolean(r.decision), text: r.cl.text.slice(0, CLAUSE_TEXT_CAP), section: r.cl.section.title, fileName: r.w.file.name, fileRole: r.w.file.role,
     hint: { category: asModule(r.tag.category) || r.itemHits[0]?.moduleId, strength: r.tag.strength, risks: r.tag.risks.map((x) => x.label), items: r.itemHits.length ? r.itemHits.map((i) => i.id) : undefined },
   })) : [];
   const riskLabels = rules.risks.filter((r) => r.enabled).map((r) => r.label);
@@ -465,22 +554,34 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
   const excluded: ExcludedClause[] = [];
   let items: DecompItem[] = [];
   const valuesOf = new Map<DecompItem, NonNullable<NonNullable<JudgeOutcome['verdicts'] extends Map<string, infer V> ? V : never>['values']>>();
-  for (const { w, cl, tag, keep, itemHits, clauseKey: key, ruleRisks } of rows) {
+  for (const { w, cl, tag, keep, itemHits, decision, clauseKey: key, ruleRisks } of rows) {
     const verdict = outcome?.verdicts.get(key);
     const ruleCategory = itemHits[0]?.moduleId ?? asModule(tag.category);
     const ruleKeep = keep || (!verdict && itemHits.length > 0);
-    const merged: Merged = outcome
+    const sourceDetails = { location: cl.location, party: decision?.party, evidence: decision?.evidence, tags: decision?.tags };
+    const merged: Merged = decision ? {
+      include: !decision.excludedBecause,
+      excludedBecause: decision.excludedBecause,
+      category: verdict?.category || ruleCategory,
+      strength: decision.requirementType || decision.tags?.includes('配合') ? 'required' : tag.strength || 'required',
+      risks: ruleRisks,
+      source: verdict && outcome ? outcome.source : 'rule',
+      needsReview: Boolean(decision.reviewReason),
+      reviewReasons: decision.reviewReason ? [decision.reviewReason] : [],
+      summary: verdict?.summary,
+      reason: decision.reason || decision.reviewReason,
+    } : outcome
       ? mergeVerdict({ keep: ruleKeep, category: ruleCategory, strength: tag.strength, risks: ruleRisks }, outcome.verdicts.get(key), rules.judge.minConfidence, outcome.source)
       : { include: ruleKeep, category: ruleCategory, strength: tag.strength, risks: ruleRisks, source: 'rule', needsReview: false, reviewReasons: [] };
     if (!merged.include) {
       // 有信号但没进表的都留下来，人才能看到漏了什么；完全没信号的是封面、目录这类，不存
       const reason = merged.excludedBecause || (tag.strength || tag.risks.length || tag.score > 0 ? '规则没有选中' : '');
-      if (reason) excluded.push({ clauseKey: key, text: cl.text.slice(0, CLAUSE_TEXT_CAP), fileId: w.file.id, fileName: w.file.name, fileRole: w.file.role, section: cl.section.title, page: cl.page, reason, score: tag.score, amended: amendedSections.has(`${w.file.name}::${cl.section.title}`), ruleCategory: tag.category, ruleStrength: tag.strength });
+      if (reason) excluded.push({ ...sourceDetails, clauseKey: key, text: cl.text.slice(0, CLAUSE_TEXT_CAP), fileId: w.file.id, fileName: w.file.name, fileRole: w.file.role, section: cl.section.title, page: cl.page, reason, score: tag.score, amended: amendedSections.has(`${w.file.name}::${cl.section.title}`), ruleCategory: tag.category, ruleStrength: tag.strength });
       continue;
     }
-    const matched = verdict?.isRequirement ? verdict.requirements?.filter((req) => cl.text.includes(req.text)) || [] : [];
+    const matched = !decision && verdict?.isRequirement ? verdict.requirements?.filter((req) => cl.text.includes(req.text)) || [] : [];
     const requirements = matched.length ? matched : [{
-      text: cl.text, category: undefined, reviewItem: verdict?.isRequirement ? verdict.reviewItem : itemHits[0]?.id,
+      text: cl.text, category: undefined, reviewItem: decision ? verdict?.reviewItem || itemHits[0]?.id : verdict?.isRequirement ? verdict.reviewItem : itemHits[0]?.id,
       alsoInvolved: itemHits.map((item) => item.id),
     }];
     const groups = new Map<string, { text: string; category?: TenderCategory; selectedId?: string; ids: Set<string> }>();
@@ -502,20 +603,20 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
       const alsoInvolved = reviewItem ? [...ids].filter((id) => id !== reviewItem.id) : [];
       const itemKey = groups.size > 1 ? key + ':req:' + clauseKey((reviewItem?.id || asModule(category) || '') + ':' + text) : key;
       const m = { ...merged, category: asModule(reviewItem?.moduleId) || asModule(category ?? merged.category) || 'unassigned' };
-      const dedupe = text.slice(0, 140).toLowerCase().replace(/[^a-z0-9一-龥]/g, '') + (matched.length ? ':' + (reviewItem?.id || m.category) : '');
+      const dedupe = cl.location ? itemKey : text.slice(0, 140).toLowerCase().replace(/[^a-z0-9一-龥]/g, '') + (matched.length ? ':' + (reviewItem?.id || m.category) : '');
       if (seen.has(dedupe)) continue;
       seen.add(dedupe);
       // 程序校验与兜底：审查项的数值红线、标准与资质库；结论冲突以程序为准并标待确认
       const applicability = reviewItem?.applicability;
       const applicable = opts.projectType && applicability?.length && !applicability.includes('全部')
         ? applicability.includes(opts.projectType) : undefined;
-      const values = matched.length ? [] : verdict?.values || [];
-      const pc = programChecks(text, reviewItem, values, rules.guards?.standards || [], matched.length ? undefined : verdict?.redLines);
-      if (pc.strength && m.strength !== 'prohibited') { m.strength = pc.strength; }
+      const values = decision || matched.length ? [] : verdict?.values || [];
+      const pc = programChecks(text, reviewItem, values, rules.guards?.standards || [], decision || matched.length ? undefined : verdict?.redLines);
+      if (!decision?.requirementType && !decision?.tags?.includes('配合') && pc.strength && m.strength !== 'prohibited') { m.strength = pc.strength; }
       m.risks = [...m.risks.filter((risk) => !pc.risks.some((check) => check.label === risk.label)), ...pc.risks];
       if (pc.reasons.length) { m.needsReview = true; m.reviewReasons = [...m.reviewReasons, ...pc.reasons]; }
       items.push({
-        id: '', no: 0, category: m.category, title: titleOf(text), text: text.slice(0, CLAUSE_TEXT_CAP),
+        ...sourceDetails, requirementType: decision?.requirementType, id: '', no: 0, category: m.category, title: titleOf(text), text: text.slice(0, CLAUSE_TEXT_CAP),
         strength: m.strength, risks: [...new Map(m.risks.map(canonRisk).map((x) => [x.label, x])).values()],
         fileId: w.file.id, fileName: w.file.name, fileRole: w.file.role, section: cl.section.title, page: cl.page,
         ...ownerFields(rules, m.category, deadlineIso, reviewItem),
@@ -525,13 +626,13 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
         ruleCategory: tag.category, ruleStrength: tag.strength,
         reviewItem: reviewItem?.id, applicable, alsoInvolved: alsoInvolved.length ? alsoInvolved : undefined, checks: pc.checks.length ? pc.checks : undefined,
       });
-      if (verdict) valuesOf.set(items[items.length - 1], values);
+      if (verdict && !decision) valuesOf.set(items[items.length - 1], values);
     }
   }
   if (outcome) missingChecks(items.map((it) => ({
     reviewItem: it.reviewItem, strength: it.strength, values: valuesOf.get(it),
     mark: (r) => {
-      if (r.strength) it.strength = r.strength;
+      if (r.strength && !it.requirementType && !it.tags?.includes('配合')) it.strength = r.strength;
       it.risks = [...it.risks.filter((risk) => !r.risks.some((check) => check.label === risk.label)), ...r.risks];
       it.checks = [...(it.checks || []), ...r.checks];
       it.needsReview = true; it.reviewReasons = [...(it.reviewReasons || []), ...r.reasons];
@@ -554,7 +655,7 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
   const judge: JudgeSummary = outcome ? {
     mode: outcome.source, model: outcome.model, candidates: new Set(candidates.map((x) => x.key)).size, batches: outcome.batches, failedBatches: outcome.failedBatches,
     cached: outcome.cached, unverified: items.filter((i) => i.source === 'rule').length, excluded: excluded.length, needsReview: items.filter((i) => i.needsReview).length, note: outcome.note,
-  } : { mode: 'rule', candidates: 0, batches: 0, failedBatches: 0, cached: 0, unverified: items.length, excluded: excluded.length, needsReview: 0 };
+  } : { mode: 'rule', candidates: 0, batches: 0, failedBatches: 0, cached: 0, unverified: items.length, excluded: excluded.length, needsReview: items.filter((i) => i.needsReview).length };
   if (outcome?.note) warnings.push(outcome.note);
   const id = uid('tender');
   if (excluded.length) opts.onExcluded?.(id, excluded);

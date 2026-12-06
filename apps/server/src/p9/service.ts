@@ -10,11 +10,11 @@ import { allocateBidNumber, canViewQuote, childById, children, collections, load
 import { allowedRecord, canAccess } from '../crm.ts';
 import { allRecords, get, put, record } from '../db.ts';
 import { tenderCategoryLabel } from '../../../../packages/contracts/tender.ts';
-import type { ChecklistModule, ClauseReview, DecompItem, TenderParseResult, TenderProgress, TenderProjectType, TenderWorkItem } from '../../../../packages/contracts/tender.ts';
+import type { ChecklistModule, ClauseReview, DecompItem, ReviewItem, TenderParseResult, TenderProgress, TenderProjectType, TenderWorkItem } from '../../../../packages/contracts/tender.ts';
 import { getRun, parseSample, parseUpload, readRunFile, runningJobForBid, startJob } from '../tender/service.ts';
 import { getRules } from '../tender/rules.ts';
 import { applyFeedback, excludedOf, reviewClause } from '../tender/review.ts';
-import { fallbackGroups, makeGrouper, strongestOf, type Grouper } from '../tender/workitems.ts';
+import { fallbackGroups, makeGrouper, resolveWorkItemOwner, strongestOf, type Grouper } from '../tender/workitems.ts';
 import { modelStatus } from '../model.ts';
 import { finalizeParseStats, measureParsePhase, runInParseStats, startParsePhase } from '../parse-stats.ts';
 import type { SourceFile } from '../tender/extract.ts';
@@ -746,7 +746,7 @@ export async function parseTenderForBid(user: User, bidId: string, input: { samp
       }
       catch { result.workItems = undefined; }
     }
-    const out = syncTenderItems(bid, result, rules.modules);
+    const out = syncTenderItems(bid, result, rules.modules, rules.items);
     let next = loadBid(user, bidId);
     if (['idle', 'planning', 'plan_draft', 'decomposing'].includes(next.aiPipeline)) next = saveBid({ ...next, aiPipeline: 'decomposing', aiLastError: null });
     finalizeParseStats(result);
@@ -784,9 +784,10 @@ function planTenderItems(result: TenderParseResult, modules: ChecklistModule[]) 
 }
 
 /** 写回当前分组。已开始的条目不动，已移空的待办条目清零留痕。 */
-function syncTenderItems(bid: P9Bid, result: TenderParseResult, modules: ChecklistModule[]) {
+function syncTenderItems(bid: P9Bid, result: TenderParseResult, modules: ChecklistModule[], reviewItems: ReviewItem[]) {
   const stopGrouping = startParsePhase('group');
   const plan = planTenderItems(result, modules);
+  const reviewById = new Map(reviewItems.filter(({ enabled }) => enabled).map((item) => [item.id, item]));
   const groups = new Map(plan.map((p) => [p.w.key, p.its]));
   const meta = new Map(plan.map((p) => [p.w.key, p.w]));
   stopGrouping();
@@ -801,13 +802,14 @@ function syncTenderItems(bid: P9Bid, result: TenderParseResult, modules: Checkli
     const reviewCount = its.filter((i) => i.needsReview).length;
     const dues = its.map((i) => i.dueDate).filter(Boolean).sort() as string[];
     const w = meta.get(key)!;
+    Object.assign(w, resolveWorkItemOwner(w, its, reviewById, modules));
     const files = [...new Set(its.map((i) => i.fileName))];
     const fields = {
       title: w.title,
       category: tenderCategoryLabel(first.category, modules),
       sourceClause: `${files.length > 1 ? `${files.length} 个文件` : files[0]} · ${its.length} 条要求${mandatory ? ` · 强制 ${mandatory}` : ''}${risky ? ` · 风险 ${risky}` : ''}`,
       deliverable: w.deliverable || '', strength: strongestOf(its) || null, grouping: w.source,
-      assigneeRole: w.owner || first.owner, reviewerRole: first.reviewer, end: dues[0] || fallbackEnd,
+      assigneeRole: w.owner || first.owner, ownerReason: w.ownerReason, reviewerRole: first.reviewer, end: dues[0] || fallbackEnd,
       tenderKey: key, tenderRunId: result.id, requirementIds: its.map((i) => i.id),
       requirementCount: its.length, mandatoryCount: mandatory, riskCount: risky, reviewCount, amended: its.some((i) => i.amended),
     };
@@ -856,7 +858,8 @@ export function reviewTenderClause(user: User, bidId: string, key: string, body:
     }
   }
   const result = reviewClause(user.name, bidId, run, rules, key, body);
-  syncTenderItems(bid, result, rules.modules);
+  syncTenderItems(bid, result, rules.modules, rules.items);
+  put('tender_runs', result.id, result);
   return tenderForBid(user, bidId);
 }
 /**

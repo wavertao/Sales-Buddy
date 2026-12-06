@@ -3,7 +3,7 @@ import type {
   StandardEntry, TrialBidOption, TrialReport, TrialRow,
 } from './types';
 import { DEFAULT_ROLES, LEGACY_ROLES, ROLE_ALIAS } from './types';
-import { checklistTrialInput, type ForcedChecklistPublication, type FullTrialJob, type FullTrialScope } from '../../../../../packages/contracts/tender';
+import { checklistTrialInput, DEFAULT_BIDDER_ALIASES, type ForcedChecklistPublication, type FullTrialJob, type FullTrialScope } from '../../../../../packages/contracts/tender';
 
 type Api = (path: string, options?: Record<string, unknown>) => Promise<any>;
 type Any = any;
@@ -238,8 +238,8 @@ export type Loaded = {
 };
 const PREVIEW_KEY = 'sb-checklist-preview-draft';
 const PREVIEW_TRIALS = 'sb-checklist-preview-trials';
-const fromRules = (r: Any): Checklist => normalizeRoles({ modules: r.modules, items: r.items, standards: r.guards?.standards || [], roles: r.roles || [] }, !Array.isArray(r.roles));
-const toRules = (raw: Any, cl: Checklist) => ({ ...raw, modules: cl.modules, items: cl.items, ...(Array.isArray(raw.roles) ? { roles: cl.roles } : {}), guards: { ...(raw.guards || {}), standards: cl.standards } });
+const fromRules = (r: Any): Checklist => normalizeRoles({ modules: r.modules, items: r.items, bidderAliases: r.bidderAliases ?? [...DEFAULT_BIDDER_ALIASES], standards: r.guards?.standards || [], roles: r.roles || [] }, !Array.isArray(r.roles));
+const toRules = (raw: Any, cl: Checklist) => ({ ...raw, modules: cl.modules, items: cl.items, bidderAliases: cl.bidderAliases, ...(Array.isArray(raw.roles) ? { roles: cl.roles } : {}), guards: { ...(raw.guards || {}), standards: cl.standards } });
 const read = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
 const write = (k: string, v: unknown) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch { /* 浏览器存储不可用时只是不保留草稿 */ } };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));

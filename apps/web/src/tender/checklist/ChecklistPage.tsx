@@ -6,6 +6,7 @@ import '../tender.css';
 import '../rules-page.css';
 import './checklist.css';
 import type { ChatMsg, Checklist, ChecklistModule, ChecklistOp, CkItem, DeliverableMode, Role, RoleDef, StandardEntry, TrialReport } from './types';
+import { DEFAULT_BIDDER_ALIASES } from '../../../../../packages/contracts/tender';
 import type { FullTrialJob, FullTrialScope } from '../../../../../packages/contracts/tender';
 import { FullTrialPanel } from './FullTrialPanel';
 import { MODE_HINT, MODE_LABEL } from './types';
@@ -284,6 +285,17 @@ export function ChecklistPage({ api }: { api: Api }) {
       {tab === 'standards' && <div className="rp-body"><Standards rows={draft.standards} disabled={!canEdit} onChange={(s) => setDraft({ ...draft, standards: s })} /></div>}
       {tab === 'system' && <div className="rp-body cl-system">
         <RolesPanel cl={draft} disabled={!canEdit || !source.roleDict} legacy={!source.roleDict} onChange={(roles) => setDraft({ ...draft, roles })} />
+        <div className="rp-card cl-bidder-aliases">
+          <label htmlFor="bidder-aliases"><b>我方在招标文件中的叫法</b></label>
+          <p id="bidder-aliases-help" className="rp-hint">每行填写一个责任矩阵表头。发布后，找不到匹配列的矩阵条款会标为待确认。</p>
+          <textarea id="bidder-aliases" aria-describedby="bidder-aliases-help" rows={7}
+            disabled={!canEdit} value={(draft.bidderAliases ?? DEFAULT_BIDDER_ALIASES).join('\n')}
+            onChange={(e) => setDraft({ ...draft, bidderAliases: e.target.value.split('\n') })}
+            onBlur={(e) => {
+              const bidderAliases = [...new Set(e.target.value.split('\n').map((alias) => alias.trim()).filter(Boolean))];
+              setDraft((current) => current && { ...current, bidderAliases });
+            }} />
+        </div>
         <p className="rp-hint">系统内部规则：提示词、文件角色、章节、字段、解析参数等。日常不用改。</p><TenderRulesPage api={api} /></div>}
 
       {importAsk && (
