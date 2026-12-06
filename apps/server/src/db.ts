@@ -1,11 +1,14 @@
+import {databasePath} from '../../../packages/paths.ts';
 import 'dotenv/config';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {dirname,resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
-export const now=()=>process.env.BUSINESS_CLOCK||'2026-10-25T09:00:00+08:00';
+// Legacy local .env files may still contain the old demo date. Only isolated
+// test databases may override the clock; never freeze a user's runtime data.
+export const now=()=>process.env.BUSINESS_CLOCK&&/[\\/]data-test-[^\\/]+[\\/]/.test(dbPath)?process.env.BUSINESS_CLOCK:new Date().toISOString();
 export const uid=(prefix='id')=>prefix+'-'+randomUUID().slice(0,12);
-export const dbPath=resolve(process.env.DATABASE_PATH||'data/app.sqlite');
+export const dbPath=databasePath();
 mkdirSync(dirname(dbPath),{recursive:true});
 export const db=new DatabaseSync(dbPath);
 db.exec(`
@@ -29,6 +32,10 @@ CREATE INDEX IF NOT EXISTS document_lookup ON documents(collection,user_id,objec
 CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT NOT NULL,type TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS knowledge(id TEXT PRIMARY KEY,title TEXT NOT NULL,stage TEXT NOT NULL,mode TEXT NOT NULL,countries TEXT NOT NULL,source_id TEXT NOT NULL,body TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1);
 CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(id UNINDEXED,title,body);
+CREATE TABLE IF NOT EXISTS p9_delivery_file (
+  bid TEXT NOT NULL, task TEXT NOT NULL, filename TEXT NOT NULL, content BLOB NOT NULL,
+  state TEXT NOT NULL, revision INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (bid, task));
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 `);
 export function setMeta(key:string,value:unknown){db.prepare('INSERT OR REPLACE INTO metadata VALUES (?,?)').run(key,JSON.stringify(value));}

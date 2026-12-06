@@ -7,7 +7,17 @@
 - A request to implement a change authorizes its task branch, commits, push and reviewable PR. Merge only when the user's request includes merging or releasing.
 - Use `npm run test:ci` and `npm run build` for portable checks. Run `npm test` and relevant Playwright journeys locally when the change affects CRM, conversations, memory, or P11. Full presentation generation tests require the separately configured Artifact runtime; never claim that the portable suite covers those operations.
 - Never commit `.env`, API keys, runtime databases, local conversations/memory, uploads, or generated private reports. Run `npm run security:check` against staged changes before committing. Use `.env.example` for blank configuration.
-- Keep product planning under `docs/`, Pencil sources under `designs/`, and mock knowledge/PPT assets under `knowledge/`. Update relevant documentation and describe validation in the PR.
+- Keep product planning under `docs/`, Pencil sources under `designs/`, sales knowledge under `knowledge/sales/`, research under `knowledge/research/`, and bundled PPT assets under `assets/presentations/`. All databases, memory, uploads, reports and test runs belong under ignored `runtime/`. Use the shared paths and test-directory helper; never create root-level `data-test-*` folders. Update relevant documentation and describe validation in the PR.
 - Do not run scenario reset or overwrite existing user-created CRM records as part of ordinary development or deployment.
 
 Initial import exception: the first baseline commit may initialize an empty `main`, followed by creation of `develop` at the same revision.
+
+## Pushing from this machine (Windows + proxy + DSH sandbox)
+
+- Direct access to github.com is reset (`Recv failure: Connection was reset`). The machine uses a system proxy at `127.0.0.1:7897` (Clash-style), but **git does not read the Windows system proxy** — set it explicitly:
+  ```powershell
+  $env:HTTP_PROXY="http://127.0.0.1:7897"; $env:HTTPS_PROXY="http://127.0.0.1:7897"
+  ```
+- Inside the restricted DSH sandbox git cannot reach Windows credentials (`schannel: AcquireCredentialsHandle failed: SEC_E_NO_CREDENTIALS`). Run `push` / `fetch` / `ls-remote` **outside the sandbox** (`danger-full-access`); credentials come from Git Credential Manager, no re-login needed.
+- Self-check: `git -C . ls-remote --heads origin`. After pushing: `git fetch origin`, `git status -sb` shows no `ahead`, and `git log --oneline origin/<branch>..HEAD` is empty.
+- Remote: `https://github.com/wavertao/Sales-Buddy.git`. Details and the same commands also live in the workspace-level `D:\AICRM\AGENTS.md`.

@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import type { ExcludedClause, ReviewItem } from '../packages/contracts/tender.ts';
+
+process.env.DATABASE_PATH = join(mkdtempSync(join(tmpdir(), 'tender-checklist-trial-')), 'test.sqlite');
+
+const { classifyTrialRow, compareItemTrial, getItemTrial, listTrialBids, saveItemAnswer, startItemTrial } = await import('../apps/server/src/tender/checklist-trial.ts');
+const { getRules } = await import('../apps/server/src/tender/rules.ts');
+delete process.env.MODEL_NAME;
+
+const item: ReviewItem = {
+  id: 'ri-trial-test', moduleId: 'technical', name: '质保期限', ask: '核对质保期限',
+  supporters: [], typicalResponses: [], redLines: [], terms: ['质保'], enabled: true,
+};
+const clause = (clauseKey: string, text: string): ExcludedClause => ({
+  clauseKey, text, fileId: 'f1', fileName: '标书.pdf', fileRole: 'technical_spec', section: '', page: 1,
+  reason: '', score: 0, amended: false,
+});
+const bid = { bidId: 'historical-bid', name: '历史投标', approvedAt: '2026-11-01', runId: 'r1' };
+const progress = () => {};
+
+test('试跑区分一致、多了、少了和判错', () => {
+  assert.equal(classifyTrialRow('normal', 'normal'), 'same');
+  assert.equal(classifyTrialRow('none', 'medium'), 'extra');
+  assert.equal(classifyTrialRow('veto', 'none'), 'missing');
+  assert.equal(classifyTrialRow('high', 'low'), 'wrong');
+});
+
+test('新审查项只列本次找到的条款，已标注的否定答案进入对比', async () => {
+  const rules = getRules();
+  const good = { source: clause('matched', '4.1 质保是五年'), gold: 'none' as const, marked: false };
+  const unrelated = { source: clause('unmatched', '项目交付时间'), gold: 'none' as const, marked: false };
+  const label = await compareItemTrial(item, rules, [{ bid, clauses: [good, unrelated] }], progress);
+  assert.equal(label.mode, 'label');
+  assert.equal(label.passed, true);
+  assert.deepEqual(label.bids[0].rows.map(({ clauseKey, kind, ref }) => ({ clauseKey, kind, ref })),
+    [{ clauseKey: 'matched', kind: 'extra', ref: '第 4.1 条' }]);
+  const compared = await compareItemTrial(item, rules, [{ bid, clauses: [{ ...good, marked: true }] }], progress);
+  assert.equal(compared.mode, 'compare');
+});
+
+test('历史重大条款即使没命中检索词也纳入试跑，模型只收到差异摘要来生成建议', async () => {
+  const rules = { ...getRules(), items: [item] };
+  const text = '长期服务承诺'.repeat(15);
+  const history = { source: clause('veto', text), gold: 'veto' as const, marked: false };
+  const report = await compareItemTrial(item, rules, [{ bid, clauses: [history] }], progress, async (candidates, _cfg, _progress, _risks, items) => {
+    assert.deepEqual(candidates.map(({ key }) => key), ['veto']);
+    assert.deepEqual(items, [item]);
+    return { verdicts: new Map(), source: 'model', model: 'fake', batches: 1, failedBatches: 0, cached: 0 };
+  }, async (_system, input) => {
+    const excerpt = JSON.parse(input).differences[0].excerpt;
+    assert.ok(excerpt.length <= 60);
+    assert.match(excerpt, /…$/);
+    assert.equal(input.includes(text), false);
+    return JSON.stringify({ reasons: [{ clauseKey: 'veto', reason: '当前检索词没有覆盖长期服务承诺' }],
+      suggestion: { text: '补充长期服务承诺', terms: ['长期服务承诺'] } });
+  });
+  assert.equal(report.passed, false);
+  assert.equal(report.bids[0].rows[0].reason, '当前检索词没有覆盖长期服务承诺');
+  assert.deepEqual(report.suggestions[0].ops, [{ op: 'setTerms', itemId: item.id, terms: ['质保', '长期服务承诺'] }]);
+});
+
+test('试跑保留原页码，长文件名缩写，有中文摘要时优先显示，英文按词截断', async () => {
+  const text = 'The system supplier shall maintain performance under conditions listed below.';
+  const source = { ...clause('words', text), fileName: '250730120758160MW_BESS_RFP_Volume_I.pdf', page: 18 };
+  const report = await compareItemTrial(item, { ...getRules(), items: [item] }, [{ bid, clauses: [
+    { source, gold: 'high', marked: false },
+    { source: { ...source, clauseKey: 'summary', summary: '供货方须维持系统性能。' }, gold: 'high', marked: false },
+  ] }], progress);
+  assert.deepEqual(report.bids[0]?.rows.map(({ ref, excerpt, fileId, page }) => ({ ref, excerpt, fileId, page })), [
+    { ref: '250730120758160MW_BE… 第 18 页', excerpt: 'The system supplier shall maintain performance under…', fileId: 'r1:f1', page: 18 },
+    { ref: '250730120758160MW_BE… 第 18 页', excerpt: '供货方须维持系统性能。', fileId: 'r1:f1', page: 18 },
+  ]);
+});
+
+test('未配置模型时，命中检索词的历史高风险条款会明确显示等级差异', async () => {
+  const row = { source: clause('matched-risk', '质保期不得少于十二年'), gold: 'high' as const, marked: false };
+  const report = await compareItemTrial(item, { ...getRules(), items: [item] }, [{ bid, clauses: [row] }], progress);
+  assert.equal(report.passed, true);
+  assert.equal(report.bids[0].rows[0].kind, 'wrong');
+  assert.match(report.bids[0].rows[0].reason!, /没有经过模型判断/);
+});
+
+test('试跑选已审核版本，晚于审核的新版改判不改历史答案，手动标注优先', async () => {
+  const { put, saveRecord } = await import('../apps/server/src/db.ts');
+  const { getJob } = await import('../apps/server/src/tender/service.ts');
+  const { tenderFile } = await import('../apps/server/src/p9/service.ts');
+  const admin = { id: 'trial-admin', name: '管理员', role: 'admin' as const, teamId: 'trial-team' };
+  const customer = { id: 'trial-customer', type: 'customer', name: '试跑客户', customerId: 'trial-customer' };
+  const historicalBid = { id: bid.bidId, type: 'bid', name: bid.name, customerId: customer.id };
+  const doc = { type: 'bid_doc', bidId: bid.bidId, customerId: customer.id, name: '标书' };
+  saveRecord(customer);
+  saveRecord(historicalBid);
+  saveRecord({ ...doc, id: 'trial-doc-approved', version: 'v1', tenderRunId: bid.runId, bsd: { status: 'approved', reviewedAt: bid.approvedAt } });
+  saveRecord({ ...doc, id: 'trial-doc-pending', version: 'v2', tenderRunId: 'r2', bsd: { status: 'pending' } });
+  saveRecord({ ...historicalBid, id: 'other-bid' });
+  const history = clause('old', '长期服务承诺');
+  for (const runId of [bid.runId, 'r2']) {
+    const folder = join(dirname(process.env.DATABASE_PATH!), 'tender-uploads', runId);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, '标书.txt'), runId);
+    put('tender_runs', runId, {
+      id: runId, source: 'upload', files: [{ id: history.fileId, name: '标书.txt', ext: 'txt' }],
+      items: runId === bid.runId ? [{ ...history, reviewItem: item.id, strength: 'prohibited', risks: [] }] : [],
+    });
+  }
+  put('tender_feedback', `${bid.bidId}:old`, {
+    bidId: bid.bidId, clauseKey: 'old', isRequirement: false, at: '2026-11-05', runId: bid.runId,
+  });
+  assert.deepEqual(listTrialBids(admin), [{ ...bid, estimatedCandidates: 1 }]);
+  const run = async () => {
+    const initial = startItemTrial(admin, item.id, [bid.bidId], { ...item, enabled: false });
+    for (let i = 0; i < 20 && getJob(initial.id).status === 'running'; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(getJob(initial.id).status, 'done');
+    return getItemTrial(admin, item.id)!;
+  };
+  const row = (await run()).bids[0].rows[0];
+  assert.equal(row.gold, 'veto');
+  assert.equal(row.fileId, `${bid.runId}:${history.fileId}`);
+  assert.equal(new TextDecoder().decode((await tenderFile(admin, bid.bidId, row.fileId)).bytes), bid.runId);
+  assert.equal(new TextDecoder().decode((await tenderFile(admin, bid.bidId, history.fileId)).bytes), 'r2');
+  await assert.rejects(tenderFile(admin, bid.bidId, `r2:${history.fileId}`), { code: 'NOT_FOUND' });
+  await assert.rejects(tenderFile(admin, 'other-bid', row.fileId), { code: 'NOT_FOUND' });
+  put('tender_feedback', `${bid.bidId}:old`, {
+    bidId: bid.bidId, clauseKey: 'old', isRequirement: false, at: bid.approvedAt, runId: bid.runId,
+  });
+  assert.equal((await run()).bids[0].rows[0].gold, 'veto');
+  saveItemAnswer(admin, item.id, { bidId: bid.bidId, clauseKey: 'old', correct: true, level: 'low' });
+  const marked = await run();
+  assert.equal(marked.bids[0].rows[0].gold, 'low');
+  assert.equal(marked.passed, true);
+});
+
+test('试跑发现同一需求仍归主条目时，没有额外的关联确认项', async () => {
+  const primary = { ...item, id: 'ri-trial-primary', name: '质保主条目', dedupe: { role: 'primary' as const } };
+  const related = { ...item, dedupe: { role: 'related' as const, primaryItemId: primary.id } };
+  const current = { ...getRules(), items: [primary, related] };
+  const source = clause('related', '4.1 质保是五年');
+  const pools = [{ bid, clauses: [{ source, gold: 'none' as const, marked: false }] }];
+  const run = (isRelated: boolean) => compareItemTrial(related, current, pools, progress, async (_candidates, _config, _progress, _risk, items) => {
+    assert.deepEqual(items?.map(({ id }) => id), [related.id, primary.id]);
+    return {
+      source: 'model', model: 'fake', batches: 1, failedBatches: 0, cached: 0,
+      verdicts: new Map([[source.clauseKey, {
+        isRequirement: true, party: 'bidder', category: related.moduleId, risks: [],
+        quote: source.text, summary: '', reason: '', confidence: 1, reviewItem: isRelated ? primary.id : related.id,
+        requirements: [{ text: source.text, reviewItem: isRelated ? primary.id : related.id,
+          alsoInvolved: isRelated ? [related.id] : [] }],
+      }]]),
+    };
+  });
+  assert.equal((await run(true)).bids[0].counts.extra, 0);
+  assert.equal((await run(false)).bids[0].counts.extra, 1);
+});

@@ -9,6 +9,8 @@ data-test-*/
 .env.tmp
 
 .build/
+.tmp-build/
+.idea/
 
 # Credentials, local databases, uploads, memories and generated reports
 .env.*
@@ -22,3 +24,5 @@ docs/*.json
 docs/screenshots/
 .DS_Store
 Thumbs.db
+
+runtime/

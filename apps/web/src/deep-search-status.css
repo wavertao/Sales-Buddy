@@ -1,0 +1,16 @@
+.deep-search-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #4f59c4;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.deep-search-status img { flex: none; }
+.general-chat .deep-search-mobile { display: none; }
+
+@media (max-width: 900px) {
+  .deep-search-status { display: none; }
+  .general-chat .deep-search-mobile { display: flex; }
+}

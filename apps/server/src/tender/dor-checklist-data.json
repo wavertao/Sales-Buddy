@@ -1,0 +1,5744 @@
+{
+  "modules": [
+    {
+      "id": "m-000001",
+      "name": "01 总体与投标管理",
+      "order": 1,
+      "builtin": false,
+      "defaults": {
+        "owner": "BSPD",
+        "supporters": [],
+        "reviewer": "PM",
+        "dueOffsetDays": 5
+      },
+      "subcategories": [
+        {
+          "id": "sub-000001-000001",
+          "name": "投标说明"
+        },
+        {
+          "id": "sub-000001-000002",
+          "name": "投标时间表"
+        },
+        {
+          "id": "sub-000001-000003",
+          "name": "投标保证金"
+        },
+        {
+          "id": "sub-000001-000004",
+          "name": "资格"
+        },
+        {
+          "id": "sub-000001-000005",
+          "name": "澄清"
+        },
+        {
+          "id": "sub-000001-000006",
+          "name": "供应商注册"
+        },
+        {
+          "id": "sub-000001-000007",
+          "name": "文件管控"
+        }
+      ],
+      "deliverables": [
+        {
+          "id": "m-000001-carry",
+          "name": "01 总体与投标管理响应表",
+          "mode": "carry",
+          "owner": "SC"
+        }
+      ]
+    },
+    {
+      "id": "m-000002",
+      "name": "02 技术要求",
+      "order": 2,
+      "builtin": false,
+      "defaults": {
+        "owner": "SC",
+        "supporters": [],
+        "reviewer": "PM",
+        "dueOffsetDays": 5
+      },
+      "subcategories": [
+        {
+          "id": "sub-000002-000001",
+          "name": "电池系统"
+        },
+        {
+          "id": "sub-000002-000002",
+          "name": "电池性能"
+        },
+        {
+          "id": "sub-000002-000003",
+          "name": "运行条件"
+        },
+        {
+          "id": "sub-000002-000004",
+          "name": "热管理"
+        },
+        {
+          "id": "sub-000002-000005",
+          "name": "BMS"
+        },
+        {
+          "id": "sub-000002-000006",
+          "name": "消防与气体"
+        },
+        {
+          "id": "sub-000002-000007",
+          "name": "PCS(变流器)"
+        },
+        {
+          "id": "sub-000002-000008",
+          "name": "电气系统"
+        },
+        {
+          "id": "sub-000002-000009",
+          "name": "EMS / PPC / SCADA"
+        },
+        {
+          "id": "sub-000002-00000a",
+          "name": "电网合规"
+        }
+      ],
+      "deliverables": [
+        {
+          "id": "m-000002-carry",
+          "name": "02 技术要求响应表",
+          "mode": "carry",
+          "owner": "SC"
+        }
+      ]
+    },
+    {
+      "id": "m-000003",
+      "name": "03 工程与设计",
+      "order": 3,
+      "builtin": false,
+      "defaults": {
+        "owner": "SC",
+        "supporters": [],
+        "reviewer": "PM",
+        "dueOffsetDays": 5
+      },
+      "subcategories": [
+        {
+          "id": "sub-000003-000001",
+          "name": "设计基准"
+        },
+        {
+          "id": "sub-000003-000002",
+          "name": "电气设计"
+        },
+        {
+          "id": "sub-000003-000003",
+          "name": "土建设计"
+        },
+        {
+          "id": "sub-000003-000004",
+          "name": "机械设计"
+        },
+        {
+          "id": "sub-000003-000005",
+          "name": "电缆设计"
+        },
+        {
+          "id": "sub-000003-000006",
+          "name": "接地设计"
+        },
+        {
+          "id": "sub-000003-000007",
+          "name": "消防工程"
+        },
+        {
+          "id": "sub-000003-000008",
+          "name": "接口设计"
+        },
+        {
+          "id": "sub-000003-000009",
+          "name": "设计文件"
+        }
+      ],
+      "deliverables": [
+        {
+          "id": "m-000003-carry",
+          "name": "03 工程与设计响应表",
+          "mode": "carry",
+          "owner": "SC"
+        }
+      ]
+    },
+    {
+      "id": "m-000004",
+      "name": "04 测试、检验与调试",
+      "order": 4,
+      "builtin": false,
+      "defaults": {
+        "owner": "PM",
+        "supporters": [
+          "QA"
+        ],
+        "reviewer": "PM",
+        "dueOffsetDays": 5
+      },
+      "subcategories": [
+        {
+          "id": "sub-000004-000001",
+          "name": "FAT(工厂验收测试)"
+        },
+        {
+          "id": "sub-000004-000002",
+          "name": "检验"
+        },
+        {
+          "id": "sub-000004-000003",
+          "name": "发运前"
+        },
+        {
+          "id": "sub-000004-000004",
+          "name": "SAT(现场验收测试)"
+        },
+        {
+          "id": "sub-000004-000005",
+          "name": "安装检验"
+        },
+        {
+          "id": "sub-000004-000006",
+          "name": "预调试"
+        },
+        {
+          "id": "sub-000004-000007",
+          "name": "调试"
+        },
+        {
+          "id": "sub-000004-000008",
+          "name": "功能测试"
+        },
+        {
+          "id": "sub-000004-000009",
+          "name": "性能测试"
+        },
+        {
+          "id": "sub-000004-00000a",
+          "name": "电网测试"
+        },
+        {
+          "id": "sub-000004-00000b",
+          "name": "可靠性测试"
+        },
+        {
+          "id": "sub-000004-00000c",
+          "name": "验收"
+        },
+        {
+          "id": "sub-000004-00000d",
+          "name": "测试费用"
+        }
+      ],
+      "deliverables": [
+        {
+          "id": "m-000004-carry",
+          "name": "04 测试、检验与调试响应表",
+          "mode": "carry",
+          "owner": "SC"
+        }
+      ]
+    },
+    {
+      "id": "m-000005",
+      "name": "05 供货范围与接口管理",
+      "order": 5,
+      "builtin": false,
+      "defaults": {
+        "owner": "PM",
+        "supporters": [],
+        "reviewer": "PM",
+        "dueOffsetDays": 5
+      },
+      "subcategories": [
+        {
+          "id": "sub-000005-000001",
+          "name": "设备供货"
+        },
+        {
+          "id": "sub-000005-000002",
+          "name": "控制与软件"
+        },
+        {
+          "id": "sub-000005-000003",
+          "name": "辅助系统"
+        },
+        {
+          "id": "sub-000005-000004",
+          "name": "附件"
+        },
+        {
+          "id": "sub-000005-000005",
+          "name": "备件"
+        },
+        {
+          "id": "sub-000005-000006",
+          "name": "服务"
+        },
+        {
+          "id": "sub-000005-000007",
+          "name": "土建工程"
+        },
+        {
+          "id": "sub-000005-000008",
+          "name": "物流"
+        },
+        {
+          "id": "sub-000005-000009",
+          "name": "接口"
+        },
+        {
+          "id": "sub-000005-00000a",
+          "name": "排除项"
+        }
+      ],
+      "deliverables": [
+        {
+          "id": "m-000005-carry",
+          "name": "05 供货范围与接口管理响应表",
+          "mode": "carry",
+          "owner": "SC"
+        }
+      ]
+    },
+    {
+      "id": "m-000006",
+      "name": "06 项目执行与交付",
+      "order": 6,
+      "builtin": false,
+      "defaults": {
+        "owner": "PM",
+        "supporters": [],
+        "reviewer": "PM",
+        "dueOffsetDays": 5
+      },
+      "subcategories": [
+        {
+          "id": "sub-000006-000001",
+          "name": "项目管理"
+        },
+        {
+          "id": "sub-000006-000002",
+          "name": "进度计划"
+        },
+        {
+          "id": "sub-000006-000003",
+          "name": "制造"
+        },
+        {
+          "id": "sub-000006-000004",
+          "name": "物流"
+        },
+        {
+          "id": "sub-000006-000005",
+          "name": "现场执行"
+        },
+        {
+          "id": "sub-000006-000006",
+          "name": "调试"
+        },
+        {
+          "id": "sub-000006-000007",
+          "name": "里程碑"
+        },
+        {
+          "id": "sub-000006-000008",
+          "name": "文件"
+        },
+        {
+          "id": "sub-000006-000009",
+          "name": "培训"
+        },
+        {
+          "id": "sub-000006-00000a",
+          "name": "移交"
+        }
+      ],
+      "deliverables": [
+        {
+          "id": "m-000006-carry",
+          "name": "06 项目执行与交付响应表",
+          "mode": "carry",
+          "owner": "SC"
+        }
+      ]
+    },
+    {
+      "id": "m-000007",
+      "name": "07 商务要求",
+      "order": 7,
+      "builtin": false,
+      "defaults": {
+        "owner": "SLS",
+        "supporters": [
+          "BSPD"
+        ],
+        "reviewer": "PM",
+        "dueOffsetDays": 5
+      },
+      "subcategories": [
+        {
+          "id": "sub-000007-000001",
+          "name": "定价"
+        },
+        {
+          "id": "sub-000007-000002",
+          "name": "币种"
+        },
+        {
+          "id": "sub-000007-000003",
+          "name": "价格调整"
+        },
+        {
+          "id": "sub-000007-000004",
+          "name": "付款"
+        },
+        {
+          "id": "sub-000007-000005",
+          "name": "税务"
+        },
+        {
+          "id": "sub-000007-000006",
+          "name": "国际贸易术语(Incoterms)"
+        },
+        {
+          "id": "sub-000007-000007",
+          "name": "物流成本"
+        },
+        {
+          "id": "sub-000007-000008",
+          "name": "付款保障"
+        }
+      ],
+      "deliverables": [
+        {
+          "id": "m-000007-carry",
+          "name": "07 商务要求响应表",
+          "mode": "carry",
+          "owner": "SC"
+        }
+      ]
+    },
+    {
+      "id": "m-000008",
+      "name": "08 合同要求",
+      "order": 8,
+      "builtin": false,
+      "defaults": {
+        "owner": "BSPD",
+        "supporters": [],
+        "reviewer": "PM",
+        "dueOffsetDays": 5
+      },
+      "subcategories": [
+        {
+          "id": "sub-000008-000001",
+          "name": "合同成立"
+        },
+        {
+          "id": "sub-000008-000002",
+          "name": "范围与变更"
+        },
+        {
+          "id": "sub-000008-000003",
+          "name": "时间"
+        },
+        {
+          "id": "sub-000008-000004",
+          "name": "违约金"
+        },
+        {
+          "id": "sub-000008-000005",
+          "name": "质保"
+        },
+        {
+          "id": "sub-000008-000006",
+          "name": "性能担保"
+        },
+        {
+          "id": "sub-000008-000007",
+          "name": "责任"
+        },
+        {
+          "id": "sub-000008-000008",
+          "name": "担保/保函"
+        },
+        {
+          "id": "sub-000008-000009",
+          "name": "保险"
+        },
+        {
+          "id": "sub-000008-00000a",
+          "name": "不可抗力"
+        },
+        {
+          "id": "sub-000008-00000b",
+          "name": "终止"
+        },
+        {
+          "id": "sub-000008-00000c",
+          "name": "争议"
+        },
+        {
+          "id": "sub-000008-00000d",
+          "name": "知识产权与数据"
+        },
+        {
+          "id": "sub-000008-00000e",
+          "name": "合规"
+        },
+        {
+          "id": "sub-000008-00000f",
+          "name": "其他法律条款"
+        }
+      ],
+      "deliverables": [
+        {
+          "id": "m-000008-carry",
+          "name": "08 合同要求响应表",
+          "mode": "carry",
+          "owner": "SC"
+        }
+      ]
+    },
+    {
+      "id": "m-000009",
+      "name": "09 质量要求",
+      "order": 9,
+      "builtin": false,
+      "defaults": {
+        "owner": "QA",
+        "supporters": [],
+        "reviewer": "PM",
+        "dueOffsetDays": 5
+      },
+      "subcategories": [
+        {
+          "id": "sub-000009-000001",
+          "name": "质量体系"
+        },
+        {
+          "id": "sub-000009-000002",
+          "name": "质量计划"
+        },
+        {
+          "id": "sub-000009-000003",
+          "name": "检验"
+        },
+        {
+          "id": "sub-000009-000004",
+          "name": "制造质量"
+        },
+        {
+          "id": "sub-000009-000005",
+          "name": "测试"
+        },
+        {
+          "id": "sub-000009-000006",
+          "name": "NCR(不符合项报告)"
+        },
+        {
+          "id": "sub-000009-000007",
+          "name": "审核"
+        }
+      ],
+      "deliverables": [
+        {
+          "id": "m-000009-carry",
+          "name": "09 质量要求响应表",
+          "mode": "carry",
+          "owner": "SC"
+        }
+      ]
+    },
+    {
+      "id": "m-00000a",
+      "name": "10 HSE 与环保要求",
+      "order": 10,
+      "builtin": false,
+      "defaults": {
+        "owner": "BSPD",
+        "supporters": [],
+        "reviewer": "PM",
+        "dueOffsetDays": 5
+      },
+      "subcategories": [
+        {
+          "id": "sub-00000a-000001",
+          "name": "HSE 管理"
+        },
+        {
+          "id": "sub-00000a-000002",
+          "name": "现场安全"
+        },
+        {
+          "id": "sub-00000a-000003",
+          "name": "风险评估"
+        },
+        {
+          "id": "sub-00000a-000004",
+          "name": "应急"
+        },
+        {
+          "id": "sub-00000a-000005",
+          "name": "消防安全"
+        },
+        {
+          "id": "sub-00000a-000006",
+          "name": "环境"
+        },
+        {
+          "id": "sub-00000a-000007",
+          "name": "电池安全"
+        }
+      ],
+      "deliverables": [
+        {
+          "id": "m-00000a-carry",
+          "name": "10 HSE 与环保要求响应表",
+          "mode": "carry",
+          "owner": "SC"
+        }
+      ]
+    },
+    {
+      "id": "m-00000b",
+      "name": "11 法规与合规",
+      "order": 11,
+      "builtin": false,
+      "defaults": {
+        "owner": "BSPD",
+        "supporters": [],
+        "reviewer": "PM",
+        "dueOffsetDays": 5
+      },
+      "subcategories": [
+        {
+          "id": "sub-00000b-000001",
+          "name": "当地标准"
+        },
+        {
+          "id": "sub-00000b-000002",
+          "name": "并网规范"
+        },
+        {
+          "id": "sub-00000b-000003",
+          "name": "认证"
+        },
+        {
+          "id": "sub-00000b-000004",
+          "name": "进口"
+        },
+        {
+          "id": "sub-00000b-000005",
+          "name": "出口"
+        },
+        {
+          "id": "sub-00000b-000006",
+          "name": "本地化含量"
+        },
+        {
+          "id": "sub-00000b-000007",
+          "name": "网络安全"
+        },
+        {
+          "id": "sub-00000b-000008",
+          "name": "道德与合规"
+        }
+      ],
+      "deliverables": [
+        {
+          "id": "m-00000b-carry",
+          "name": "11 法规与合规响应表",
+          "mode": "carry",
+          "owner": "SC"
+        }
+      ]
+    },
+    {
+      "id": "m-00000c",
+      "name": "12 质保、售后服务与 LTSA",
+      "order": 12,
+      "builtin": false,
+      "defaults": {
+        "owner": "AMD",
+        "supporters": [],
+        "reviewer": "PM",
+        "dueOffsetDays": 5
+      },
+      "subcategories": [
+        {
+          "id": "sub-00000c-000001",
+          "name": "产品质保"
+        },
+        {
+          "id": "sub-00000c-000002",
+          "name": "质保起算"
+        },
+        {
+          "id": "sub-00000c-000003",
+          "name": "性能担保"
+        },
+        {
+          "id": "sub-00000c-000004",
+          "name": "质保免责"
+        },
+        {
+          "id": "sub-00000c-000005",
+          "name": "缺陷管理"
+        },
+        {
+          "id": "sub-00000c-000006",
+          "name": "服务水平"
+        },
+        {
+          "id": "sub-00000c-000007",
+          "name": "备件"
+        },
+        {
+          "id": "sub-00000c-000008",
+          "name": "维护保养"
+        },
+        {
+          "id": "sub-00000c-000009",
+          "name": "监控"
+        },
+        {
+          "id": "sub-00000c-00000a",
+          "name": "LTSA(长期服务协议)"
+        },
+        {
+          "id": "sub-00000c-00000b",
+          "name": "服务性能"
+        }
+      ],
+      "deliverables": [
+        {
+          "id": "m-00000c-carry",
+          "name": "12 质保、售后服务与 LTSA响应表",
+          "mode": "carry",
+          "owner": "SC"
+        }
+      ]
+    }
+  ],
+  "items": [
+    {
+      "name": "投标提交方式与门户",
+      "ask": "投标提交渠道、门户访问、上传规则与提交确认。",
+      "owner": "BSPD",
+      "supporters": [
+        "SLS"
+      ],
+      "typicalResponses": [
+        "确认提交路径，账号访问，文件格式与提交证据"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "submission",
+        "portal",
+        "Aconex",
+        "upload",
+        "e-tender",
+        "提交方式",
+        "投标平台",
+        "上传"
+      ],
+      "enabled": true,
+      "id": "ri-000001",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000001",
+      "redLines": []
+    },
+    {
+      "name": "提交格式与结构",
+      "ask": "要求的文件格式、命名规范、文件夹结构、分页与模板。",
+      "owner": "BSPD",
+      "supporters": [
+        "全员"
+      ],
+      "typicalResponses": [
+        "准备合规的提交结构与文件清单"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "format of proposal",
+        "folder structure",
+        "file naming",
+        "returnable schedules",
+        "template",
+        "native format",
+        "文件格式",
+        "文件夹结构",
+        "投标文件格式"
+      ],
+      "enabled": true,
+      "id": "ri-000002",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000001",
+      "redLines": [
+        {
+          "text": "逾期、格式不符或缺签字即废标或不予评审",
+          "level": "veto",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "招标发布日与截标日",
+      "ask": "招标发布、截标日期、当地时间与截止时限的解读。",
+      "owner": "BSPD",
+      "supporters": [
+        "SLS",
+        "PM"
+      ],
+      "typicalResponses": [
+        "记录关键节点与内部截止日期"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "closing time",
+        "closing date",
+        "tender deadline",
+        "key dates",
+        "AEST",
+        "截标",
+        "截止时间",
+        "投标截止"
+      ],
+      "enabled": true,
+      "id": "ri-000003",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000002",
+      "redLines": []
+    },
+    {
+      "name": "澄清截止时间",
+      "ask": "提交问题与接收答复的截止时间与流程。",
+      "owner": "BSPD",
+      "supporters": [
+        "SLS",
+        "全员"
+      ],
+      "typicalResponses": [
+        "建立澄清日历并指定问题负责人"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "RFI deadline",
+        "clarification deadline",
+        "questions due",
+        "澄清截止",
+        "提问截止"
+      ],
+      "enabled": true,
+      "id": "ri-000004",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000002",
+      "redLines": []
+    },
+    {
+      "name": "投标有效期",
+      "ask": "要求的投标有效期与延期机制。",
+      "owner": "SLS",
+      "supporters": [
+        "全员"
+      ],
+      "typicalResponses": [
+        "确认有效期与任何延期的风险敞口"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "bid validity",
+        "tender validity",
+        "offer validity",
+        "validity period",
+        "投标有效期",
+        "有效期"
+      ],
+      "enabled": true,
+      "id": "ri-000005",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000002",
+      "redLines": []
+    },
+    {
+      "name": "投标保函金额与币种",
+      "ask": "要求的投标保证金金额、币种与受益人。",
+      "owner": "SLS",
+      "supporters": [
+        "FNC"
+      ],
+      "typicalResponses": [
+        "确认金额，币种与开证银行可行性"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "bid bond",
+        "bid security",
+        "tender security",
+        "earnest money",
+        "EMD",
+        "投标保证金",
+        "投标保函"
+      ],
+      "enabled": true,
+      "id": "ri-000006",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000003",
+      "redLines": [
+        {
+          "text": "未按要求提交投标保证金即废标或不予评审",
+          "level": "veto",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "投标保函格式与措辞",
+      "ask": "要求的模板、适用规则、索款措辞与可接受的开立机构。",
+      "owner": "FNC",
+      "supporters": [
+        "SLS"
+      ],
+      "typicalResponses": [
+        "审查格式，开立机构资质与偏差"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "bid bond form",
+        "URDG",
+        "on demand",
+        "issuing bank",
+        "guarantee wording",
+        "保函格式",
+        "见索即付",
+        "开立银行"
+      ],
+      "enabled": true,
+      "id": "ri-000007",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000003",
+      "redLines": []
+    },
+    {
+      "name": "投标保函有效期与退还",
+      "ask": "到期、延期、退还与没收条件。",
+      "owner": "BSPD",
+      "supporters": [
+        "LIP",
+        "FNC"
+      ],
+      "typicalResponses": [
+        "识别延期触发条件与退还条件"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "bond expiry",
+        "bond release",
+        "forfeiture",
+        "return of bid security",
+        "保函有效期",
+        "退还",
+        "没收"
+      ],
+      "enabled": true,
+      "id": "ri-000008",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000003",
+      "redLines": []
+    },
+    {
+      "name": "投标人法律主体与资格",
+      "ask": "可投标主体、注册国家与资格标准。",
+      "owner": "SLS",
+      "supporters": [
+        "LIP",
+        "BSPD"
+      ],
+      "typicalResponses": [
+        "确认投标主体与资格证据"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "eligibility",
+        "respondent",
+        "tenderer entity",
+        "contracting entity",
+        "qualification criteria",
+        "投标人资格",
+        "投标主体"
+      ],
+      "enabled": true,
+      "id": "ri-000009",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000004",
+      "redLines": []
+    },
+    {
+      "name": "公司注册与执照",
+      "ask": "公司注册、营业执照与法定文件。",
+      "owner": "BSPD",
+      "supporters": [
+        "LIP"
+      ],
+      "typicalResponses": [
+        "收集有效，最新的公司文件"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "certificate of incorporation",
+        "ABN",
+        "ACN",
+        "business licence",
+        "registration",
+        "营业执照",
+        "公司注册"
+      ],
+      "enabled": true,
+      "id": "ri-00000a",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000004",
+      "redLines": []
+    },
+    {
+      "name": "财务报表与资信状况",
+      "ask": "经审计的账目、营业额、信用评级、财务比率或担保。",
+      "owner": "FNC",
+      "supporters": [
+        "BSPD"
+      ],
+      "typicalResponses": [
+        "确认财务数据的可用性与资格门槛"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "financial statements",
+        "audited accounts",
+        "turnover",
+        "credit rating",
+        "financial capacity",
+        "财务报表",
+        "营业额",
+        "资信"
+      ],
+      "enabled": true,
+      "id": "ri-00000b",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000004",
+      "redLines": []
+    },
+    {
+      "name": "相关项目业绩",
+      "ask": "要求的 BESS 业绩、容量、地区、角色与调试状态。",
+      "owner": "BSPD",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "将业绩映射到客户资格标准"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "track record",
+        "experience",
+        "reference projects",
+        "similar projects",
+        "GWh supplied",
+        "业绩",
+        "项目经验"
+      ],
+      "enabled": true,
+      "id": "ri-00000c",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000004",
+      "redLines": []
+    },
+    {
+      "name": "联合体、合资公司与分包商",
+      "ask": "合资公司结构、成员责任、分包商批准与资质。",
+      "owner": "SLS",
+      "supporters": [
+        "LIP",
+        "SRC",
+        "BSPD"
+      ],
+      "typicalResponses": [
+        "识别拟议主体及所需的批准/文件"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "consortium",
+        "joint venture",
+        "JV",
+        "subcontractor approval",
+        "联合体",
+        "合资",
+        "分包商"
+      ],
+      "enabled": true,
+      "id": "ri-00000d",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000004",
+      "redLines": []
+    },
+    {
+      "name": "澄清提交与答复流程",
+      "ask": "问题格式、渠道、截止时间、约束效力与补遗流程。",
+      "owner": "BSPD",
+      "supporters": [
+        "全员"
+      ],
+      "typicalResponses": [
+        "维护澄清记录并纳入正式补遗"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "clarification",
+        "RFI",
+        "addendum",
+        "tender query",
+        "澄清",
+        "补遗",
+        "答疑"
+      ],
+      "enabled": true,
+      "id": "ri-00000e",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000005",
+      "redLines": []
+    },
+    {
+      "name": "供应商注册 / 资格预审",
+      "ask": "客户门户注册、问卷、审核与准入证据。",
+      "owner": "BSPD",
+      "supporters": [
+        "全员"
+      ],
+      "typicalResponses": [
+        "确认注册状态，办理周期与所需文件"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "supplier registration",
+        "prequalification",
+        "vendor onboarding",
+        "questionnaire",
+        "供应商注册",
+        "资格预审"
+      ],
+      "enabled": true,
+      "id": "ri-00000f",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000006",
+      "redLines": []
+    },
+    {
+      "name": "投标文件登记与版本",
+      "ask": "所有投标文件、附录、图纸、时间表与版本的清单。",
+      "owner": "BSPD",
+      "supporters": [
+        "全员"
+      ],
+      "typicalResponses": [
+        "建立受控文件登记表并核对最新版本"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "document register",
+        "appendix",
+        "revision",
+        "tender documents list",
+        "文件清单",
+        "附录",
+        "版本"
+      ],
+      "enabled": true,
+      "id": "ri-00000g",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000007",
+      "redLines": []
+    },
+    {
+      "name": "文件层级与优先级",
+      "ask": "RFP、规格书、图纸、时间表与合同草案之间的优先顺序。",
+      "owner": "BSPD",
+      "supporters": [
+        "SLS",
+        "SC"
+      ],
+      "typicalResponses": [
+        "识别冲突并确认优先规则"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "order of precedence",
+        "inconsistency",
+        "conflict between documents",
+        "文件优先顺序",
+        "不一致"
+      ],
+      "enabled": true,
+      "id": "ri-00000h",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000007",
+      "redLines": []
+    },
+    {
+      "name": "缺失 / 引用的文件",
+      "ask": "被引用但未提供的文件、失效链接或不完整的附录。",
+      "owner": "BSPD",
+      "supporters": [],
+      "typicalResponses": [
+        "登记缺失文件并在必要时提出澄清"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "to be provided",
+        "pending",
+        "not attached",
+        "referenced document",
+        "待提供",
+        "未提供",
+        "另行提供"
+      ],
+      "enabled": true,
+      "id": "ri-00000i",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000007",
+      "redLines": []
+    },
+    {
+      "name": "电芯化学与电芯规格",
+      "ask": "化学体系、容量、电压、尺寸、制造商与电芯级限制。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "确认所供应的电芯，并提供数据表与合规证据"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "cell chemistry",
+        "LFP",
+        "cell manufacturer",
+        "cell datasheet",
+        "cell capacity",
+        "电芯",
+        "磷酸铁锂",
+        "电芯规格"
+      ],
+      "enabled": true,
+      "id": "ri-00000j",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000001",
+      "redLines": []
+    },
+    {
+      "name": "模组、簇与集装箱配置",
+      "ask": "配置、数量、布置、额定参数与接口。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "提供系统配置与布局信息"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "module",
+        "rack",
+        "cluster",
+        "DC container",
+        "enclosure",
+        "模组",
+        "电池簇",
+        "集装箱"
+      ],
+      "enabled": true,
+      "id": "ri-00000k",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000001",
+      "redLines": []
+    },
+    {
+      "name": "额定与可用能量容量",
+      "ask": "额定能量、可用能量、计量边界与运行条件。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "确认保证值与定价/合同的一致性"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "nameplate energy",
+        "usable energy",
+        "installed capacity",
+        "MWh",
+        "BOL",
+        "额定能量",
+        "可用能量"
+      ],
+      "enabled": true,
+      "id": "ri-00000l",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000001",
+      "redLines": []
+    },
+    {
+      "name": "直流电压范围与运行限值",
+      "ask": "最小/额定/最大电压与运行范围包络。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "核验与 PCS 及系统设计的兼容性"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "DC voltage",
+        "VDC",
+        "voltage window",
+        "operating range",
+        "直流电压",
+        "电压范围"
+      ],
+      "enabled": true,
+      "id": "ri-00000m",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000001",
+      "redLines": []
+    },
+    {
+      "name": "充放电功率与倍率(C-rate)",
+      "ask": "连续/峰值功率、充放电倍率与持续时间。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "确认各运行条件下的能力"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "C-rate",
+        "charge power",
+        "discharge power",
+        "duration",
+        "0.5P",
+        "充放电倍率",
+        "放电时长"
+      ],
+      "enabled": true,
+      "id": "ri-00000n",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000002",
+      "redLines": []
+    },
+    {
+      "name": "放电深度与运行窗口",
+      "ask": "允许的放电深度(DoD)、SOC 窗口、备用要求与限制。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "确认假设及其对寿命/性能的影响"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "depth of discharge",
+        "DoD",
+        "SOC window",
+        "minimum SOC",
+        "maximum SOC",
+        "放电深度",
+        "SOC"
+      ],
+      "enabled": true,
+      "id": "ri-00000o",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000002",
+      "redLines": []
+    },
+    {
+      "name": "往返效率(RTE)",
+      "ask": "AC/DC 边界、辅助负荷是否纳入、测试条件与计算方法。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "确认计算边界与保证依据"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00003h"
+      },
+      "terms": [
+        "round trip efficiency",
+        "RTE",
+        "roundtrip",
+        "往返效率",
+        "系统效率"
+      ],
+      "enabled": true,
+      "id": "ri-00000p",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000002",
+      "redLines": [
+        {
+          "text": "要求的往返效率超过 90%",
+          "level": "medium",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "辅助电源消耗",
+      "ask": "相关条件下的暖通空调、控制、待机及总辅助消耗。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "提供消耗曲线与计量边界"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "auxiliary load",
+        "auxiliary consumption",
+        "parasitic load",
+        "standby consumption",
+        "辅助负荷",
+        "辅助用电",
+        "自耗电"
+      ],
+      "enabled": true,
+      "id": "ri-00000q",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000002",
+      "redLines": []
+    },
+    {
+      "name": "衰减与容量保持率",
+      "ask": "年衰减、保证容量、循环次数、吞吐量及质保期末容量。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "核验衰减模型与质保的一致性"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00003h"
+      },
+      "terms": [
+        "degradation",
+        "capacity retention",
+        "SOH",
+        "degradation curve",
+        "衰减",
+        "容量保持率"
+      ],
+      "enabled": true,
+      "id": "ri-00000r",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000002",
+      "redLines": []
+    },
+    {
+      "name": "循环寿命与日历寿命",
+      "ask": "循环寿命条件、寿命终止(EOL)定义、吞吐量与日历寿命假设。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "确认条件与排除项"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "cycle life",
+        "calendar life",
+        "end of life",
+        "EOL",
+        "throughput",
+        "design life",
+        "循环寿命",
+        "日历寿命"
+      ],
+      "enabled": true,
+      "id": "ri-00000s",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000002",
+      "redLines": []
+    },
+    {
+      "name": "环境温度、海拔与湿度",
+      "ask": "现场环境设计条件与降额要求。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "核查设计包络与任何降额"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "ambient temperature",
+        "altitude",
+        "humidity",
+        "derating",
+        "site conditions",
+        "环境温度",
+        "海拔",
+        "降额"
+      ],
+      "enabled": true,
+      "id": "ri-00000t",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000003",
+      "redLines": []
+    },
+    {
+      "name": "暖通空调 / 液冷性能",
+      "ask": "制冷能力、温控、冗余、报警与运行限值。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "提供热设计及性能证据"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "HVAC",
+        "liquid cooling",
+        "thermal management",
+        "chiller",
+        "cooling capacity",
+        "液冷",
+        "热管理",
+        "空调"
+      ],
+      "enabled": true,
+      "id": "ri-00000u",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000004",
+      "redLines": []
+    },
+    {
+      "name": "BMS 架构与功能",
+      "ask": "电芯/簇/集装箱监测、保护、均衡、报警与控制。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "提供架构，功能清单与接口"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "BMS",
+        "battery management system",
+        "cell balancing",
+        "电池管理系统",
+        "均衡"
+      ],
+      "enabled": true,
+      "id": "ri-00000v",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000005",
+      "redLines": []
+    },
+    {
+      "name": "火灾探测、灭火与气体探测",
+      "ask": "探测、灭火、通风、排气监测与安全理念。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "确认系统设计，标准与现场特定合规要求"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "primary",
+        "topic": "消防"
+      },
+      "terms": [
+        "fire detection",
+        "fire suppression",
+        "gas detection",
+        "thermal runaway",
+        "deflagration",
+        "NFPA 855",
+        "UL 9540A",
+        "消防",
+        "热失控",
+        "灭火",
+        "可燃气体"
+      ],
+      "enabled": true,
+      "id": "ri-00000w",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000006",
+      "redLines": [
+        {
+          "text": "要求的消防测试（如 UL 9540A 大规模燃烧）我方现有方案达不到",
+          "level": "high",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "PCS 额定功率与运行范围",
+      "ask": "连续/过载功率、直流范围、交流额定值与降额。",
+      "owner": "SC",
+      "supporters": [
+        "SRC-E"
+      ],
+      "typicalResponses": [
+        "提供数据表并核验项目运行包络"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "PCS",
+        "inverter",
+        "power conversion system",
+        "overload",
+        "变流器",
+        "逆变器"
+      ],
+      "enabled": true,
+      "id": "ri-00000x",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000007",
+      "redLines": []
+    },
+    {
+      "name": "效率、功率因数与无功能力",
+      "ask": "效率曲线、功率因数范围、无功能力与运行模式。",
+      "owner": "SC",
+      "supporters": [
+        "SRC-E"
+      ],
+      "typicalResponses": [
+        "确认保证性能与电网要求"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "PCS efficiency",
+        "power factor",
+        "reactive power",
+        "PQ capability",
+        "功率因数",
+        "无功"
+      ],
+      "enabled": true,
+      "id": "ri-00000y",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000007",
+      "redLines": []
+    },
+    {
+      "name": "构网型 / 跟网型功能",
+      "ask": "要求的运行模式、控制、黑启动与孤岛运行(如适用)。",
+      "owner": "SC",
+      "supporters": [
+        "SRC-E"
+      ],
+      "typicalResponses": [
+        "确认产品能力与项目专属范围"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "grid forming",
+        "grid following",
+        "black start",
+        "islanding",
+        "virtual inertia",
+        "构网",
+        "跟网",
+        "黑启动"
+      ],
+      "enabled": true,
+      "id": "ri-00000z",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000007",
+      "redLines": []
+    },
+    {
+      "name": "变压器与中压开关设备",
+      "ask": "额定参数、电压、阻抗、保护、绝缘与标准。",
+      "owner": "SC",
+      "supporters": [
+        "SRC-E"
+      ],
+      "typicalResponses": [
+        "确认设备规格与供货边界"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "transformer",
+        "MV switchgear",
+        "RMU",
+        "MV skid",
+        "变压器",
+        "中压开关柜",
+        "环网柜"
+      ],
+      "enabled": true,
+      "id": "ri-000010",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000008",
+      "redLines": []
+    },
+    {
+      "name": "保护、接地与防雷",
+      "ask": "保护配合、接地、等电位联结与防雷要求(如有)。（EPC 项目由 EPC-解决方案中心负责）",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "提供设计基准与计算"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "protection",
+        "earthing",
+        "grounding",
+        "lightning protection",
+        "bonding",
+        "保护",
+        "接地",
+        "防雷"
+      ],
+      "enabled": true,
+      "id": "ri-000011",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000008",
+      "redLines": []
+    },
+    {
+      "name": "EMS 架构与控制功能",
+      "ask": "调度、优化、排程、电站控制与运行模式。",
+      "owner": "SC",
+      "supporters": [
+        "SRC-E"
+      ],
+      "typicalResponses": [
+        "提供架构与功能合规矩阵"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "EMS",
+        "energy management system",
+        "PPC",
+        "power plant controller",
+        "dispatch",
+        "能量管理系统",
+        "电站控制器"
+      ],
+      "enabled": true,
+      "id": "ri-000012",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000009",
+      "redLines": []
+    },
+    {
+      "name": "通信协议与接口",
+      "ask": "协议、数据点、网络拓扑与第三方接口。",
+      "owner": "SC",
+      "supporters": [
+        "SRC-E",
+        "ESTC"
+      ],
+      "typicalResponses": [
+        "确认接口清单与责任边界"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "SCADA",
+        "Modbus",
+        "DNP3",
+        "IEC 61850",
+        "points list",
+        "communication",
+        "通信协议",
+        "点表"
+      ],
+      "enabled": true,
+      "id": "ri-000013",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000009",
+      "redLines": [
+        {
+          "text": "接口或协议和我方标准产品不一致",
+          "level": "medium",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "网络安全与远程访问",
+      "ask": "网络安全、访问控制、补丁、数据托管与远程支持。",
+      "owner": "SC",
+      "supporters": [
+        "BMS"
+      ],
+      "typicalResponses": [
+        "确认合规，访问模式与数据义务"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "primary",
+        "topic": "网络安全"
+      },
+      "terms": [
+        "cyber security",
+        "IEC 62443",
+        "AESCSF",
+        "remote access",
+        "网络安全",
+        "远程访问"
+      ],
+      "enabled": true,
+      "id": "ri-000014",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-000009",
+      "redLines": []
+    },
+    {
+      "name": "并网规范与并网性能",
+      "ask": "电压/频率响应、故障穿越、谐波与电能质量。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "将每条并网规范要求映射到相应证据与测试"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "primary",
+        "topic": "并网"
+      },
+      "terms": [
+        "GPS",
+        "generator performance standard",
+        "fault ride through",
+        "FRT",
+        "harmonics",
+        "power quality",
+        "并网性能",
+        "故障穿越",
+        "谐波"
+      ],
+      "enabled": true,
+      "id": "ri-000015",
+      "moduleId": "m-000002",
+      "subcategoryId": "sub-000002-00000a",
+      "redLines": [
+        {
+          "text": "我方与业主、EBOP 的并网责任分工没写清楚",
+          "level": "medium",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "设计寿命与现场条件",
+      "ask": "设计寿命、环境条件、海拔、地震、风、腐蚀与洪水。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "确认设计输入与排除项"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "design basis",
+        "design life",
+        "seismic",
+        "wind load",
+        "corrosion",
+        "flood",
+        "设计寿命",
+        "设计基准"
+      ],
+      "enabled": true,
+      "id": "ri-000016",
+      "moduleId": "m-000003",
+      "subcategoryId": "sub-000003-000001",
+      "redLines": []
+    },
+    {
+      "name": "单线图与电气设计",
+      "ask": "单线图(SLD)、潮流、短路、保护配合与电能质量研究。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "识别所需的图纸，计算与审批"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "single line diagram",
+        "SLD",
+        "load flow",
+        "short circuit study",
+        "单线图",
+        "短路计算"
+      ],
+      "enabled": true,
+      "id": "ri-000017",
+      "moduleId": "m-000003",
+      "subcategoryId": "sub-000003-000002",
+      "redLines": []
+    },
+    {
+      "name": "基础与结构设计",
+      "ask": "基础、结构荷载、岩土输入、排水与进场道路。",
+      "owner": "SC",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "确认土建范围与设计责任"
+      ],
+      "applicability": [
+        "EPC"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00002i"
+      },
+      "terms": [
+        "foundation",
+        "structural design",
+        "geotechnical",
+        "footing",
+        "基础",
+        "结构设计"
+      ],
+      "enabled": true,
+      "id": "ri-000018",
+      "moduleId": "m-000003",
+      "subcategoryId": "sub-000003-000003",
+      "redLines": []
+    },
+    {
+      "name": "机械布置与通风",
+      "ask": "设备布置、通风、检修通道、可维护性与间距。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "提供图纸与设计计算"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "general arrangement",
+        "layout",
+        "ventilation",
+        "maintenance access",
+        "clearance",
+        "布置图",
+        "通风"
+      ],
+      "enabled": true,
+      "id": "ri-000019",
+      "moduleId": "m-000003",
+      "subcategoryId": "sub-000003-000004",
+      "redLines": []
+    },
+    {
+      "name": "电缆选型、敷设路由与清单",
+      "ask": "电缆类型、选型、敷设、端接与分隔。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "确认设计交付物与接口"
+      ],
+      "applicability": [
+        "EPC"
+      ],
+      "terms": [
+        "cable sizing",
+        "cable schedule",
+        "cable route",
+        "termination",
+        "电缆选型",
+        "电缆清册"
+      ],
+      "enabled": true,
+      "id": "ri-00001a",
+      "moduleId": "m-000003",
+      "subcategoryId": "sub-000003-000005",
+      "redLines": []
+    },
+    {
+      "name": "接地与防雷设计",
+      "ask": "接地网、等电位联结、雷击风险与计算。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "提供设计与合规证据"
+      ],
+      "applicability": [
+        "EPC"
+      ],
+      "terms": [
+        "earthing grid",
+        "earth mat",
+        "lightning risk assessment",
+        "接地网",
+        "防雷设计"
+      ],
+      "enabled": true,
+      "id": "ri-00001b",
+      "moduleId": "m-000003",
+      "subcategoryId": "sub-000003-000006",
+      "redLines": []
+    },
+    {
+      "name": "消防策略与防火间距",
+      "ask": "火灾风险评估、分隔、通道、探测与灭火设计。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "确认适用规范与设计假设"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00000w"
+      },
+      "terms": [
+        "fire safety study",
+        "separation distance",
+        "spacing",
+        "fire risk assessment",
+        "防火间距",
+        "消防策略"
+      ],
+      "enabled": true,
+      "id": "ri-00001c",
+      "moduleId": "m-000003",
+      "subcategoryId": "sub-000003-000007",
+      "redLines": [
+        {
+          "text": "要求的防火间距我方现有方案达不到",
+          "level": "high",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "电气、机械、土建与通信接口",
+      "ask": "接口点、数据交换、责任归属与边界文件。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "编制接口登记表与责任矩阵"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00002k"
+      },
+      "terms": [
+        "interface design",
+        "interface document",
+        "foundation interface",
+        "electrical interface",
+        "接口设计"
+      ],
+      "enabled": true,
+      "id": "ri-00001d",
+      "moduleId": "m-000003",
+      "subcategoryId": "sub-000003-000008",
+      "redLines": []
+    },
+    {
+      "name": "图纸、计算与设计提交",
+      "ask": "所需设计交付物、审阅周期、审批状态与格式。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "编制文件交付物登记表"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "design submission",
+        "drawings",
+        "calculations",
+        "IFC",
+        "review period",
+        "设计文件",
+        "图纸提交"
+      ],
+      "enabled": true,
+      "id": "ri-00001e",
+      "moduleId": "m-000003",
+      "subcategoryId": "sub-000003-000009",
+      "redLines": []
+    },
+    {
+      "name": "FAT 范围与测试项目",
+      "ask": "覆盖的设备/系统、测试阶段、样本量与排除项。",
+      "owner": "QA",
+      "supporters": [
+        "SC"
+      ],
+      "typicalResponses": [
+        "对照规格书与合同确认 FAT 覆盖范围"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "FAT",
+        "factory acceptance test",
+        "factory test",
+        "出厂试验",
+        "工厂验收"
+      ],
+      "enabled": true,
+      "id": "ri-00001f",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000001",
+      "redLines": []
+    },
+    {
+      "name": "FAT 程序与方法说明",
+      "ask": "测试程序、方法、前提条件、仪器与安全控制。",
+      "owner": "QA",
+      "supporters": [],
+      "typicalResponses": [
+        "测试前准备程序供审阅/批准"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "FAT procedure",
+        "test procedure",
+        "test method",
+        "试验程序"
+      ],
+      "enabled": true,
+      "id": "ri-00001g",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000001",
+      "redLines": []
+    },
+    {
+      "name": "FAT 验收标准",
+      "ask": "合格/不合格阈值、公差、标准与判定规则。",
+      "owner": "QA",
+      "supporters": [],
+      "typicalResponses": [
+        "确保判据客观并与合同一致"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "acceptance criteria",
+        "pass/fail",
+        "tolerance",
+        "验收标准",
+        "合格判据"
+      ],
+      "enabled": true,
+      "id": "ri-00001h",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000001",
+      "redLines": [
+        {
+          "text": "验收标准不清楚或无法量化",
+          "level": "medium",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "客户见证点与停止点",
+      "ask": "见证/停止点、出席权与放行条件。",
+      "owner": "QA",
+      "supporters": [],
+      "typicalResponses": [
+        "确认见证义务及缺席的影响"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "witness point",
+        "hold point",
+        "witness test",
+        "见证点",
+        "停止点"
+      ],
+      "enabled": true,
+      "id": "ri-00001i",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000001",
+      "redLines": []
+    },
+    {
+      "name": "FAT 通知期与计划",
+      "ask": "提前通知、计划更新与改期要求。",
+      "owner": "PM",
+      "supporters": [
+        "QA"
+      ],
+      "typicalResponses": [
+        "确认可实现的通知与计划承诺"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "notice of test",
+        "days notice",
+        "test schedule",
+        "通知期",
+        "提前通知"
+      ],
+      "enabled": true,
+      "id": "ri-00001j",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000001",
+      "redLines": []
+    },
+    {
+      "name": "FAT 记录与报告",
+      "ask": "测试报告、原始数据、证书、尾项清单与签核。",
+      "owner": "QA",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "明确所需记录与审批流程"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "test report",
+        "test record",
+        "punch list",
+        "试验报告",
+        "测试记录"
+      ],
+      "enabled": true,
+      "id": "ri-00001k",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000001",
+      "redLines": []
+    },
+    {
+      "name": "FAT 失败、整改与复测",
+      "ask": "失败处理、纠正措施、复测范围、限值与费用。",
+      "owner": "QA",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "澄清复测义务，费用分摊与工期顺延"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "retest",
+        "re-test",
+        "failed test",
+        "rectification",
+        "复测",
+        "重新测试"
+      ],
+      "enabled": true,
+      "id": "ri-00001l",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000001",
+      "redLines": []
+    },
+    {
+      "name": "FAT 批准与放行发运",
+      "ask": "批准权限以及发运是否以签核为条件。",
+      "owner": "QA",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "确认客观放行标准及(如适用)被视为批准机制"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "release for shipment",
+        "shipping release",
+        "deemed approval",
+        "放行",
+        "发运许可"
+      ],
+      "enabled": true,
+      "id": "ri-00001m",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000001",
+      "redLines": []
+    },
+    {
+      "name": "检验与试验计划(ITP)",
+      "ask": "ITP 提交、审阅、检验阶段与记录。",
+      "owner": "QA",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "编制 ITP 并绘制检验点"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "primary",
+        "topic": "ITP"
+      },
+      "terms": [
+        "ITP",
+        "inspection and test plan",
+        "检验与试验计划"
+      ],
+      "enabled": true,
+      "id": "ri-00001n",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000002",
+      "redLines": []
+    },
+    {
+      "name": "停止点、见证点与监督",
+      "ask": "通知、出席、豁免及缺席的后果。",
+      "owner": "PM",
+      "supporters": [
+        "DM"
+      ],
+      "typicalResponses": [
+        "确保检验权不会造成不受控制的延误"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "surveillance",
+        "inspection right",
+        "waiver of witness",
+        "监造",
+        "检验权"
+      ],
+      "enabled": true,
+      "id": "ri-00001o",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000002",
+      "redLines": []
+    },
+    {
+      "name": "第三方检验",
+      "ask": "独立检验员委任、范围、费用与报告。",
+      "owner": "QA",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "确认负责委任与费用的一方"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "third party inspection",
+        "TPI",
+        "independent inspector",
+        "第三方检验"
+      ],
+      "enabled": true,
+      "id": "ri-00001p",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000002",
+      "redLines": []
+    },
+    {
+      "name": "发运前检验与包装检验",
+      "ask": "状态、包装、防护、标识与放行检查。",
+      "owner": "PM",
+      "supporters": [
+        "PMC"
+      ],
+      "typicalResponses": [
+        "发运前确认检验标准"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "pre-shipment inspection",
+        "packing inspection",
+        "marking",
+        "发运前检验",
+        "包装检验"
+      ],
+      "enabled": true,
+      "id": "ri-00001q",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000003",
+      "redLines": []
+    },
+    {
+      "name": "SAT 范围与测试项目",
+      "ask": "现场测试、系统边界、前提条件与排除项。",
+      "owner": "DM",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "明确现场验收范围与接口"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "SAT",
+        "site acceptance test",
+        "现场验收测试"
+      ],
+      "enabled": true,
+      "id": "ri-00001r",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000004",
+      "redLines": []
+    },
+    {
+      "name": "SAT 程序与验收标准",
+      "ask": "测试方法、阈值、标准与合格/不合格判据。",
+      "owner": "DM",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "确保判据可量化且可实现"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "SAT procedure",
+        "site test criteria",
+        "现场测试程序"
+      ],
+      "enabled": true,
+      "id": "ri-00001s",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000004",
+      "redLines": []
+    },
+    {
+      "name": "SAT 见证与通知",
+      "ask": "客户出席、通知期、停止点与豁免。",
+      "owner": "PM",
+      "supporters": [
+        "DM"
+      ],
+      "typicalResponses": [
+        "确认通知流程及缺席的后果"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "SAT witness",
+        "site test notice",
+        "现场见证"
+      ],
+      "enabled": true,
+      "id": "ri-00001t",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000004",
+      "redLines": []
+    },
+    {
+      "name": "SAT 报告与验收证书",
+      "ask": "测试证据、尾项清单、批准与证书流程。",
+      "owner": "DM",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "明确记录与验收签核"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "acceptance certificate",
+        "SAT report",
+        "验收证书"
+      ],
+      "enabled": true,
+      "id": "ri-00001u",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000004",
+      "redLines": []
+    },
+    {
+      "name": "SAT 失败、整改与复测",
+      "ask": "缺陷分级、修复、复测限制、费用与进度影响。",
+      "owner": "DM",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "澄清测试失败的责任与后果"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "site retest",
+        "failed SAT",
+        "defect rectification",
+        "现场复测"
+      ],
+      "enabled": true,
+      "id": "ri-00001v",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000004",
+      "redLines": []
+    },
+    {
+      "name": "安装与机械/电气检查",
+      "ask": "安装核查、力矩、布线、接地与检查记录。",
+      "owner": "DM",
+      "supporters": [
+        "SC",
+        "PM"
+      ],
+      "typicalResponses": [
+        "明确检查清单与验收证据"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "installation check",
+        "torque check",
+        "mechanical completion",
+        "安装检查",
+        "机械完工"
+      ],
+      "enabled": true,
+      "id": "ri-00001w",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000005",
+      "redLines": []
+    },
+    {
+      "name": "送电前检查",
+      "ask": "绝缘、连续性、极性、保护、联锁与安全检查。",
+      "owner": "DM",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "确认前提条件与签核责任"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "pre-commissioning",
+        "cold commissioning",
+        "insulation resistance",
+        "冷调试",
+        "预调试"
+      ],
+      "enabled": true,
+      "id": "ri-00001x",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000006",
+      "redLines": []
+    },
+    {
+      "name": "系统送电与启动",
+      "ask": "送电顺序、许可、就绪状态与启动要求。",
+      "owner": "DM",
+      "supporters": [
+        "SC",
+        "PM"
+      ],
+      "typicalResponses": [
+        "确认现场就绪与授权流程"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "energisation",
+        "energization",
+        "hot commissioning",
+        "start-up",
+        "送电",
+        "热调试"
+      ],
+      "enabled": true,
+      "id": "ri-00001y",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000007",
+      "redLines": []
+    },
+    {
+      "name": "子系统调试",
+      "ask": "电池、PCS、变压器、BMS、EMS、PPC 与辅助系统调试。",
+      "owner": "DM",
+      "supporters": [
+        "SC"
+      ],
+      "typicalResponses": [
+        "明确子系统测试与完成证据"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "subsystem commissioning",
+        "commissioning",
+        "调试"
+      ],
+      "enabled": true,
+      "id": "ri-00001z",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000007",
+      "redLines": []
+    },
+    {
+      "name": "功能与保护测试",
+      "ask": "充放电、紧急停机、报警、联锁、保护与控制功能。",
+      "owner": "DM",
+      "supporters": [
+        "SC"
+      ],
+      "typicalResponses": [
+        "将功能测试映射到需求与记录"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "functional test",
+        "protection test",
+        "emergency stop",
+        "interlock",
+        "功能测试",
+        "保护测试"
+      ],
+      "enabled": true,
+      "id": "ri-000020",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000008",
+      "redLines": []
+    },
+    {
+      "name": "容量测试",
+      "ask": "测试时长、SOC 窗口、环境条件、测量点与修正系数。",
+      "owner": "DM",
+      "supporters": [
+        "SC"
+      ],
+      "typicalResponses": [
+        "确认测试条件与保证计量边界"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00003h"
+      },
+      "terms": [
+        "capacity test",
+        "energy capacity test",
+        "performance test",
+        "容量测试"
+      ],
+      "enabled": true,
+      "id": "ri-000021",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000009",
+      "redLines": []
+    },
+    {
+      "name": "RTE 测试",
+      "ask": "AC/DC 边界、辅助消耗、测试循环与计算方法。",
+      "owner": "DM",
+      "supporters": [
+        "SC"
+      ],
+      "typicalResponses": [
+        "使测试方法与合同 RTE 保证相衔接"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00003h"
+      },
+      "terms": [
+        "RTE test",
+        "efficiency test",
+        "效率测试"
+      ],
+      "enabled": true,
+      "id": "ri-000022",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000009",
+      "redLines": []
+    },
+    {
+      "name": "功率与响应测试",
+      "ask": "有功/无功功率、爬坡率、响应时间与精度。",
+      "owner": "DM",
+      "supporters": [
+        "SC"
+      ],
+      "typicalResponses": [
+        "确认运行条件与电网接口"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "ramp rate",
+        "response time",
+        "active power test",
+        "reactive power test",
+        "爬坡率",
+        "响应时间"
+      ],
+      "enabled": true,
+      "id": "ri-000023",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000009",
+      "redLines": []
+    },
+    {
+      "name": "可用率测试",
+      "ask": "可用率期间、排除项、计算、数据来源与报告。",
+      "owner": "AMD",
+      "supporters": [
+        "SC",
+        "QA"
+      ],
+      "typicalResponses": [
+        "使计算与排除项同保证措辞一致"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00003h"
+      },
+      "terms": [
+        "availability test",
+        "availability calculation",
+        "可用率测试",
+        "可用率计算"
+      ],
+      "enabled": true,
+      "id": "ri-000024",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-000009",
+      "redLines": []
+    },
+    {
+      "name": "电网合规与电网支撑测试",
+      "ask": "频率响应、电压控制、故障穿越与电能质量。",
+      "owner": "DM",
+      "supporters": [
+        "SC"
+      ],
+      "typicalResponses": [
+        "确认电网运营商要求与测试责任"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-000015"
+      },
+      "terms": [
+        "R2 testing",
+        "hold point",
+        "compliance testing",
+        "model validation",
+        "并网测试",
+        "R2"
+      ],
+      "enabled": true,
+      "id": "ri-000025",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-00000a",
+      "redLines": []
+    },
+    {
+      "name": "可靠性运行 / 连续运行",
+      "ask": "时长、中断、失败判定标准与重启规则。",
+      "owner": "DM",
+      "supporters": [
+        "SC"
+      ],
+      "typicalResponses": [
+        "澄清允许的中断及其后果"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "reliability run",
+        "trial run",
+        "continuous operation",
+        "试运行",
+        "可靠性运行"
+      ],
+      "enabled": true,
+      "id": "ri-000026",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-00000b",
+      "redLines": []
+    },
+    {
+      "name": "PAC / 临时验收要求",
+      "ask": "前提条件、未决事项、证书与被视为验收机制。",
+      "owner": "PM",
+      "supporters": [
+        "SC"
+      ],
+      "typicalResponses": [
+        "将验收条件映射到付款，违约金与风险转移"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00002t"
+      },
+      "terms": [
+        "PAC",
+        "provisional acceptance",
+        "taking over",
+        "practical completion",
+        "临时验收",
+        "移交"
+      ],
+      "enabled": true,
+      "id": "ri-000027",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-00000c",
+      "redLines": []
+    },
+    {
+      "name": "FAC / 最终验收要求",
+      "ask": "质保完成、缺陷关闭、文件与最终签核。",
+      "owner": "PM",
+      "supporters": [
+        "DM",
+        "QA"
+      ],
+      "typicalResponses": [
+        "确认客观的收尾条件"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00002t"
+      },
+      "terms": [
+        "FAC",
+        "final acceptance",
+        "final completion",
+        "最终验收"
+      ],
+      "enabled": true,
+      "id": "ri-000028",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-00000c",
+      "redLines": []
+    },
+    {
+      "name": "测试资源与费用分摊",
+      "ask": "测试设备、人员、差旅、第三方费用与重复测试。",
+      "owner": "PM",
+      "supporters": [
+        "DM",
+        "QA"
+      ],
+      "typicalResponses": [
+        "定价并分摊费用；澄清因客户原因导致的重复测试"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "test costs",
+        "cost of retest",
+        "testing equipment",
+        "测试费用",
+        "复测费用"
+      ],
+      "enabled": true,
+      "id": "ri-000029",
+      "moduleId": "m-000004",
+      "subcategoryId": "sub-000004-00000d",
+      "redLines": [
+        {
+          "text": "测试不通过的重测费用全部由我方承担",
+          "level": "medium",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "电池系统供货边界",
+      "ask": "电芯、模组、电池簇、集装箱、箱体与附件。",
+      "owner": "SC",
+      "supporters": [
+        "SLS"
+      ],
+      "typicalResponses": [
+        "明确包含的设备，数量与排除项"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "scope of supply",
+        "BESS supply",
+        "battery supply",
+        "供货范围",
+        "供货边界"
+      ],
+      "enabled": true,
+      "id": "ri-00002a",
+      "moduleId": "m-000005",
+      "subcategoryId": "sub-000005-000001",
+      "redLines": []
+    },
+    {
+      "name": "PCS、变压器与中压设备供货",
+      "ask": "PCS、变压器、中压撬装、开关设备与保护设备。",
+      "owner": "SC",
+      "supporters": [
+        "SLS"
+      ],
+      "typicalResponses": [
+        "确认设备清单与供货责任"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "PCS supply",
+        "MV skid",
+        "transformer supply",
+        "wrap",
+        "PCS 供货",
+        "中压撬"
+      ],
+      "enabled": true,
+      "id": "ri-00002b",
+      "moduleId": "m-000005",
+      "subcategoryId": "sub-000005-000001",
+      "redLines": []
+    },
+    {
+      "name": "EMS、PPC、SCADA 与软件许可",
+      "ask": "硬件、软件、许可、配置与更新。",
+      "owner": "SC",
+      "supporters": [
+        "IT/Cybersecurity",
+        "ESTC"
+      ],
+      "typicalResponses": [
+        "明确许可范围，期限与归属"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "software licence",
+        "license",
+        "firmware update",
+        "软件许可",
+        "软件授权"
+      ],
+      "enabled": true,
+      "id": "ri-00002c",
+      "moduleId": "m-000005",
+      "subcategoryId": "sub-000005-000002",
+      "redLines": []
+    },
+    {
+      "name": "暖通空调、消防系统、UPS 与辅助电源",
+      "ask": "辅助设备、电源、布线及集成。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "识别完整的供货与接口边界"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "UPS",
+        "auxiliary supply",
+        "auxiliary transformer",
+        "辅助电源",
+        "辅助变压器"
+      ],
+      "enabled": true,
+      "id": "ri-00002d",
+      "moduleId": "m-000005",
+      "subcategoryId": "sub-000005-000003",
+      "redLines": []
+    },
+    {
+      "name": "电缆、连接器",
+      "ask": "动力/控制电缆、连接器。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "确认数量与供货分界"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "cables",
+        "connectors",
+        "DC cable",
+        "电缆",
+        "连接器"
+      ],
+      "enabled": true,
+      "id": "ri-00002e",
+      "moduleId": "m-000005",
+      "subcategoryId": "sub-000005-000004",
+      "redLines": []
+    },
+    {
+      "name": "工具与耗材",
+      "ask": "专用工具与耗材",
+      "owner": "AMD",
+      "supporters": [],
+      "typicalResponses": [
+        "确认数量与供货分界"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "special tools",
+        "consumables",
+        "专用工具",
+        "耗材"
+      ],
+      "enabled": true,
+      "id": "ri-00002f",
+      "moduleId": "m-000005",
+      "subcategoryId": "sub-000005-000004",
+      "redLines": []
+    },
+    {
+      "name": "初始、调试与建议备件",
+      "ask": "强制备件、调试备件、建议备件与定价。",
+      "owner": "AMD",
+      "supporters": [
+        "DM"
+      ],
+      "typicalResponses": [
+        "区分含在内的备件与可选/付费备件"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "primary",
+        "topic": "备件"
+      },
+      "terms": [
+        "spare parts",
+        "commissioning spares",
+        "recommended spares",
+        "mandatory spares",
+        "备件",
+        "调试备件"
+      ],
+      "enabled": true,
+      "id": "ri-00002g",
+      "moduleId": "m-000005",
+      "subcategoryId": "sub-000005-000005",
+      "redLines": []
+    },
+    {
+      "name": "工程、监督与调试服务",
+      "ask": "工程工时、现场监督、调试与支持范围。",
+      "owner": "PM",
+      "supporters": [
+        "DM"
+      ],
+      "typicalResponses": [
+        "明确时长，人员，差旅与排除项"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "supervision",
+        "site support",
+        "commissioning services",
+        "technical advisor",
+        "现场指导",
+        "监督安装"
+      ],
+      "enabled": true,
+      "id": "ri-00002h",
+      "moduleId": "m-000005",
+      "subcategoryId": "sub-000005-000006",
+      "redLines": []
+    },
+    {
+      "name": "基础、道路、排水与建筑物",
+      "ask": "土建设计/施工、岩土工程与场地准备。",
+      "owner": "SC",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "确认属于供货范围还是客户/BOP 范围"
+      ],
+      "applicability": [
+        "EPC"
+      ],
+      "dedupe": {
+        "role": "primary",
+        "topic": "土建"
+      },
+      "terms": [
+        "civil works",
+        "BOP",
+        "EBOP",
+        "roads",
+        "drainage",
+        "土建",
+        "场平"
+      ],
+      "enabled": true,
+      "id": "ri-00002i",
+      "moduleId": "m-000005",
+      "subcategoryId": "sub-000005-000007",
+      "redLines": []
+    },
+    {
+      "name": "包装、运输、卸货与储存",
+      "ask": "包装、装运、卸货、吊装、储存与防护。",
+      "owner": "PM",
+      "supporters": [],
+      "typicalResponses": [
+        "明确国际贸易术语，风险，费用与保管责任"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "transport",
+        "OSOM",
+        "unloading",
+        "storage",
+        "preservation",
+        "运输",
+        "卸货",
+        "仓储"
+      ],
+      "enabled": true,
+      "id": "ri-00002j",
+      "moduleId": "m-000005",
+      "subcategoryId": "sub-000005-000008",
+      "redLines": []
+    },
+    {
+      "name": "电气、机械、土建与通信接口",
+      "ask": "物理与功能接口点、数据与责任划分。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "编制接口矩阵并识别依赖关系"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "primary",
+        "topic": "接口"
+      },
+      "terms": [
+        "interface",
+        "division of responsibility",
+        "DOR",
+        "battery limits",
+        "接口",
+        "责任划分",
+        "分界点"
+      ],
+      "enabled": true,
+      "id": "ri-00002k",
+      "moduleId": "m-000005",
+      "subcategoryId": "sub-000005-000009",
+      "redLines": []
+    },
+    {
+      "name": "排除范围与客户责任",
+      "ask": "客户提供的设施、许可、公用设施、进场通道与现场就绪条件。",
+      "owner": "PM",
+      "supporters": [
+        "SC"
+      ],
+      "typicalResponses": [
+        "列出假设，排除项与客户依赖"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "exclusions",
+        "owner's obligations",
+        "by others",
+        "site access",
+        "principal supplied",
+        "排除项",
+        "业主责任"
+      ],
+      "enabled": true,
+      "id": "ri-00002l",
+      "moduleId": "m-000005",
+      "subcategoryId": "sub-000005-00000a",
+      "redLines": []
+    },
+    {
+      "name": "项目组织与关键人员",
+      "ask": "项目经理、组织架构、角色、简历与可用性。",
+      "owner": "PM",
+      "supporters": [
+        "SLS"
+      ],
+      "typicalResponses": [
+        "提供项目治理与资源承诺"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "key personnel",
+        "project manager",
+        "organisation chart",
+        "CV",
+        "resume",
+        "关键人员",
+        "项目组织"
+      ],
+      "enabled": true,
+      "id": "ri-00002m",
+      "moduleId": "m-000006",
+      "subcategoryId": "sub-000006-000001",
+      "redLines": []
+    },
+    {
+      "name": "项目报告与会议",
+      "ask": "进度报告、仪表盘、会议节奏与升级路径。",
+      "owner": "PM",
+      "supporters": [],
+      "typicalResponses": [
+        "确认报告义务与工作量"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "progress report",
+        "monthly report",
+        "meetings",
+        "进度报告",
+        "例会"
+      ],
+      "enabled": true,
+      "id": "ri-00002n",
+      "moduleId": "m-000006",
+      "subcategoryId": "sub-000006-000001",
+      "redLines": []
+    },
+    {
+      "name": "集成项目计划与里程碑",
+      "ask": "工程、采购、制造、交付、安装与测试。",
+      "owner": "PM",
+      "supporters": [],
+      "typicalResponses": [
+        "核验逻辑，浮动时间，依赖关系与关键路径"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "programme",
+        "schedule",
+        "Gantt",
+        "critical path",
+        "进度计划",
+        "关键路径"
+      ],
+      "enabled": true,
+      "id": "ri-00002o",
+      "moduleId": "m-000006",
+      "subcategoryId": "sub-000006-000002",
+      "redLines": []
+    },
+    {
+      "name": "制造与生产进度",
+      "ask": "生产计划、产能分配、进度报告与检验就绪状态。",
+      "owner": "PM",
+      "supporters": [
+        "PMC"
+      ],
+      "typicalResponses": [
+        "确认生产周期与产能"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "manufacturing schedule",
+        "production plan",
+        "lead time",
+        "生产计划",
+        "制造周期"
+      ],
+      "enabled": true,
+      "id": "ri-00002p",
+      "moduleId": "m-000006",
+      "subcategoryId": "sub-000006-000003",
+      "redLines": []
+    },
+    {
+      "name": "发运与交付计划",
+      "ask": "发货窗口、运输路线、在途时间与交付里程碑。",
+      "owner": "PM",
+      "supporters": [
+        "PMC"
+      ],
+      "typicalResponses": [
+        "确认可实现的物流假设"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "delivery schedule",
+        "delivery date",
+        "shipment",
+        "ex works",
+        "交货期",
+        "发运",
+        "交付"
+      ],
+      "enabled": true,
+      "id": "ri-00002q",
+      "moduleId": "m-000006",
+      "subcategoryId": "sub-000006-000004",
+      "redLines": [
+        {
+          "text": "交货期短于 26 周或明显短于我方标准周期",
+          "level": "high",
+          "id": "rl-000001"
+        },
+        {
+          "text": "交货期起算点（合同生效 / NTP）不清楚",
+          "level": "medium",
+          "id": "rl-000002"
+        }
+      ]
+    },
+    {
+      "name": "安装与施工管理",
+      "ask": "现场进场、安装、监督、许可与现场协调。",
+      "owner": "PM",
+      "supporters": [
+        "SC"
+      ],
+      "typicalResponses": [
+        "明确责任与资源假设"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "installation",
+        "construction management",
+        "site coordination",
+        "安装",
+        "施工管理"
+      ],
+      "enabled": true,
+      "id": "ri-00002r",
+      "moduleId": "m-000006",
+      "subcategoryId": "sub-000006-000005",
+      "redLines": []
+    },
+    {
+      "name": "调试资源与计划",
+      "ask": "调试团队、时长、现场就绪与支持义务。",
+      "owner": "DM",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "确认资源计划与前提条件"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "commissioning plan",
+        "commissioning team",
+        "commissioning duration",
+        "调试计划",
+        "调试人员"
+      ],
+      "enabled": true,
+      "id": "ri-00002s",
+      "moduleId": "m-000006",
+      "subcategoryId": "sub-000006-000006",
+      "redLines": []
+    },
+    {
+      "name": "NTP、交付、机械完工、PAC、COD 与 FAC",
+      "ask": "里程碑定义、依赖关系与证据。",
+      "owner": "PM",
+      "supporters": [],
+      "typicalResponses": [
+        "对照付款与违约金条款核查里程碑定义"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "primary",
+        "topic": "里程碑与验收"
+      },
+      "terms": [
+        "NTP",
+        "notice to proceed",
+        "COD",
+        "milestone",
+        "mechanical completion",
+        "里程碑",
+        "商业运行"
+      ],
+      "enabled": true,
+      "id": "ri-00002t",
+      "moduleId": "m-000006",
+      "subcategoryId": "sub-000006-000007",
+      "redLines": []
+    },
+    {
+      "name": "MDR、运维手册、竣工图与移交文件",
+      "ask": "文件清单、提交计划、审阅与批准周期。",
+      "owner": "PM",
+      "supporters": [
+        "SC"
+      ],
+      "typicalResponses": [
+        "编制交付物登记表与收尾标准"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "MDR",
+        "O&M manual",
+        "as-built",
+        "handover documents",
+        "竣工图",
+        "运维手册"
+      ],
+      "enabled": true,
+      "id": "ri-00002u",
+      "moduleId": "m-000006",
+      "subcategoryId": "sub-000006-000008",
+      "redLines": []
+    },
+    {
+      "name": "操作员与维护培训",
+      "ask": "培训范围、地点、语言、时长与资料。",
+      "owner": "AMD",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "明确包含的培训及额外费用"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "training",
+        "operator training",
+        "maintenance training",
+        "培训"
+      ],
+      "enabled": true,
+      "id": "ri-00002v",
+      "moduleId": "m-000006",
+      "subcategoryId": "sub-000006-000009",
+      "redLines": []
+    },
+    {
+      "name": "项目移交与收尾",
+      "ask": "移交资料包、证书、尾项清单与最终记录。",
+      "owner": "PM",
+      "supporters": [
+        "DM",
+        "AMD",
+        "QA"
+      ],
+      "typicalResponses": [
+        "确认完工标准与移交责任"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "handover",
+        "close-out",
+        "completion",
+        "移交",
+        "收尾"
+      ],
+      "enabled": true,
+      "id": "ri-00002w",
+      "moduleId": "m-000006",
+      "subcategoryId": "sub-000006-00000a",
+      "redLines": []
+    },
+    {
+      "name": "合同价格与价格分解",
+      "ask": "总价/单价、设备/服务划分、选项与假设。",
+      "owner": "SLS",
+      "supporters": [
+        "AMD"
+      ],
+      "typicalResponses": [
+        "编制与范围一致的定价结构"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "contract price",
+        "price breakdown",
+        "lump sum",
+        "schedule of rates",
+        "pricing schedule",
+        "总价",
+        "价格分解",
+        "报价表"
+      ],
+      "enabled": true,
+      "id": "ri-00002x",
+      "moduleId": "m-000007",
+      "subcategoryId": "sub-000007-000001",
+      "redLines": []
+    },
+    {
+      "name": "可选项目与备选报价",
+      "ask": "可选范围、备选方案、排除项与有效期。",
+      "owner": "SLS",
+      "supporters": [
+        "AMD"
+      ],
+      "typicalResponses": [
+        "明确区分基础报价与选项"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "option",
+        "optional items",
+        "alternative offer",
+        "provisional sum",
+        "可选项",
+        "备选方案",
+        "暂列金额"
+      ],
+      "enabled": true,
+      "id": "ri-00002y",
+      "moduleId": "m-000007",
+      "subcategoryId": "sub-000007-000001",
+      "redLines": []
+    },
+    {
+      "name": "合同币种与汇率",
+      "ask": "计价币种、换算基准与外汇风险。",
+      "owner": "SLS",
+      "supporters": [
+        "FNC"
+      ],
+      "typicalResponses": [
+        "确认外汇敞口与定价假设"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "currency",
+        "exchange rate",
+        "AUD",
+        "USD",
+        "foreign exchange",
+        "币种",
+        "汇率"
+      ],
+      "enabled": true,
+      "id": "ri-00002z",
+      "moduleId": "m-000007",
+      "subcategoryId": "sub-000007-000002",
+      "redLines": [
+        {
+          "text": "币种或汇率基准不清楚",
+          "level": "medium",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "锂价、外汇与其他调整机制",
+      "ask": "指数、基期、调整日期、公式、阈值与证据。",
+      "owner": "SLS",
+      "supporters": [
+        "FNC",
+        "CMD"
+      ],
+      "typicalResponses": [
+        "对调整公式建模并识别无上限的风险敞口"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "price adjustment",
+        "escalation",
+        "lithium carbonate",
+        "index",
+        "rise and fall",
+        "调价",
+        "锂价",
+        "价格调整"
+      ],
+      "enabled": true,
+      "id": "ri-000030",
+      "moduleId": "m-000007",
+      "subcategoryId": "sub-000007-000003",
+      "redLines": []
+    },
+    {
+      "name": "预付款与预付款保函",
+      "ask": "预付款比例、到期日、预付款保函金额、格式与释放。",
+      "owner": "SLS",
+      "supporters": [
+        "FNC"
+      ],
+      "typicalResponses": [
+        "核查现金流，保函金额与释放触发条件"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "advance payment",
+        "advance payment guarantee",
+        "down payment",
+        "预付款",
+        "预付款保函"
+      ],
+      "enabled": true,
+      "id": "ri-000031",
+      "moduleId": "m-000007",
+      "subcategoryId": "sub-000007-000004",
+      "redLines": [
+        {
+          "text": "预付款比例低于合同价 10%",
+          "level": "medium",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "进度款与里程碑付款",
+      "ask": "里程碑定义、证据、证明与付款时间。",
+      "owner": "SLS",
+      "supporters": [
+        "OPS-CCM"
+      ],
+      "typicalResponses": [
+        "确保里程碑客观且处于供应商可控范围"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "milestone payment",
+        "payment schedule",
+        "progress payment",
+        "back to back",
+        "pay when paid",
+        "进度款",
+        "里程碑付款",
+        "背靠背"
+      ],
+      "enabled": true,
+      "id": "ri-000032",
+      "moduleId": "m-000007",
+      "subcategoryId": "sub-000007-000004",
+      "redLines": [
+        {
+          "text": "背靠背付款，或验收后才支付大部分款项",
+          "level": "high",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "与 FAT、交付、SAT 及调试挂钩的付款",
+      "ask": "与检验、发货、现场测试及调试挂钩的付款触发条件。",
+      "owner": "SLS",
+      "supporters": [],
+      "typicalResponses": [
+        "评估客户依赖与付款受阻风险"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00002t"
+      },
+      "terms": [
+        "payment on delivery",
+        "payment on commissioning",
+        "bill of lading",
+        "到货款",
+        "验收款"
+      ],
+      "enabled": true,
+      "id": "ri-000033",
+      "moduleId": "m-000007",
+      "subcategoryId": "sub-000007-000004",
+      "redLines": []
+    },
+    {
+      "name": "质保金与释放条件",
+      "ask": "质保金金额、上限、释放里程碑与替代担保。",
+      "owner": "SLS",
+      "supporters": [
+        "FNC"
+      ],
+      "typicalResponses": [
+        "确认释放时点并避免无限期扣留"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "retention",
+        "retention money",
+        "holdback",
+        "质保金",
+        "保留金"
+      ],
+      "enabled": true,
+      "id": "ri-000034",
+      "moduleId": "m-000007",
+      "subcategoryId": "sub-000007-000004",
+      "redLines": []
+    },
+    {
+      "name": "发票、付款申请与支持文件",
+      "ask": "发票格式、税务发票、付款申请与支持证据。",
+      "owner": "SLS",
+      "supporters": [
+        "OPS-OM"
+      ],
+      "typicalResponses": [
+        "确认行政前提条件与截止时间"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "invoice",
+        "payment claim",
+        "payment terms",
+        "days from invoice",
+        "发票",
+        "付款申请",
+        "付款周期"
+      ],
+      "enabled": true,
+      "id": "ri-000035",
+      "moduleId": "m-000007",
+      "subcategoryId": "sub-000007-000004",
+      "redLines": [
+        {
+          "text": "付款周期超过 60 天",
+          "level": "medium",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "GST/增值税、关税与预扣税",
+      "ask": "税务分摊、进口关税、免税、预扣与补足(Gross-up)。",
+      "owner": "FNC",
+      "supporters": [
+        "SLS"
+      ],
+      "typicalResponses": [
+        "识别税务假设及按国际贸易术语确定的责任"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "GST",
+        "VAT",
+        "withholding tax",
+        "import duty",
+        "gross-up",
+        "税费",
+        "关税",
+        "预提税"
+      ],
+      "enabled": true,
+      "id": "ri-000036",
+      "moduleId": "m-000007",
+      "subcategoryId": "sub-000007-000005",
+      "redLines": []
+    },
+    {
+      "name": "国际贸易术语、指定地点与版本",
+      "ask": "贸易术语、交货地点、风险转移与费用分摊。",
+      "owner": "SLS",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "指定地点并明确 Incoterms 版本"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "Incoterms",
+        "DDP",
+        "DAP",
+        "CIF",
+        "FOB",
+        "交货条款",
+        "贸易术语"
+      ],
+      "enabled": true,
+      "id": "ri-000037",
+      "moduleId": "m-000007",
+      "subcategoryId": "sub-000007-000006",
+      "redLines": []
+    },
+    {
+      "name": "运费、保险费、清关代理费与银行费用",
+      "ask": "费用分摊以及包含/排除的费用。",
+      "owner": "SLS",
+      "supporters": [
+        "FNC"
+      ],
+      "typicalResponses": [
+        "确认定价中已包含所有成本组成部分"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "freight",
+        "cargo insurance",
+        "customs clearance",
+        "port fees",
+        "bank charges",
+        "运费",
+        "清关",
+        "港杂费"
+      ],
+      "enabled": true,
+      "id": "ri-000038",
+      "moduleId": "m-000007",
+      "subcategoryId": "sub-000007-000007",
+      "redLines": []
+    },
+    {
+      "name": "托管、监管账户或付款保障",
+      "ask": "账户控制、释放条件、付款序列与补救措施。",
+      "owner": "SLS",
+      "supporters": [
+        "FNC"
+      ],
+      "typicalResponses": [
+        "明确控制，释放与未付款保护机制"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "escrow",
+        "letter of credit",
+        "payment security",
+        "LC",
+        "托管",
+        "信用证",
+        "付款保障"
+      ],
+      "enabled": true,
+      "id": "ri-000039",
+      "moduleId": "m-000007",
+      "subcategoryId": "sub-000007-000008",
+      "redLines": []
+    },
+    {
+      "name": "生效日期、开工通知与先决条件",
+      "ask": "合同生效、开工通知与前提条件。",
+      "owner": "SLS",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "识别会延迟开工或付款的条件"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "effective date",
+        "conditions precedent",
+        "commencement date",
+        "financial close",
+        "生效",
+        "先决条件"
+      ],
+      "enabled": true,
+      "id": "ri-00003a",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-000001",
+      "redLines": []
+    },
+    {
+      "name": "范围、排除项与变更/变更令",
+      "ask": "范围定义、变更程序、计价与批准。",
+      "owner": "SLS",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "确保范围变更需经书面授权"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "variation",
+        "change order",
+        "scope change",
+        "变更",
+        "变更令"
+      ],
+      "enabled": true,
+      "id": "ri-00003b",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-000002",
+      "redLines": []
+    },
+    {
+      "name": "延误、延期(EOT)、暂停与免责事件",
+      "ask": "延误义务、通知、关键路径、EOT 与暂停权利。",
+      "owner": "OPS-CM",
+      "supporters": [
+        "SLS",
+        "PM"
+      ],
+      "typicalResponses": [
+        "识别客户原因延误与共同延误的处理方式"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "extension of time",
+        "EOT",
+        "delay",
+        "suspension",
+        "concurrent delay",
+        "工期延长",
+        "延误",
+        "暂停"
+      ],
+      "enabled": true,
+      "id": "ri-00003c",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-000003",
+      "redLines": []
+    },
+    {
+      "name": "延误违约金",
+      "ask": "费率、上限、触发条件、宽限期、排他性救济与重叠。",
+      "owner": "OPS-CM",
+      "supporters": [
+        "SLS",
+        "PM"
+      ],
+      "typicalResponses": [
+        "核查上限且避免重复索赔"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "delay liquidated damages",
+        "delay LDs",
+        "liquidated damages",
+        "per week of delay",
+        "误期赔偿",
+        "延误违约金"
+      ],
+      "enabled": true,
+      "id": "ri-00003d",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-000004",
+      "redLines": [
+        {
+          "text": "没有累计上限，或违约金可与其他索赔叠加",
+          "level": "high",
+          "id": "rl-000001"
+        },
+        {
+          "text": "累计上限超过合同价 10%",
+          "level": "high",
+          "id": "rl-000002"
+        },
+        {
+          "text": "每周比例超过 0.5%",
+          "level": "medium",
+          "id": "rl-000003"
+        },
+        {
+          "text": "计算方式不清楚，或与合同其他条款矛盾",
+          "level": "medium",
+          "id": "rl-000004"
+        }
+      ]
+    },
+    {
+      "name": "性能 / 容量 / RTE / 可用率违约金",
+      "ask": "特定担保的违约金、计算、上限、测试条件与重叠。",
+      "owner": "QA",
+      "supporters": [
+        "AMD"
+      ],
+      "typicalResponses": [
+        "核查总上限且避免重复计算"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00003h"
+      },
+      "terms": [
+        "performance liquidated damages",
+        "performance LDs",
+        "availability LDs",
+        "性能违约金",
+        "可用率违约金"
+      ],
+      "enabled": true,
+      "id": "ri-00003e",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-000004",
+      "redLines": []
+    },
+    {
+      "name": "质保期与缺陷责任期(DLP)",
+      "ask": "起算、时长、延长及与验收的交互。",
+      "owner": "QA",
+      "supporters": [
+        "SLS"
+      ],
+      "typicalResponses": [
+        "确认起算日期，延长触发条件与范围"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "primary",
+        "topic": "质保"
+      },
+      "terms": [
+        "warranty period",
+        "defects liability period",
+        "DLP",
+        "defects notification period",
+        "质保期",
+        "缺陷责任期"
+      ],
+      "enabled": true,
+      "id": "ri-00003f",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-000005",
+      "redLines": [
+        {
+          "text": "质保期可无限延长，或质保期超过 10 年",
+          "level": "high",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "质保救济与免责",
+      "ask": "维修、更换、退款、服务响应与免责。",
+      "owner": "QA",
+      "supporters": [
+        "AMD"
+      ],
+      "typicalResponses": [
+        "避免无期限的救济及供应商不可控的义务"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00003f"
+      },
+      "terms": [
+        "warranty remedy",
+        "repair or replace",
+        "warranty exclusions",
+        "质保救济",
+        "质保免责"
+      ],
+      "enabled": true,
+      "id": "ri-00003g",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-000005",
+      "redLines": []
+    },
+    {
+      "name": "容量、RTE 与可用率担保",
+      "ask": "保证值、计量、衰减、免责与救济。",
+      "owner": "SC",
+      "supporters": [
+        "QA"
+      ],
+      "typicalResponses": [
+        "使担保与技术设计及测试方法一致"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "primary",
+        "topic": "性能担保"
+      },
+      "terms": [
+        "performance guarantee",
+        "capacity guarantee",
+        "availability guarantee",
+        "RTE guarantee",
+        "性能保证",
+        "容量保证",
+        "可用率保证"
+      ],
+      "enabled": true,
+      "id": "ri-00003h",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-000006",
+      "redLines": [
+        {
+          "text": "保证年限过长（超过 15 年）或考核口径（POI / 直流侧）对我方不利",
+          "level": "high",
+          "id": "rl-000001"
+        },
+        {
+          "text": "考核方式没写清楚",
+          "level": "medium",
+          "id": "rl-000002"
+        }
+      ]
+    },
+    {
+      "name": "责任限制与例外",
+      "ask": "总上限、子上限、排除项与例外条款。",
+      "owner": "LIP",
+      "supporters": [
+        "OPS",
+        "SLS"
+      ],
+      "typicalResponses": [
+        "评估总风险敞口与未设上限的责任"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "limitation of liability",
+        "aggregate liability",
+        "liability cap",
+        "unlimited liability",
+        "责任上限",
+        "责任限制"
+      ],
+      "enabled": true,
+      "id": "ri-00003i",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-000007",
+      "redLines": [
+        {
+          "text": "没有责任上限，或上限超过合同价 100%",
+          "level": "high",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "间接损失与赔偿",
+      "ask": "排除的损失类别、第三方索赔与赔偿范围。",
+      "owner": "LIP",
+      "supporters": [
+        "OPS"
+      ],
+      "typicalResponses": [
+        "核查范围广度，因果关系与重复索赔"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "consequential loss",
+        "indirect loss",
+        "indemnity",
+        "间接损失",
+        "赔偿"
+      ],
+      "enabled": true,
+      "id": "ri-00003j",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-000007",
+      "redLines": [
+        {
+          "text": "间接损失未排除",
+          "level": "high",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "履约保函、预付款保函与质保保函",
+      "ask": "金额、格式、开立机构、到期、递减与释放。",
+      "owner": "FNC",
+      "supporters": [
+        "SLS"
+      ],
+      "typicalResponses": [
+        "使保函与里程碑及剩余义务相衔接"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "performance security",
+        "performance bond",
+        "bank guarantee",
+        "parent company guarantee",
+        "warranty bond",
+        "履约保函",
+        "母公司担保"
+      ],
+      "enabled": true,
+      "id": "ri-00003k",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-000008",
+      "redLines": [
+        {
+          "text": "保函比例超过合同价 10%，或没有明确的退还时点",
+          "level": "medium",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "公众/产品责任险、CAR 及其他保险",
+      "ask": "险种、限额、被保险人、批单与期限。",
+      "owner": "FNC",
+      "supporters": [
+        "SLS"
+      ],
+      "typicalResponses": [
+        "确认可获得性，成本与可保性"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "insurance",
+        "public liability",
+        "product liability",
+        "CAR",
+        "professional indemnity",
+        "保险",
+        "责任险"
+      ],
+      "enabled": true,
+      "id": "ri-00003l",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-000009",
+      "redLines": []
+    },
+    {
+      "name": "不可抗力与可免责事件",
+      "ask": "定义、通知、减损、免责与终止阈值。",
+      "owner": "LIP",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "确保事件与免责平衡且可操作"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "force majeure",
+        "excusable event",
+        "不可抗力"
+      ],
+      "enabled": true,
+      "id": "ri-00003m",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-00000a",
+      "redLines": []
+    },
+    {
+      "name": "因违约、便利及持续事件而终止",
+      "ask": "触发条件、补救期、付款后果与撤场。",
+      "owner": "LIP",
+      "supporters": [
+        "PMC",
+        "PM"
+      ],
+      "typicalResponses": [
+        "评估成本回收与累计应付款项"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "termination",
+        "termination for convenience",
+        "termination for default",
+        "终止",
+        "便利终止"
+      ],
+      "enabled": true,
+      "id": "ri-00003n",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-00000b",
+      "redLines": [
+        {
+          "text": "便利终止不补偿已发生成本",
+          "level": "high",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "适用法律、管辖与争议解决",
+      "ask": "适用法律、仲裁/法院、仲裁地、语言与升级路径。",
+      "owner": "LIP",
+      "supporters": [],
+      "typicalResponses": [
+        "审查可执行性与争议解决机构"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "governing law",
+        "arbitration",
+        "dispute resolution",
+        "jurisdiction",
+        "适用法律",
+        "仲裁",
+        "争议解决"
+      ],
+      "enabled": true,
+      "id": "ri-00003o",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-00000c",
+      "redLines": []
+    },
+    {
+      "name": "知识产权归属、许可、软件与数据权利",
+      "ask": "背景/前景知识产权、许可、源代码、数据与访问权。",
+      "owner": "LIP",
+      "supporters": [],
+      "typicalResponses": [
+        "保护既有知识产权并明确许可范围"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "intellectual property",
+        "IP",
+        "source code",
+        "escrow",
+        "data rights",
+        "知识产权",
+        "源代码"
+      ],
+      "enabled": true,
+      "id": "ri-00003p",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-00000d",
+      "redLines": []
+    },
+    {
+      "name": "制裁、反腐败、现代奴役与保密",
+      "ask": "合规承诺、审核、报告与终止权利。",
+      "owner": "LIP",
+      "supporters": [],
+      "typicalResponses": [
+        "确认具备合规运营能力"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00004d"
+      },
+      "terms": [
+        "confidentiality",
+        "sanctions",
+        "anti-bribery",
+        "保密",
+        "制裁"
+      ],
+      "enabled": true,
+      "id": "ri-00003q",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-00000e",
+      "redLines": []
+    },
+    {
+      "name": "留置权豁免、转让、分包、公开与代位求偿权放弃",
+      "ask": "转让限制、责任免除、公开同意与保险弃权。",
+      "owner": "LIP",
+      "supporters": [],
+      "typicalResponses": [
+        "核查范围，时点与权利的意外让渡"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "assignment",
+        "novation",
+        "lien waiver",
+        "subrogation",
+        "publicity",
+        "转让",
+        "代位求偿"
+      ],
+      "enabled": true,
+      "id": "ri-00003r",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-00000f",
+      "redLines": []
+    },
+    {
+      "name": "质量管理体系与认证",
+      "ask": "ISO 认证、QMS 范围与有效期。",
+      "owner": "QA",
+      "supporters": [],
+      "typicalResponses": [
+        "提供现行有效的证书与范围"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "ISO 9001",
+        "quality management system",
+        "QMS",
+        "质量管理体系"
+      ],
+      "enabled": true,
+      "id": "ri-00003s",
+      "moduleId": "m-000009",
+      "subcategoryId": "sub-000009-000001",
+      "redLines": []
+    },
+    {
+      "name": "项目质量计划与程序",
+      "ask": "项目专属质量计划、检验程序与批准。",
+      "owner": "QA",
+      "supporters": [],
+      "typicalResponses": [
+        "编制计划并安排审阅计划"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "quality plan",
+        "project quality plan",
+        "质量计划"
+      ],
+      "enabled": true,
+      "id": "ri-00003t",
+      "moduleId": "m-000009",
+      "subcategoryId": "sub-000009-000002",
+      "redLines": []
+    },
+    {
+      "name": "ITP 与检验计划",
+      "ask": "检验阶段、验收标准、记录与见证点。",
+      "owner": "QA",
+      "supporters": [
+        "DM",
+        "PM"
+      ],
+      "typicalResponses": [
+        "使 ITP 与客户规格一致"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00001n"
+      },
+      "terms": [
+        "inspection plan",
+        "control plan",
+        "检验计划"
+      ],
+      "enabled": true,
+      "id": "ri-00003u",
+      "moduleId": "m-000009",
+      "subcategoryId": "sub-000009-000003",
+      "redLines": []
+    },
+    {
+      "name": "进料、过程与最终检验",
+      "ask": "供应商管控、可追溯性、抽样与放行。",
+      "owner": "QA",
+      "supporters": [
+        "SRC-E"
+      ],
+      "typicalResponses": [
+        "确认供应链环节的质量控制"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "incoming inspection",
+        "in-process inspection",
+        "final inspection",
+        "traceability",
+        "来料检验",
+        "可追溯"
+      ],
+      "enabled": true,
+      "id": "ri-00003v",
+      "moduleId": "m-000009",
+      "subcategoryId": "sub-000009-000004",
+      "redLines": []
+    },
+    {
+      "name": "型式试验、例行试验与证书",
+      "ask": "适用测试标准、证据与测试有效期。",
+      "owner": "QA",
+      "supporters": [],
+      "typicalResponses": [
+        "提供测试报告与合规证据"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "type test",
+        "routine test",
+        "test certificate",
+        "型式试验",
+        "例行试验"
+      ],
+      "enabled": true,
+      "id": "ri-00003w",
+      "moduleId": "m-000009",
+      "subcategoryId": "sub-000009-000005",
+      "redLines": []
+    },
+    {
+      "name": "不符合项与纠正措施",
+      "ask": "NCR 报告、根本原因、纠正措施与关闭。",
+      "owner": "QA",
+      "supporters": [],
+      "typicalResponses": [
+        "确认响应时间与关闭证据"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "non-conformance",
+        "NCR",
+        "corrective action",
+        "不符合项",
+        "纠正措施"
+      ],
+      "enabled": true,
+      "id": "ri-00003x",
+      "moduleId": "m-000009",
+      "subcategoryId": "sub-000009-000006",
+      "redLines": []
+    },
+    {
+      "name": "工厂、供应商与项目审核",
+      "ask": "审核权、通知、范围、访问与费用。",
+      "owner": "QA",
+      "supporters": [
+        "IAD"
+      ],
+      "typicalResponses": [
+        "评估审核负担与保密要求"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "audit",
+        "factory audit",
+        "supplier audit",
+        "审核",
+        "工厂审核"
+      ],
+      "enabled": true,
+      "id": "ri-00003y",
+      "moduleId": "m-000009",
+      "subcategoryId": "sub-000009-000007",
+      "redLines": []
+    },
+    {
+      "name": "HSE 计划、政策与管理体系",
+      "ask": "项目 HSE 计划、政策、认证与责任。",
+      "owner": "PM",
+      "supporters": [
+        "DM"
+      ],
+      "typicalResponses": [
+        "编制项目专属 HSE 应答"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "HSE",
+        "WHS",
+        "safety management plan",
+        "ISO 45001",
+        "ISO 14001",
+        "LTIFR",
+        "安全管理",
+        "职业健康"
+      ],
+      "enabled": true,
+      "id": "ri-00003z",
+      "moduleId": "m-00000a",
+      "subcategoryId": "sub-00000a-000001",
+      "redLines": []
+    },
+    {
+      "name": "现场规则、个人防护装备与安全工作方法",
+      "ask": "入场培训、PPE、许可证、高处作业与电气安全。",
+      "owner": "DM",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "确认合规及资源/成本影响"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "site induction",
+        "PPE",
+        "permit to work",
+        "working at heights",
+        "入场培训",
+        "作业许可"
+      ],
+      "enabled": true,
+      "id": "ri-000040",
+      "moduleId": "m-00000a",
+      "subcategoryId": "sub-00000a-000002",
+      "redLines": []
+    },
+    {
+      "name": "JSA、风险登记表与方法说明",
+      "ask": "危险源识别、风险控制与批准要求。",
+      "owner": "PM",
+      "supporters": [
+        "EHS"
+      ],
+      "typicalResponses": [
+        "针对供应商范围编制风险评估"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "JSA",
+        "SWMS",
+        "risk register",
+        "HIRAC",
+        "method statement",
+        "风险评估",
+        "作业方案"
+      ],
+      "enabled": true,
+      "id": "ri-000041",
+      "moduleId": "m-00000a",
+      "subcategoryId": "sub-00000a-000003",
+      "redLines": []
+    },
+    {
+      "name": "应急响应与事件管理",
+      "ask": "应急预案、演练、通知与调查。",
+      "owner": "PM",
+      "supporters": [],
+      "typicalResponses": [
+        "明确责任与响应时间"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "emergency response",
+        "incident management",
+        "incident reporting",
+        "应急预案",
+        "事故报告"
+      ],
+      "enabled": true,
+      "id": "ri-000042",
+      "moduleId": "m-00000a",
+      "subcategoryId": "sub-00000a-000004",
+      "redLines": []
+    },
+    {
+      "name": "火灾响应与应急接口",
+      "ask": "消防策略、应急通道、消防接口与培训。",
+      "owner": "SC",
+      "supporters": [
+        "PM"
+      ],
+      "typicalResponses": [
+        "使现场响应与系统设计一致"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00000w"
+      },
+      "terms": [
+        "emergency response plan",
+        "fire brigade",
+        "first responder",
+        "消防响应",
+        "应急通道"
+      ],
+      "enabled": true,
+      "id": "ri-000043",
+      "moduleId": "m-00000a",
+      "subcategoryId": "sub-00000a-000005",
+      "redLines": []
+    },
+    {
+      "name": "废弃物、噪声、排放与危险材料",
+      "ask": "废弃物处理、回收、噪声限值与环保报告。",
+      "owner": "AMD",
+      "supporters": [
+        "SC",
+        "EHS"
+      ],
+      "typicalResponses": [
+        "识别许可，处置途径与义务"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "waste",
+        "recycling",
+        "noise",
+        "dBA",
+        "hazardous materials",
+        "end of life disposal",
+        "废弃物",
+        "回收",
+        "噪声"
+      ],
+      "enabled": true,
+      "id": "ri-000044",
+      "moduleId": "m-00000a",
+      "subcategoryId": "sub-00000a-000006",
+      "redLines": []
+    },
+    {
+      "name": "热失控与气体释放响应",
+      "ask": "探测、隔离、应急响应与安全文件。",
+      "owner": "SC",
+      "supporters": [
+        "EHS"
+      ],
+      "typicalResponses": [
+        "确认危害分析与应急程序"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00000w"
+      },
+      "terms": [
+        "hazard analysis",
+        "HMA",
+        "off-gas",
+        "battery safety",
+        "危害分析",
+        "电池安全"
+      ],
+      "enabled": true,
+      "id": "ri-000045",
+      "moduleId": "m-00000a",
+      "subcategoryId": "sub-00000a-000007",
+      "redLines": []
+    },
+    {
+      "name": "适用的国家与当地标准",
+      "ask": "适用标准登记、版本与优先顺序。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "确认适用于项目所在地与范围的标准"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "Australian Standards",
+        "AS/NZS",
+        "AS 3000",
+        "AS/NZS 5139",
+        "local standards",
+        "澳标",
+        "当地标准"
+      ],
+      "enabled": true,
+      "id": "ri-000046",
+      "moduleId": "m-00000b",
+      "subcategoryId": "sub-00000b-000001",
+      "redLines": []
+    },
+    {
+      "name": "并网与电网运营商要求",
+      "ask": "并网标准、研究、测试与批准。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "识别电网运营商交付物与依赖关系"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-000015"
+      },
+      "terms": [
+        "AEMO",
+        "NSP",
+        "NER",
+        "grid connection",
+        "registration",
+        "network service provider",
+        "并网审批",
+        "电网公司"
+      ],
+      "enabled": true,
+      "id": "ri-000047",
+      "moduleId": "m-00000b",
+      "subcategoryId": "sub-00000b-000002",
+      "redLines": [
+        {
+          "text": "并网审批不通过的后果由我方承担",
+          "level": "high",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "产品与系统认证",
+      "ask": "IEC/UL/CE 或当地认证的适用性与证据。",
+      "owner": "SC",
+      "supporters": [],
+      "typicalResponses": [
+        "核验确切的产品，配置与市场覆盖范围"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "UL 9540",
+        "UL 9540A",
+        "IEC 62619",
+        "IEC 62933",
+        "UN 38.3",
+        "certification",
+        "认证",
+        "检测报告"
+      ],
+      "enabled": true,
+      "id": "ri-000048",
+      "moduleId": "m-00000b",
+      "subcategoryId": "sub-00000b-000003",
+      "redLines": [
+        {
+          "text": "明确写了不提交认证 / 测试报告即废标或不予评审",
+          "level": "veto",
+          "id": "rl-000001"
+        },
+        {
+          "text": "要求的标准版本或出具机构写得不清楚",
+          "level": "medium",
+          "id": "rl-000002"
+        }
+      ]
+    },
+    {
+      "name": "进口许可、海关与当地要求",
+      "ask": "进口记录方、许可、归类与海关文件。",
+      "owner": "PM",
+      "supporters": [
+        "PMC"
+      ],
+      "typicalResponses": [
+        "确认进口责任与办理周期"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "importer of record",
+        "import permit",
+        "customs",
+        "HS code",
+        "进口",
+        "海关"
+      ],
+      "enabled": true,
+      "id": "ri-000049",
+      "moduleId": "m-00000b",
+      "subcategoryId": "sub-00000b-000004",
+      "redLines": []
+    },
+    {
+      "name": "出口许可与出口管制",
+      "ask": "出口归类、许可、制裁筛查与限制。",
+      "owner": "PM",
+      "supporters": [
+        "PMC"
+      ],
+      "typicalResponses": [
+        "确认出口授权与受限方筛查"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "export licence",
+        "export control",
+        "restricted party",
+        "出口许可",
+        "出口管制"
+      ],
+      "enabled": true,
+      "id": "ri-00004a",
+      "moduleId": "m-00000b",
+      "subcategoryId": "sub-00000b-000005",
+      "redLines": []
+    },
+    {
+      "name": "本地化含量、本地用工与采购",
+      "ask": "本地采购、用工、培训与报告承诺。",
+      "owner": "PM",
+      "supporters": [
+        "SRC"
+      ],
+      "typicalResponses": [
+        "评估可行性与可量化义务"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "local content",
+        "Australian industry participation",
+        "First Nations",
+        "social licence",
+        "country of origin",
+        "本地化",
+        "原住民",
+        "原产地"
+      ],
+      "enabled": true,
+      "id": "ri-00004b",
+      "moduleId": "m-00000b",
+      "subcategoryId": "sub-00000b-000006",
+      "redLines": [
+        {
+          "text": "原产地或本地化比例要求我方达不到",
+          "level": "high",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "数据保护与网络安全规则",
+      "ask": "数据驻留、隐私、网络控制与事件报告。",
+      "owner": "IT/Cybersecurity",
+      "supporters": [
+        "SC"
+      ],
+      "typicalResponses": [
+        "确认数据流与合规义务"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-000014"
+      },
+      "terms": [
+        "data protection",
+        "privacy",
+        "data sovereignty",
+        "data residency",
+        "数据保护",
+        "数据出境"
+      ],
+      "enabled": true,
+      "id": "ri-00004c",
+      "moduleId": "m-00000b",
+      "subcategoryId": "sub-00000b-000007",
+      "redLines": []
+    },
+    {
+      "name": "反腐败、制裁与现代奴役",
+      "ask": "声明、尽职调查、审核与报告。",
+      "owner": "LIP",
+      "supporters": [],
+      "typicalResponses": [
+        "确认政策与支持性证据"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "primary",
+        "topic": "合规"
+      },
+      "terms": [
+        "modern slavery",
+        "anti-corruption",
+        "conflict of interest",
+        "code of conduct",
+        "现代奴役",
+        "反腐败",
+        "利益冲突"
+      ],
+      "enabled": true,
+      "id": "ri-00004d",
+      "moduleId": "m-00000b",
+      "subcategoryId": "sub-00000b-000008",
+      "redLines": []
+    },
+    {
+      "name": "电池、PCS、EMS 与部件质保",
+      "ask": "质保时长、覆盖部件与范围。",
+      "owner": "QA",
+      "supporters": [
+        "SLS"
+      ],
+      "typicalResponses": [
+        "将部件质保映射到客户义务"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00003f"
+      },
+      "terms": [
+        "product warranty",
+        "component warranty",
+        "battery warranty",
+        "产品质保"
+      ],
+      "enabled": true,
+      "id": "ri-00004e",
+      "moduleId": "m-00000c",
+      "subcategoryId": "sub-00000c-000001",
+      "redLines": []
+    },
+    {
+      "name": "质保起算日期与延长",
+      "ask": "起算触发点、COD 延迟、储存与延长机制。",
+      "owner": "QA",
+      "supporters": [
+        "SLS"
+      ],
+      "typicalResponses": [
+        "核查验收延迟时供应商的风险敞口"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00003f"
+      },
+      "terms": [
+        "warranty commencement",
+        "warranty start",
+        "warranty extension",
+        "质保起算",
+        "质保延长"
+      ],
+      "enabled": true,
+      "id": "ri-00004f",
+      "moduleId": "m-00000c",
+      "subcategoryId": "sub-00000c-000002",
+      "redLines": []
+    },
+    {
+      "name": "容量保持率与衰减",
+      "ask": "容量曲线、计量、运行包络与救济。",
+      "owner": "SC",
+      "supporters": [
+        "QA"
+      ],
+      "typicalResponses": [
+        "核验质保模型与运行假设"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00003h"
+      },
+      "terms": [
+        "capacity warranty",
+        "energy retention",
+        "warranted capacity",
+        "容量质保"
+      ],
+      "enabled": true,
+      "id": "ri-00004g",
+      "moduleId": "m-00000c",
+      "subcategoryId": "sub-00000c-000003",
+      "redLines": []
+    },
+    {
+      "name": "运行条件与免责",
+      "ask": "误用、电网事件、客户操作、维护与外部原因。",
+      "owner": "QA",
+      "supporters": [
+        "SC"
+      ],
+      "typicalResponses": [
+        "确保免责条款清晰且可执行"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00003f"
+      },
+      "terms": [
+        "operating conditions",
+        "warranty void",
+        "misuse",
+        "operating envelope",
+        "运行条件",
+        "质保失效"
+      ],
+      "enabled": true,
+      "id": "ri-00004h",
+      "moduleId": "m-00000c",
+      "subcategoryId": "sub-00000c-000004",
+      "redLines": []
+    },
+    {
+      "name": "缺陷通知、维修与更换",
+      "ask": "通知、响应、诊断、维修、更换与物流。",
+      "owner": "QA",
+      "supporters": [
+        "PM",
+        "AMD"
+      ],
+      "typicalResponses": [
+        "确认响应义务与现场访问依赖"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00003f"
+      },
+      "terms": [
+        "defect notification",
+        "repair",
+        "replacement",
+        "RMA",
+        "缺陷通知",
+        "维修更换"
+      ],
+      "enabled": true,
+      "id": "ri-00004i",
+      "moduleId": "m-00000c",
+      "subcategoryId": "sub-00000c-000005",
+      "redLines": []
+    },
+    {
+      "name": "响应与解决时间",
+      "ask": "严重性等级、响应时间、临时方案与解决目标。",
+      "owner": "AMD",
+      "supporters": [],
+      "typicalResponses": [
+        "核查地理，现场访问与资源可行性"
+      ],
+      "applicability": [
+        "LTSA·运维"
+      ],
+      "terms": [
+        "response time",
+        "resolution time",
+        "SLA",
+        "service level",
+        "unscheduled maintenance",
+        "响应时间",
+        "服务水平"
+      ],
+      "enabled": true,
+      "id": "ri-00004j",
+      "moduleId": "m-00000c",
+      "subcategoryId": "sub-00000c-000006",
+      "redLines": []
+    },
+    {
+      "name": "备件清单、可用性与停产(EOP)",
+      "ask": "初始备件、补充采购、交付周期、停产通知与最后一次采购。",
+      "owner": "AMD",
+      "supporters": [
+        "SRC-E"
+      ],
+      "typicalResponses": [
+        "确认可用期与停产计划"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00002g"
+      },
+      "terms": [
+        "spare parts availability",
+        "obsolescence",
+        "end of production",
+        "last time buy",
+        "备件供应",
+        "停产"
+      ],
+      "enabled": true,
+      "id": "ri-00004k",
+      "moduleId": "m-00000c",
+      "subcategoryId": "sub-00000c-000007",
+      "redLines": []
+    },
+    {
+      "name": "预防性维护与纠正性维护",
+      "ask": "维护范围、频率、人工、耗材与免责。",
+      "owner": "AMD",
+      "supporters": [],
+      "typicalResponses": [
+        "明确包含的服务与客户责任"
+      ],
+      "applicability": [
+        "LTSA·运维"
+      ],
+      "terms": [
+        "preventive maintenance",
+        "corrective maintenance",
+        "scheduled maintenance",
+        "O&M",
+        "预防性维护",
+        "运维"
+      ],
+      "enabled": true,
+      "id": "ri-00004l",
+      "moduleId": "m-00000c",
+      "subcategoryId": "sub-00000c-000008",
+      "redLines": []
+    },
+    {
+      "name": "远程监控与报告",
+      "ask": "监控时长、报警、报告、连接性与数据访问。",
+      "owner": "AMD",
+      "supporters": [],
+      "typicalResponses": [
+        "确认平台可用性与数据义务"
+      ],
+      "applicability": [
+        "LTSA·运维"
+      ],
+      "terms": [
+        "remote monitoring",
+        "monitoring platform",
+        "performance reporting",
+        "远程监控"
+      ],
+      "enabled": true,
+      "id": "ri-00004m",
+      "moduleId": "m-00000c",
+      "subcategoryId": "sub-00000c-000009",
+      "redLines": []
+    },
+    {
+      "name": "LTSA 范围、期限与定价",
+      "ask": "服务期、年费、价格调整、续约与终止。",
+      "owner": "AMD",
+      "supporters": [],
+      "typicalResponses": [
+        "核算生命周期成本并明确服务边界"
+      ],
+      "applicability": [
+        "LTSA·运维"
+      ],
+      "terms": [
+        "LTSA",
+        "long term service agreement",
+        "service fee",
+        "extension option",
+        "长期服务协议",
+        "运维费"
+      ],
+      "enabled": true,
+      "id": "ri-00004n",
+      "moduleId": "m-00000c",
+      "subcategoryId": "sub-00000c-00000a",
+      "redLines": []
+    },
+    {
+      "name": "服务 KPI 与可用率",
+      "ask": "KPI、排除项、计量、救济与报告。",
+      "owner": "AMD",
+      "supporters": [],
+      "typicalResponses": [
+        "使 KPI 与可控性及担保结构一致"
+      ],
+      "applicability": [
+        "LTSA·运维"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00003h"
+      },
+      "terms": [
+        "KPI",
+        "availability",
+        "availability guarantee",
+        "uptime",
+        "可用率",
+        "服务指标"
+      ],
+      "enabled": true,
+      "id": "ri-00004o",
+      "moduleId": "m-00000c",
+      "subcategoryId": "sub-00000c-00000b",
+      "redLines": [
+        {
+          "text": "可用率考核扣款没有上限",
+          "level": "high",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "制造产能与交付能力",
+      "ask": "电芯与系统产能、制造基地、在手订单、产能分配与营业额。",
+      "owner": "BSPD",
+      "supporters": [
+        "PM",
+        "PMC"
+      ],
+      "typicalResponses": [
+        "提供产能，在手订单与制造基地信息，证明可按期交付"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "manufacturing capacity",
+        "GWh/year",
+        "manufacturing facility",
+        "committed works",
+        "capacity",
+        "产能",
+        "制造基地",
+        "在手订单"
+      ],
+      "enabled": true,
+      "id": "ri-00004p",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000004",
+      "redLines": []
+    },
+    {
+      "name": "偏离表提交要求",
+      "ask": "是否允许偏差、偏离表格式、未填写是否视为全部接受、偏差是否计入评分。",
+      "owner": "BSPD",
+      "supporters": [
+        "SLS",
+        "SC"
+      ],
+      "typicalResponses": [
+        "确认偏离表格式与提交要求，并按商务 / 技术分别填写"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "departures",
+        "deviation",
+        "exceptions",
+        "deemed to accept",
+        "no deviation",
+        "偏离表",
+        "偏差",
+        "视为接受"
+      ],
+      "enabled": true,
+      "id": "ri-00004q",
+      "moduleId": "m-000001",
+      "subcategoryId": "sub-000001-000005",
+      "redLines": [
+        {
+          "text": "明确不接受任何偏差，或有偏差即废标",
+          "level": "veto",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "报价有效期与价格确定性",
+      "ask": "报价有效期、约束性 / 非约束性阶段的价格锁定方式（固定价或调价机制）、NTP 前后的价格确定性。",
+      "owner": "SLS",
+      "supporters": [
+        "FNC"
+      ],
+      "typicalResponses": [
+        "确认有效期，价格机制与 NTP 前后的风险敞口"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "terms": [
+        "pricing validity",
+        "binding offer",
+        "non-binding",
+        "fixed price",
+        "price certainty",
+        "报价有效期",
+        "约束性报价"
+      ],
+      "enabled": true,
+      "id": "ri-00004r",
+      "moduleId": "m-000007",
+      "subcategoryId": "sub-000007-000001",
+      "redLines": [
+        {
+          "text": "没有任何调价机制且报价有效期超过 120 天",
+          "level": "medium",
+          "id": "rl-000001"
+        }
+      ]
+    },
+    {
+      "name": "增容(Augmentation)责任与费用",
+      "ask": "增容的触发条件、由谁出资、实施时点、与容量保证及 LTSA 的关系。",
+      "owner": "SC",
+      "supporters": [
+        "AMD",
+        "SLS"
+      ],
+      "typicalResponses": [
+        "明确增容方案，费用归属与对保证值的影响"
+      ],
+      "applicability": [
+        "全部"
+      ],
+      "dedupe": {
+        "role": "related",
+        "primaryItemId": "ri-00003h"
+      },
+      "terms": [
+        "augmentation",
+        "capacity augmentation",
+        "overbuild",
+        "增容",
+        "补容"
+      ],
+      "enabled": true,
+      "id": "ri-00004s",
+      "moduleId": "m-000008",
+      "subcategoryId": "sub-000008-000006",
+      "redLines": []
+    }
+  ],
+  "roles": [
+    {
+      "code": "BSPD",
+      "label": "投标管理部门（投标管理专员所在部门）"
+    },
+    {
+      "code": "SLS",
+      "label": "销售"
+    },
+    {
+      "code": "SC",
+      "label": "解决方案中心 / 技术"
+    },
+    {
+      "code": "PM",
+      "label": "项目管理与交付"
+    },
+    {
+      "code": "QA",
+      "label": "质量"
+    },
+    {
+      "code": "AMD",
+      "label": "售后"
+    },
+    {
+      "code": "DM",
+      "label": ""
+    },
+    {
+      "code": "PMC",
+      "label": ""
+    },
+    {
+      "code": "FNC",
+      "label": "财务"
+    },
+    {
+      "code": "LIP",
+      "label": "法务"
+    },
+    {
+      "code": "OPS",
+      "label": ""
+    },
+    {
+      "code": "OPS-CM",
+      "label": ""
+    },
+    {
+      "code": "OPS-CCM",
+      "label": ""
+    },
+    {
+      "code": "OPS-OM",
+      "label": ""
+    },
+    {
+      "code": "CMD",
+      "label": ""
+    },
+    {
+      "code": "SRC",
+      "label": "供应链"
+    },
+    {
+      "code": "SRC-E",
+      "label": ""
+    },
+    {
+      "code": "ESTC",
+      "label": ""
+    },
+    {
+      "code": "IAD",
+      "label": ""
+    },
+    {
+      "code": "EHS",
+      "label": ""
+    },
+    {
+      "code": "BMS",
+      "label": "电池管理部门"
+    },
+    {
+      "code": "IT/Cybersecurity",
+      "label": "网络安全"
+    },
+    {
+      "code": "全员",
+      "label": "所有参与方（仅用于支持人）"
+    }
+  ]
+}
