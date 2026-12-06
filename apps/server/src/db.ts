@@ -32,6 +32,10 @@ CREATE INDEX IF NOT EXISTS document_lookup ON documents(collection,user_id,objec
 CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT NOT NULL,type TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS knowledge(id TEXT PRIMARY KEY,title TEXT NOT NULL,stage TEXT NOT NULL,mode TEXT NOT NULL,countries TEXT NOT NULL,source_id TEXT NOT NULL,body TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1);
 CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(id UNINDEXED,title,body);
+CREATE TABLE IF NOT EXISTS p9_delivery_file (
+  bid TEXT NOT NULL, task TEXT NOT NULL, filename TEXT NOT NULL, content BLOB NOT NULL,
+  state TEXT NOT NULL, revision INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (bid, task));
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 `);
 export function setMeta(key:string,value:unknown){db.prepare('INSERT OR REPLACE INTO metadata VALUES (?,?)').run(key,JSON.stringify(value));}

@@ -1,3 +1,4 @@
+import type { DeliveryState } from '../../../../packages/contracts/bid-delivery';
 // P9 投标全流程 · 演示数据（文案与数字逐条取自设计稿 投标全流程.html，主标 BID-20261010-003）。
 // 后端接通时由 live.ts 覆盖能从接口拿到的部分；接口没有的 AI 文案、样例对话等仍用这里的设计稿内容。
 
@@ -22,7 +23,7 @@ export interface BidRow {
 }
 
 export const NODES = ['商机判断', '投标策略', '标书分解', '开工会', '澄清跟进', '投标文件制作', '交标', '澄清环节跟进', 'BAFO', '定标'];
-export const NODE_NO = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
+export const NODE_NO = ['', '①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨'];
 /** 节点条下方的日期 / 剩余说明（当前节点由组件改成「剩 N 天」）。 */
 export const NODE_DATES = ['10-10', '10-12', '剩 12 天', '预计 10-22', '预计 10-25', '预计 10-26', '11-05 14:00', '待定', '待定', '待定'];
 
@@ -54,7 +55,7 @@ export const BID_FORMS = ['公开招标', '邀请招标', '竞争性谈判', '�
 export const BID_TARGETS = ['开发商', 'EPC', '集成商', '电池供应商', 'IPP', '联合体'];
 export const COUNTRIES = ['中国', '美国', '德国', '英国', '澳大利亚', '沙特阿拉伯', '智利'];
 
-// ---------------- P9.1.1 驾驶舱 ----------------
+// ---------------- P9.1.1 作战室 ----------------
 export const COCKPIT = {
   updated: '10-24 09:40',
   conclusion: '已解析 ATB 评审表 38 字段、拆标分解 14 条任务与 6 次澄清：健康度 68（安全线 80），3 个卡点、2 条逾期任务，距交标 12 天 —— 建议今天先闭环「技术标 12 项强制响应」与「报价文件过 BSD」。',
@@ -83,11 +84,11 @@ export interface ChatMsg { who: 'ai' | 'me'; text: string; meta: string; chips?:
 export const COCKPIT_CHAT: ChatMsg[] = [
   { who: 'me', text: '这个标还有救吗？', meta: '08:20' },
   { who: 'ai', text: '有。距交标 12 天，商务与交付材料已齐；真正的风险只有两处：技术标 12 项强制响应、报价未过 BSD。今天若闭环，按时交标没问题。', meta: '08:20 · 已引用健康度与节点进度' },
-  { who: 'ai', text: '我已按 AI 解析结果盯着这个标：健康度 68，3 个卡点里「技术标缺 12 项强制响应」最危险（评分 92）；报价 R2 还卡在 BSD。今天建议先动这两件。', meta: '09:40 · 已引用驾驶舱 5 个数据块', chips: ['技术标响应清单', '催办报价过会'] },
+  { who: 'ai', text: '作战室会把超过截止日、仍未完成的交付物列在一起。点开任务就能核对交付要求、审核意见和负责人。', meta: '09:40 · 项目交付跟进', chips: ['技术标响应清单', '催办报价过会'] },
   { who: 'me', text: '技术标那 12 项，现在谁还没交？', meta: '09:41' },
   { who: 'ai', text: '12 项由 SC 陈磊牵头，其中 4 项还在等他回填参数；L2 升级已发给 PM 王强，18:00 前未回我直接进 L3，并同步到部门主管的日报。', meta: '09:41 · 答复基于节点 ③ 标书分解' },
 ];
-export const DOCK_WELCOME: ChatMsg = { who: 'ai', text: '我在。这个标的待办、澄清、卡点、健康度我都能直接查；也可以让我催一下责任人。', meta: '刚刚 · 已引用本屏数据' };
+export const DOCK_WELCOME: ChatMsg = { who: 'ai', text: '我在。这个标的待办、澄清、逾期任务和健康度我都能直接查；也可以让我催一下责任人。', meta: '刚刚 · 已引用本屏数据' };
 export const DOCK_QUICK = ['这个标的风险？', '我的待办？', '进度到哪了？'];
 
 // ---------------- P9.2.1 基本信息（ATB 评审表）----------------
@@ -223,7 +224,7 @@ export const FOLDERS: { name: string; count: number; subs?: [string, number][] }
 ];
 export interface FileRow { name: string; type: string; v: string; size: string; who: string; time: string; status: '进行中' | '历史' | '已归档'; folder: string; sub?: string; kind: 'doc' | 'xls' | 'pdf';
   /** 招标文件解析里的原文件，可以点开 */
-  fileId?: string; note?: string }
+  fileId?: string; note?: string; delivery?: { id: string; revision: number } }
 export const FILES: FileRow[] = [
   { name: '商务标 v2.docx', type: '投标文件', v: 'v2', size: '4.2 MB', who: '王芳', time: '10-20 14:20', status: '进行中', folder: '投标文件', sub: '商务标', kind: 'doc' },
   { name: '商务标 v1.docx', type: '投标文件', v: 'v1', size: '3.8 MB', who: '王芳', time: '10-12 09:40', status: '历史', folder: '投标文件', sub: '商务标', kind: 'doc' },
@@ -236,8 +237,9 @@ export const FILES: FileRow[] = [
 // ---------------- P9.7 待办与澄清 ----------------
 export interface Comment { who: string; time: string; text: string; system?: boolean }
 export interface Todo {
+  deliveryRequirement?: string;
   id: string; title: string; full?: string; round: string; src: string; owner: string; due: string; pri: 'P0' | 'P1' | 'P2';
-  status: '待开始' | '进行中' | '已完成' | '部分完成' | '已取消' | '需延期'; mine: boolean; overdue?: boolean;
+  status: DeliveryState | '待开始' | '进行中' | '部分完成' | '已取消' | '需延期'; mine: boolean; overdue?: boolean;
   comments: Comment[]; result?: { outcome: string; who: string; time: string; note: string; file?: string };
 }
 export const TODOS: Todo[] = [

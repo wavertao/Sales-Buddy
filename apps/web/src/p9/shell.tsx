@@ -79,8 +79,9 @@ export function DetailHeader({ right }: { right?: React.ReactNode }) {
       </div>
       <div className="p9-nodebar">
         {D.NODES.map((n, i) => {
+          if (i === 0) return null;
           const state = i < node ? 'done' : i === node ? 'now' : 'todo';
-          const date = i === node ? (daysLeft >= 0 ? `剩 ${daysLeft} 天` : `超期 ${-daysLeft} 天`) : D.NODE_DATES[i] === '剩 12 天' ? '10-14' : D.NODE_DATES[i];
+          const date = state === 'now' ? '当前节点' : state === 'done' ? '已通过' : '待开始';
           return (
             <button type="button" key={n} className={cx('p9-node', 'is-' + state)} disabled={state === 'todo'}
               onClick={() => setModal(i === node ? { kind: 'advance' } : { kind: 'rollback', to: i })}
@@ -88,7 +89,7 @@ export function DetailHeader({ right }: { right?: React.ReactNode }) {
               <span className="p9-node-top"><span className="p9-node-dot">{state === 'done' ? <Check size={9} strokeWidth={3} /> : state === 'now' ? <i /> : null}</span>{i < 9 && <span className="p9-node-line" />}</span>
               <span className="p9-node-name">{n}</span>
               <span className="p9-node-date">{date}</span>
-              {state === 'now' && <span className="p9-node-badge">3</span>}
+              
             </button>
           );
         })}
@@ -107,7 +108,7 @@ export function DetailHeader({ right }: { right?: React.ReactNode }) {
 const REPLIES: [RegExp, string][] = [
   [/风险|有救/, '真正的风险只有两处：技术标 12 项强制响应、报价未过 BSD。今天若闭环，按时交标没问题。'],
   [/待办/, '我的待办 5 项，其中 2 条逾期、1 条今日到期：先闭环「补齐 3 个基本信息字段」与「指派 2 条拆解条目的责任人」。'],
-  [/进度|到哪/, '当前节点 ③ 标书分解，距交标 12 天，健康度 68（安全线 80），3 个卡点、2 条逾期任务。'],
+  [/进度|到哪/, '当前节点 ③ 标书分解，距交标 12 天，健康度 68（安全线 80），有 2 条逾期任务。'],
   [/催/, '已催办：报价过会已发给李明与 BSD，18:00 前未回将升级 L3，并同步到部门主管的日报。'],
   [/响应清单|技术标/, '技术标 12 项强制响应：已完成 8 项，陈磊名下还有 4 项待回填参数（4.3 消防认证、UL9540A、并网测试、可用率测算）。'],
 ];
@@ -127,7 +128,7 @@ export function Dock({ variant = 'default', context, initial }: { variant?: 'def
     setMsgs(m => [...m, { who: 'me', text: t, meta: now }]);
     setQ(''); setBusy(true);
     const r = await call(`/bids/${encodeURIComponent(bid.id)}/assistant/chat`, 'POST', { question: t });
-    const canned = REPLIES.find(([re]) => re.test(t))?.[1] ?? `已引用本标数据回答：健康度 ${live?.health?.score ?? 68}，3 个卡点里「技术标缺 12 项强制响应」最危险。结论仅供内部参考。`;
+    const canned = REPLIES.find(([re]) => re.test(t))?.[1] ?? `已引用本标数据回答：健康度 ${live?.health?.score ?? 68}。你可以在作战室核对逾期任务及负责人。结论仅供内部参考。`;
     setMsgs(m => [...m, { who: 'ai', text: r?.reply || r?.answer || canned, meta: now + ' · 已引用本标数据' }]);
     setBusy(false);
   };

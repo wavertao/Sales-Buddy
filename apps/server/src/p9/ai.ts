@@ -1,3 +1,4 @@
+import { settingsForBid } from './milestone-plan.ts';
 import { modelStatus, modelTurn } from '../model.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import { buildPlanDraft } from './plan.ts';
@@ -32,21 +33,7 @@ function roleMap(bid: P9Bid): Record<string, string | null> {
 
 /** AI 排计划：测试模式用倒排规则；生产模式请模型按同一锚点输出，再经倒排校验回填日期。 */
 export async function aiPlan(bid: P9Bid): Promise<PlanDraft> {
-  if (isTestMode()) return { ...buildPlanDraft(bid.deadlineAt, roleMap(bid)), source: 'mock-deterministic:back-schedule' };
-  const j = await modelJson(`为投标 ${bid.number}（${bid.projectName}，交标截止 ${bid.deadlineAt}）生成阶段计划 JSON：{"items":[{"title":string,"node":number,"assigneeRole":string,"durationDays":number}]}，节点 0-9，最后一项止于截止日。`);
-  const raw = Array.isArray(j.items) ? (j.items as Record<string, unknown>[]) : [];
-  if (!raw.length) throw new AppError('MODEL_API_ERROR', '模型未返回可用计划', 502);
-  const draft = buildPlanDraft(bid.deadlineAt, roleMap(bid));
-  draft.items = raw.slice(0, 12).map((it, i) => ({
-    id: `PLAN-${i + 1}`, title: String(it.title || `计划项 ${i + 1}`),
-    node: Math.min(9, Math.max(0, Number(it.node ?? 2))) as P9Bid['currentNode'],
-    assigneeRole: String(it.assigneeRole || 'PM'), assigneeId: roleMap(bid)[String(it.assigneeRole || 'PM')] ?? null,
-    start: draft.items[i]?.start ?? draft.items[0]?.start ?? bid.deadlineAt.slice(0, 10),
-    end: draft.items[i]?.end ?? bid.deadlineAt.slice(0, 10),
-    durationDays: Number(it.durationDays ?? 2), dependsOn: i > 0 ? [`PLAN-${i}`] : [],
-  }));
-  draft.source = 'model';
-  return draft;
+  return { ...buildPlanDraft(bid.deadlineAt, roleMap(bid), settingsForBid(bid)), source: 'standard-milestones' };
 }
 
 export type DecomposedItem = { title: string; category: string; sourceClause: string; node: number; role: string };

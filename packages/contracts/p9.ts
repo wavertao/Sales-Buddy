@@ -1,3 +1,4 @@
+import type { MilestoneSettings } from './tender-milestones.ts';
 import { z } from 'zod';
 
 /**
@@ -56,6 +57,7 @@ export type StrategyVersion = {
   createdAt: string; createdBy: string;
 };
 export type Strategy = StrategySection & {
+  text?: string;
   aiDirection?: { main: string; avoid: string; posture: string };
   status: 'draft' | 'saved' | 'archived'; updatedAt: string;
 };
@@ -69,7 +71,7 @@ export type P9Bid = {
   id: string; type: 'bid'; number: string; customerId: string; opportunityId: string | null;
   customerName: string; projectName: string; name: string;
   status: BidStatus; currentNode: BidNode; ownerId: string; sppTeam: string;
-  pricingTeam: string[]; deadlineAt: string; createdAt: string; updatedAt: string;
+  milestoneSettings?: MilestoneSettings; pricingTeam: string[]; deadlineAt: string; createdAt: string; updatedAt: string;
   atb: AtbSummary; strategy: Strategy; strategyHistory: StrategyVersion[];
   aiPipeline: PipelineState; aiDraft: PlanDraft | null; aiLastError: string | null;
   reviewStatus: 'none' | 'pending' | 'approved' | 'rejected';
@@ -159,6 +161,7 @@ export const BAFO_FIELDS: { key: string; label: string }[] = [
 
 // ---- 请求 schema -------------------------------------------------------------
 export const createBidSchema = z.object({
+  tenderSide: z.enum(['AC','DC']).optional(),
   opportunityId: z.string().min(1).optional(),
   customerId: z.string().min(1).optional(),
   customerName: z.string().max(200).optional(),
@@ -172,6 +175,7 @@ export const createBidSchema = z.object({
   })).max(50).optional(),
 });
 export const strategySchema = z.object({
+  text: z.string().trim().min(1).max(20000).optional(),
   scope: z.string().max(5000).optional(),
   customer: z.string().max(5000).optional(),
   competition: z.string().max(5000).optional(),

@@ -1,4 +1,5 @@
-import type { BidNode, PlanDraft, PlanDraftItem } from '../../../../packages/contracts/p9.ts';
+import { tenderPackages, defaultMilestoneSettings } from '../../../../packages/contracts/tender-milestones.ts';
+import type { PlanDraft, PlanDraftItem } from '../../../../packages/contracts/p9.ts';
 
 /** 倒排计算：以交标截止日为锚点，按工作日（跳过周六日）倒推。 */
 export const dateOnly = (iso: string) => iso.slice(0, 10);
@@ -14,6 +15,7 @@ export function parseDate(s: string): Date {
 /** 从 end（含）往前数 duration 个工作日，返回 start。 */
 export function backWorkingDays(end: string, duration: number): string {
   let d = parseDate(end); let count = 0;
+  while (!isWorkingDay(d)) d.setDate(d.getDate() - 1);
   while (count < duration - 1) { d = new Date(d.getTime() - 86400000); if (isWorkingDay(d)) count++; }
   // 若 end 本身不是工作日，先回退到最近工作日
   while (!isWorkingDay(d)) d = new Date(d.getTime() - 86400000);
@@ -25,34 +27,13 @@ export function prevWorkingDay(date: string): string {
   return fmt(d);
 }
 
-type StageTpl = { title: string; node: BidNode; role: string; days: number };
-const STAGES: StageTpl[] = [
-  { title: '商机判断：ATB 补齐与判断结论', node: 0, role: 'SLS', days: 3 },
-  { title: '投标策略：三段填写与方向确认', node: 1, role: 'SLS', days: 2 },
-  { title: '标书分解：解析与拆解确认', node: 2, role: 'PM', days: 3 },
-  { title: '拆解确认与 BSD 审核', node: 2, role: 'PM', days: 2 },
-  { title: '开工会：分工晾晒与卡点升级', node: 3, role: 'PM', days: 1 },
-  { title: '首轮澄清跟进', node: 4, role: 'SC', days: 2 },
-  { title: '投标文件制作：技术标与商务标', node: 5, role: 'SC', days: 5 },
-  { title: '交标：凭证与保证金齐备', node: 6, role: 'SLS', days: 1 },
-];
-
-/** 生成阶段级计划草稿：最后一项（交标）止于截止日，逐项向前倒排。 */
-export function buildPlanDraft(deadlineAt: string, roleToUser: Record<string, string | null>): PlanDraft {
-  const deadline = dateOnly(deadlineAt);
-  const items: PlanDraftItem[] = [];
-  let end = deadline;
-  for (let i = STAGES.length - 1; i >= 0; i--) {
-    const s = STAGES[i];
-    const start = backWorkingDays(end, s.days);
-    items.unshift({
-      id: `PLAN-${i + 1}`, title: s.title, node: s.node, assigneeRole: s.role,
-      assigneeId: roleToUser[s.role] ?? null, start, end, durationDays: s.days,
-      dependsOn: i > 0 ? [`PLAN-${i}`] : [],
-    });
-    end = prevWorkingDay(start);
-  }
-  return { items, generatedAt: new Date().toISOString(), source: 'ai-plan-draft', deadlineAt };
+export function buildPlanDraft(deadlineAt: string, roleToUser: Record<string, string | null>, settings = defaultMilestoneSettings): PlanDraft {
+  const items: PlanDraftItem[] = tenderPackages(deadlineAt, settings).map(s => ({
+    id: s.planId, title: s.planTitle, node: s.node, start: s.start, end: s.end,
+    durationDays: s.days, assigneeRole: s.role, assigneeId: roleToUser[s.role] ?? null,
+    dependsOn: [],
+  }));
+  return { items, generatedAt: new Date().toISOString(), source: 'standard-milestones', deadlineAt };
 }
 
 /**

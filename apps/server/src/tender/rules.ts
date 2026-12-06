@@ -96,7 +96,8 @@ export function upgrade(rules: StoredRules): TenderRuleSet {
   const { owners, modules, items, ...rest } = rules;
   const checklist = modules && items ? items as ReviewItem[] : upgradeChecklist((items as LegacyItem[]) ?? LEGACY_DEFAULT_ITEMS);
   return {
-    ...rest, modules: modules ?? defaultModules(owners), items: checklist,
+    ...rest, fields: rest.fields.some(f=>f.key==='published') ? rest.fields : [...rest.fields, DEFAULT_RULES.fields.find(f=>f.key==='published')!],
+    modules: modules ?? defaultModules(owners), items: checklist,
     judge: rules.judge ? { ...rules.judge, locked: rules.judge.locked || DEFAULT_LOCKED } : structuredClone(DEFAULT_RULES.judge),
     guards: rules.guards ?? structuredClone(DEFAULT_GUARDS),
   };

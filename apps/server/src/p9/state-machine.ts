@@ -19,19 +19,19 @@ export type NodeGate = {
 export type P9BidLike = {
   currentNode: number; status: string;
   atb?: { filled: number } | null;
-  strategy?: { scope?: string; customer?: string; competition?: string; status?: string } | null;
+  strategy?: { text?: string; scope?: string; customer?: string; competition?: string; status?: string } | null;
   aiPipeline?: string | null; submission?: unknown | null;
   [key: string]: unknown;
 };
 
 const hasStrategy = (b: P9BidLike) =>
-  !!b.strategy && !!b.strategy.scope && !!b.strategy.customer && !!b.strategy.competition;
+  !!b.strategy?.text?.trim() || (!!b.strategy?.scope && !!b.strategy.customer && !!b.strategy.competition);
 const dispatched = (b: P9BidLike) =>
   ['dispatched', 'executing', 'checking', 'review', 'submitted'].includes(String(b.aiPipeline || ''));
 
 export const TRANSITIONS: NodeGate[] = [
   { from: 0, to: 1, gate: 'ATB 已评估（缺口可留待澄清，不阻断）', check: (b) => ({ ok: !!b.atb, reason: b.atb ? '' : 'ATB 尚未评估' }) },
-  { from: 1, to: 2, gate: '策略三段已填写', check: (b) => ({ ok: hasStrategy(b), reason: hasStrategy(b) ? '' : '策略三段（招标范围/对客/竞争）未填满' }) },
+  { from: 1, to: 2, gate: '投标策略已填写', check: (b) => ({ ok: hasStrategy(b), reason: hasStrategy(b) ? '' : '请填写投标策略' }) },
   { from: 2, to: 3, gate: '计划已下发（拆解确认后派发）', check: (b) => ({ ok: dispatched(b), reason: dispatched(b) ? '' : '计划尚未确认下发' }) },
   { from: 3, to: 4, gate: '开工会已召开（会议记录存在即放行，由 service 校验）', check: () => ({ ok: true, reason: '' }) },
   { from: 4, to: 5, gate: '澄清并行不阻塞主链', check: () => ({ ok: true, reason: '' }) },

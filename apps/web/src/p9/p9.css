@@ -337,8 +337,9 @@
 .p9-remain-count small { font-size: 9px; color: var(--text-2); }
 .p9-remain-count small.tone-orange { color: var(--orange); font-weight: 600; }
 .p9-remain-mid { width: 250px; flex: none; display: flex; flex-direction: column; gap: 8px; justify-content: center; }
-.p9-cells { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.p9-cells > div { height: 46px; background: var(--bg); border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.p9-cells { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.p9-cells > div, .p9-cells > button { height: 46px; background: var(--bg); border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.p9-cells > button:hover, .p9-cells > button:focus-visible { color: var(--primary); background: var(--primary-light); }
 .p9-cells b { font-size: 15px; }
 .p9-cells span { font-size: 8.5px; color: var(--text-2); }
 .p9-remain-key { height: 18px; display: flex; justify-content: space-between; font-size: 9.5px; }
@@ -933,3 +934,343 @@ button.m9-round { color: var(--text); }
 .p9-status-card p { margin: 0; font-size: 12.5px; line-height: 1.7; }
 .p9-status-actions { display: flex; gap: 8px; margin-top: 6px; }
 .p9-status-actions:empty { display: none; }
+
+/* 交付驾驶舱与里程碑 */
+.delivery-board { border:0; margin:0; padding:0; min-width:0; display:grid; gap:14px; }
+.delivery-board .p9-card { min-width:0; }
+.delivery-forecast { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:18px; padding:20px 24px; color:#fff; background:#203b55; border-radius:12px; }
+.delivery-forecast span,.delivery-forecast dt { color:#bad2e2; font-size:12px; }
+.delivery-forecast h2 { margin:6px 0; font-size:23px; }
+.delivery-forecast p { margin:0; font-size:13px; color:#e2eef5; }
+.delivery-forecast dl { margin:0; display:grid; grid-template-columns:auto 1fr; gap:7px 12px; }
+.delivery-forecast dd { margin:0; font-weight:600; font-size:13px; }
+.delivery-kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
+.delivery-kpis>div { padding:7px 14px; border-left:2px solid #d7e2ec; }
+.delivery-kpis>div:last-child { border-color:#dc873b; }
+.delivery-kpis strong { display:block; font-size:30px; line-height:1.25; color:#203b55; font-variant-numeric:tabular-nums; }
+.delivery-kpis small,.delivery-step+div small,.delivery-task small { font-size:12px; color:#576a7d; }
+.delivery-board progress { width:100%; height:6px; display:block; accent-color:#2e8882; margin:14px 0 0; }
+.delivery-switch { display:flex; background:#edf2f6; border-radius:7px; padding:2px; }
+.delivery-switch button { border:0; padding:5px 10px; border-radius:5px; background:transparent; color:#52667b; cursor:pointer; }
+.delivery-switch button[aria-pressed=true] { background:white; color:#224e73; box-shadow:0 1px 4px #23384524; }
+.delivery-task summary,.delivery-stage>summary { display:flex; align-items:center; gap:10px; padding:12px 6px; cursor:pointer; list-style:none; }
+.delivery-board summary::-webkit-details-marker { display:none; }
+.delivery-task summary>span:first-of-type,.delivery-stage>summary>div { flex:1; min-width:0; }
+.delivery-task small,.delivery-stage small { display:block; margin-top:4px; }
+.delivery-task summary strong,.delivery-stage strong { font-size:14px; color:#253e53; overflow-wrap:anywhere; }
+.delivery-task + .delivery-task,.delivery-stage { border-top:1px solid #e1e8ee; }
+.delivery-task[open]>summary>svg,.delivery-stage[open]>summary>svg { transform:rotate(90deg); }
+.delivery-detail { padding:10px 16px 14px; margin:0 0 10px 24px; background:#f4f7fa; border-radius:8px; overflow-wrap:anywhere; }
+.delivery-detail dl { display:grid; grid-template-columns:max-content 1fr; gap:7px 14px; font-size:13px; }
+.delivery-detail dt { color:#596a79; }.delivery-detail dd { margin:0; white-space:pre-wrap; }
+.delivery-actions,.delivery-reject { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.delivery-upload { position:relative; cursor:pointer; overflow:hidden; }
+.delivery-upload input { position:absolute; inset:0; opacity:0; cursor:pointer; width:100%; height:100%; }
+.delivery-upload:focus-within { outline:2px solid #305fa2; }
+.delivery-reject { margin-top:10px; }.delivery-reject input { flex:1; padding:8px; }
+.delivery-flow { display:flex; align-items:center; flex-wrap:wrap; gap:7px; padding:6px 0 16px; font-size:12px; color:#586c7d; }
+.delivery-flow span,.delivery-step { background:#edf3f9; color:#2e5373; border-radius:5px; padding:5px 8px; }
+.delivery-flow small { margin-left:auto; }.delivery-step { font-size:14px; font-weight:700; }
+.delivery-stage-body { margin-left:16px; padding-left:14px; border-left:2px solid #dbe6ed; }
+.delivery-empty { margin:4px 0; color:#637384; font-size:13px; }
+.delivery-strategy { display:grid; gap:12px; }.delivery-strategy label { font-weight:600; }
+.delivery-strategy textarea { box-sizing:border-box; width:100%; min-height:190px; resize:vertical; padding:14px; font:inherit; line-height:1.7; border-radius:8px; border:1px solid #b8c9d8; }
+.delivery-strategy textarea:read-only { background:#f6f8fa; }.delivery-strategy .delivery-actions { justify-content:flex-end; }
+@media(max-width:740px){ .delivery-kpis {grid-template-columns:repeat(2,1fr)} .delivery-forecast {padding:16px} .delivery-detail {margin-left:0} }
+
+.milestone-options { display:flex; align-items:center; flex-wrap:wrap; gap:12px 24px; }
+.milestone-options label,.milestone-date { font-weight:600; }
+.milestone-options select,.milestone-date input { padding:5px 9px; border:1px solid #b8c9d8; border-radius:5px; background:#fff; }
+.milestone-options span,.milestone-anchor { color:#526779; }
+.p9-root .milestone-anchor { padding:8px 0 16px; font-size:12px; }
+.milestone-head,.milestone-row>summary { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(88px,.6fr); gap:12px; padding:12px; align-items:center; }
+.milestone-head { background:#edf3f9; border-radius:6px 6px 0 0; color:#294963; }
+.milestone-row>summary>strong { display:flex; align-items:center; gap:6px; }
+.milestone-row[open]>summary>strong>svg { transform:rotate(90deg); }
+.milestone-date { display:block; padding:8px 0; }
+@media(max-width:650px){.milestone-head,.milestone-row>summary {grid-template-columns:1.2fr 1fr .7fr; gap:6px; padding:9px 4px;} }
+
+/* 两份标书共用里程碑，每份交付物单独流转。 */
+.package-overview { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.side-DC { --side-ink:#1e557a; --side-fill:#eef5fa; }
+.side-AC { --side-ink:#22625c; --side-fill:#eef7f4; }
+.package-card { padding:16px; border:1px solid #d7e3e8; border-top:3px solid var(--side-ink); background:var(--side-fill); border-radius:8px; }
+.package-card header { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:6px; }
+.package-card h3 { font-size:17px; font-weight:700; color:var(--side-ink); }
+.package-card header span { font-size:12px; border-radius:4px; padding:2px 7px; }
+.package-card .needs-file { color:#86511f; background:#fff1dc; }.package-card .has-file { color:#1d6452; background:#dcefe6; }
+.package-card p { color:#43586a; margin:8px 0 12px; }
+.package-card label { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.package-card input { padding:4px 6px; background:#fff; border:1px solid #b6c8d2; border-radius:4px; }
+.package-card small,.milestone-cell small { color:#556c79; font-size:12px; }
+.dual-head,.milestone-progress-row { display:grid; grid-template-columns:minmax(0,1fr) repeat(2,minmax(0,1.15fr)); align-items:center; gap:14px; padding:12px; }
+.dual-head { margin-top:14px; background:#eaf0f5; color:#29495f; border-radius:5px; }
+.dual-milestone { border-bottom:1px solid #dee6ec; }
+.file-heading { display:flex; align-items:center; gap:7px; }
+.delivery-task[open]>summary>.file-heading>svg { transform:rotate(90deg); }
+.milestone-cell small { display:block; margin-top:3px; }
+.package-lane { min-width:0; background:#fafcfd; border:1px solid #dce5eb; border-radius:7px; padding:10px 12px; }
+.package-lane h4 { color:var(--side-ink); margin:0; font-size:12px; }
+.delivery-task>summary.file-summary { display:grid; gap:4px; padding:10px 4px; }
+.file-summary>.file-heading { min-width:0; }
+.delivery-task .file-progress { display:grid; gap:6px; margin-top:4px; }
+.file-steps { display:flex; flex-wrap:wrap; gap:4px 0; }
+.file-step { display:inline-flex; align-items:center; gap:4px; font-size:12px; color:#677984; }
+.file-step+.file-step::before { content:''; display:inline-block; width:clamp(5px,1vw,18px); height:1px; background:#b9c8d0; margin:0 4px; }
+.file-step i { display:inline-grid; place-items:center; border-radius:50%; width:15px; height:15px; background:#e2e8eb; font:normal 9px system-ui; }
+/* 进度筛选与交付流程共用状态配色。 */
+.p9-root [data-status="待上传"] { --status-ink:#20568c; --status-fill:#e4f0ff; --status-border:#afcdef; }
+.p9-root [data-status="待审核"] { --status-ink:#804b08; --status-fill:#fff0cc; --status-border:#e9c67a; }
+.p9-root [data-status="审核驳回"] { --status-ink:#a02d38; --status-fill:#ffe7e9; --status-border:#e9b1b6; }
+.p9-root [data-status="已完成"] { --status-ink:#17633c; --status-fill:#dcf4e3; --status-border:#9ed6b2; }
+.p9-root [data-status="已归档"] { --status-ink:#60418b; --status-fill:#f0e8fb; --status-border:#cfb9e7; }
+.file-step[data-status],.file-outcome { color:var(--status-ink); }
+.file-step[data-status] i { background:var(--status-fill); color:var(--status-ink); }
+.step-current,.step-rejected { font-weight:700; }
+.file-step.step-current i,.file-step.step-rejected i { background:var(--status-ink); color:white; }
+.delivery-task small.step-alert { color:#a02d38; }
+@media(max-width:780px){ .package-overview {gap:6px} .package-card {padding:10px} .dual-head,.milestone-progress-row {gap:6px;padding:10px 3px} }
+
+.package-card label+label { margin-top:6px; }
+
+.stage-filters { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+.stage-filters button {
+  padding:3px 8px; border-radius:6px; font-size:12px; text-align:left;
+  color:var(--status-ink); background:var(--status-fill); border:1px solid var(--status-border);
+}
+.stage-filters button[data-status="全部"] { --status-ink:#445565; --status-fill:#f4f6f8; --status-border:#cdd5dc; font-weight:700; }
+.stage-filters button:hover { border-color:var(--status-ink); }
+.stage-filters button[aria-expanded="true"] { background:var(--status-ink); border-color:var(--status-ink); color:white; }
+.stage-filters button:focus-visible { outline:2px solid var(--status-ink); outline-offset:2px; }
+.filtered-lane { margin:0 12px 12px; border-left:3px solid var(--side-ink); }
+.filtered-lane header { display:flex; align-items:center; justify-content:space-between; }
+.filtered-lane header button { padding:4px 8px; color:var(--side-ink); }
+
+.delivery-evidence { margin:12px 0; display:grid; gap:10px; }
+.delivery-evidence.is-compare { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.source-pane { min-width:0; background:#fff; border:1px solid #d5e1e7; border-radius:8px; padding:12px; }
+.source-pane h5 { margin:0 0 8px; font-size:13px; color:#254f65; }
+.source-pane>strong,.source-pane>small { display:block; overflow-wrap:anywhere; }
+.source-pane>small { color:#536977; margin-top:3px; }
+.source-pane blockquote { margin:10px 0; padding:7px 10px; background:#fff6d9; border-left:3px solid #c38e29; white-space:pre-wrap; }
+.source-pane a,.source-bind button { color:#235f87; text-decoration:underline; }
+.source-pane select { max-width:100%; display:block; background:#eff5f7; margin:5px 0; padding:5px; }
+.source-bind { margin-top:10px; }.source-bind button+button {margin-left:10px;}
+.source-pane pre { max-height:300px; overflow:auto; font:inherit; line-height:1.65; padding:10px; background:#f5f8fa; white-space:pre-wrap; overflow-wrap:anywhere; }
+.source-pane iframe { height:320px; width:100%; border:0; }.source-pane img { max-width:100%; max-height:320px; }
+.source-links { display:flex; gap:10px; flex-wrap:wrap; margin-top:6px; }
+@media(max-width:800px){.delivery-evidence.is-compare { grid-template-columns:1fr; }}
+
+/* 交付物与文件目录共用归档位置。 */
+.p9-root .delivery-folder-link {
+  display:flex; align-items:center; gap:8px; justify-self:start; max-width:100%;
+  margin:6px 0 0; padding:7px 10px; border:1px solid var(--border); border-radius:6px;
+  color:var(--primary); background:var(--card); text-align:left; font-size:12px;
+}
+.delivery-folder-link:hover { background:var(--primary-light); border-color:var(--primary); }
+.delivery-folder-link span { overflow-wrap:anywhere; }
+.delivery-folder-link b { font-weight:600; white-space:nowrap; }
+.delivery-folder-link svg { flex:none; }
+.p9-files .p9-tr.is-selected { background:var(--primary-light); box-shadow:inset 3px 0 var(--primary); }
+
+/* 投标驾驶舱 */
+.tender-cockpit {
+  --cp-ink:#172744; --cp-secondary:#506179; --cp-muted:#65748a; --cp-line:#e1e6ed;
+  display:grid; gap:16px; color:var(--cp-ink); font-variant-numeric:tabular-nums;
+  container-type:inline-size; container-name:cockpit;
+}
+.cockpit-forecast {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.12fr); align-items:center; gap:34px;
+  padding:26px 30px; border-radius:16px; background:linear-gradient(110deg,#162642 0%,#1b3150 56%,#223e5c 100%);
+  color:white; box-shadow:0 3px 9px #182c4512;
+}
+.cockpit-verdict { min-width:0; }
+.cockpit-overline { display:flex; align-items:center; gap:8px; color:#c3dbf0; font-size:12px; font-weight:650; }
+.cockpit-overline svg { color:#94ddcd; }
+.cockpit-asof { padding-left:10px; margin-left:2px; border-left:1px solid #52647a; color:#adc1d4; font-size:11px; font-weight:450; }
+.cockpit-verdict h2 { margin:12px 0 6px; font-size:clamp(23px,3cqi,34px); letter-spacing:-.03em; line-height:1.3; font-weight:700; color:#fff; }
+.cockpit-verdict p { font-size:12px; line-height:1.65; color:#c0cee0; }
+.cockpit-phase { display:flex; align-items:center; gap:7px; margin-top:17px; font-size:12px; color:#b6c9dd; }
+.cockpit-phase svg { color:#83caba; }
+.cockpit-phase strong { color:#fff; font-weight:600; }
+.cockpit-capacity { min-width:0; border-left:1px solid #ffffff29; padding:1px 0 2px 30px; }
+.cockpit-capacity header,.cockpit-lane-label,.cockpit-panel>header,.cockpit-panel h3,.cockpit-plan-link { display:flex; align-items:center; }
+.cockpit-capacity header,.cockpit-panel>header { justify-content:space-between; gap:10px; }
+.cockpit-capacity h3 { color:#e7eff8; font-size:13px; font-weight:600; }
+.cockpit-capacity header>span { font-size:10px; color:#b9cada; display:flex; align-items:center; gap:6px; }
+.cockpit-capacity header i { height:10px; border-left:2px solid #f7faff; }
+.cockpit-capacity header b { width:12px; height:6px; margin-left:5px; border-radius:2px; background:repeating-linear-gradient(110deg,#efaf85 0 3px,#cc906f 3px 5px); }
+.cockpit-lane { margin-top:14px; }
+.cockpit-lane-label { gap:7px; font-size:11px; color:#bfd0df; }
+.cockpit-lane-label b { color:#fff; font-size:13px; font-weight:650; }
+.cockpit-lane-label time { color:#b5c6d7; font-size:10px; }
+.cockpit-lane-label>span { margin-left:auto; }
+.cockpit-lane-label strong { color:#fff; font-size:12px; font-weight:650; }
+.cockpit-lane-label em { font-style:normal; padding:0 1px; color:#8499ad; }
+.cockpit-capacity-track { position:relative; height:6px; margin:7px 0 2px; background:#ffffff1e; border-radius:4px; }
+.cockpit-capacity-track>div { position:absolute; top:0; bottom:0; }
+.cockpit-capacity-used { left:0; background:#88d6c2; border-radius:3px; }
+.cockpit-capacity-over { border-radius:0 3px 3px 0; background:repeating-linear-gradient(110deg,#efaf85 0 3px,#cc906f 3px 5px); }
+.cockpit-capacity-track i { position:absolute; top:-2px; bottom:-2px; border-left:2px solid white; transform:translateX(-1px); }
+.cockpit-panel { min-width:0; background:#fff; border:1px solid var(--cp-line); border-radius:14px; box-shadow:0 2px 6px #1a2d4811; }
+.cockpit-panel>header { padding:17px 21px 0; }
+.cockpit-panel h3 { font-size:16px; font-weight:650; gap:8px; color:var(--cp-ink); letter-spacing:-.015em; }
+.cockpit-scope { display:flex; gap:2px; border-radius:7px; padding:3px; background:#eff2f6; }
+.cockpit-scope button { border-radius:5px; padding:4px 10px; font-size:12px; color:#5b6a80; }
+.cockpit-scope button[aria-pressed=true] { background:#fff; color:#203856; font-weight:650; box-shadow:0 1px 4px #16274225; }
+.cockpit-metrics { display:grid; grid-template-columns:1.15fr repeat(4,1fr); align-items:center; padding:13px 20px 19px; }
+.cockpit-completion { display:flex; align-items:center; gap:10px; color:var(--cp-secondary); font-size:12px; }
+.cockpit-ring { display:grid; place-items:center; width:54px; height:54px; border-radius:50%; flex:none; background:conic-gradient(#167b6b var(--complete),#e6eeec 0); }
+.cockpit-ring>span { width:44px; height:44px; border-radius:50%; background:#fff; display:flex; justify-content:center; align-items:baseline; padding-top:11px; color:#175c55; font-size:17px; line-height:20px; font-weight:700; }
+.cockpit-ring small { font-size:10px; font-weight:600; margin-left:1px; }
+.cockpit-metric { padding:0 16%; border-left:1px solid var(--cp-line); }
+.cockpit-metric>span { display:flex; align-items:center; gap:6px; white-space:nowrap; color:var(--cp-secondary); font-size:12px; }
+.cockpit-metric svg { flex:none; color:#667992; }
+.cockpit-metric strong { display:block; margin:4px 0 0; color:var(--cp-ink); font-size:32px; line-height:1.05; font-weight:650; letter-spacing:-.04em; }
+.cockpit-metric.tone-green svg { color:#187868; }
+.cockpit-metric.tone-blue svg { color:#4165a4; }
+.cockpit-metric.tone-amber svg,.cockpit-metric.tone-amber strong { color:#a35720; }
+.cockpit-workspace { display:grid; grid-template-columns:minmax(0,2.45fr) minmax(208px,1fr); gap:16px; align-items:start; }
+.cockpit-queue-scope { font-size:11px; color:var(--cp-muted); }
+.cockpit-queues { display:flex; gap:17px; padding:0 21px; margin-top:11px; border-bottom:1px solid var(--cp-line); }
+.cockpit-queues button { position:relative; min-height:34px; display:flex; align-items:center; gap:6px; color:var(--cp-muted); font-size:12px; }
+.cockpit-queues button>span { padding:0 5px; border-radius:4px; line-height:16px; font-size:10px; color:#687587; background:#f1f3f6; }
+.cockpit-queues button[aria-pressed=true] { color:#244f79; font-weight:650; }
+.cockpit-queues button[aria-pressed=true]::after { content:''; position:absolute; bottom:-1px; right:0; left:0; background:#316f91; height:2px; }
+.cockpit-queues button[aria-pressed=true]>span { color:#315e79; background:#e7f0f5; }
+.cockpit-task-list { padding:0 13px 3px; }
+.cockpit-task-list .delivery-task+.delivery-task { border-color:#e9edf2; }
+.cockpit-task-list .delivery-task>.cockpit-task-summary {
+  display:grid; grid-template-columns:30px minmax(0,1fr) minmax(49px,max-content) minmax(66px,max-content) 12px;
+  gap:10px; align-items:center; min-height:60px; padding:8px; border-radius:7px;
+}
+.cockpit-task-summary:hover,.cockpit-task-list .delivery-task[open]>.cockpit-task-summary { background:#f4f7fa; }
+.cockpit-task-summary .cockpit-side { width:29px; height:29px; display:grid; place-items:center; border-radius:7px; color:#315e87; background:#e8f1f8; font-size:10px; font-weight:700; letter-spacing:.03em; }
+.cockpit-task-summary .side-AC { color:#685095; background:#f1ecf7; }
+.cockpit-task-summary .cockpit-task-name { min-width:0; }
+.cockpit-task-summary .cockpit-task-name strong { color:var(--cp-ink); font-size:13px; line-height:1.4; font-weight:600; }
+.cockpit-task-summary .cockpit-task-name small { color:var(--cp-muted); margin:2px 0 0; font-size:10.5px; }
+.cockpit-task-name i,.cockpit-upcoming li p span { font-style:normal; margin:0 5px; }
+.cockpit-task-status { justify-self:start; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; font-size:11px; color:var(--status-ink); }
+.cockpit-task-status i { width:6px; height:6px; flex:none; border-radius:50%; background:currentColor; }
+.cockpit-task-due { text-align:right; font-size:11px; color:var(--cp-muted); }
+.cockpit-task-due.has-risk { color:#a14b2b; }
+.cockpit-open-icon { color:#8190a3; transform:rotate(-90deg); }
+.cockpit-task-list details[open] .cockpit-open-icon { transform:rotate(0); }
+.cockpit-task-list .delivery-detail { margin:3px 0 10px; border:1px solid #e5eaf0; background:#f9fafc; }
+.cockpit-task-list .delivery-detail dl { margin-block:12px; }
+.cockpit-upcoming header h3 svg { color:#50728a; }
+.cockpit-plan-link { color:#476c8a; gap:3px; font-size:11px; white-space:nowrap; }
+.cockpit-plan-link:hover { text-decoration:underline; }
+.cockpit-upcoming ol { list-style:none; padding:3px 20px 9px; margin:8px 0 0; }
+.cockpit-upcoming li { display:flex; align-items:center; gap:12px; position:relative; min-height:60px; }
+.cockpit-upcoming li+li { border-top:1px solid #edf0f3; }
+.cockpit-calendar { display:flex; flex-direction:column; align-items:center; justify-content:center; min-width:34px; height:38px; color:#4c647b; background:#f1f5f8; border-radius:6px; }
+.cockpit-calendar strong { font-size:16px; line-height:18px; font-weight:650; }
+.cockpit-calendar small { font-size:9px; line-height:12px; }
+.cockpit-upcoming li:first-child .cockpit-calendar { background:#e4efef; color:#247168; }
+.cockpit-upcoming li h4 { font-size:12px; color:var(--cp-ink); font-weight:600; }
+.cockpit-upcoming li p { margin-top:3px; font-size:11px; color:var(--cp-muted); }
+.cockpit-empty { padding:24px 14px; display:flex; align-items:center; justify-content:center; gap:8px; color:var(--cp-muted); font-size:12px; }
+@container cockpit (max-width:880px) {
+  .cockpit-forecast { padding:21px; gap:20px; }
+  .cockpit-capacity { padding-left:20px; }
+  .cockpit-workspace { grid-template-columns:minmax(0,1fr) 205px; gap:12px; }
+  .cockpit-upcoming>header,.cockpit-queue>header { padding-inline:15px; }
+  .cockpit-metric { padding:0 12%; }
+  .cockpit-task-list .delivery-task>.cockpit-task-summary { gap:7px; }
+}
+@container cockpit (max-width:730px) {
+  .cockpit-workspace { grid-template-columns:1fr; }
+  .cockpit-upcoming ol { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+  .cockpit-upcoming li+li { border-top:0; }
+  .cockpit-metric { padding:0 10%; }
+  .cockpit-completion { flex-direction:column; gap:2px; }
+}
+@container cockpit (max-width:540px) {
+  .cockpit-forecast { grid-template-columns:1fr; gap:17px; padding:19px; }
+  .cockpit-capacity { border-left:0; border-top:1px solid #ffffff29; padding:14px 0 0; }
+  .cockpit-verdict h2 { font-size:25px; }
+  .cockpit-phase { margin-top:10px; }
+  .cockpit-panel>header { padding:13px 13px 0; }
+  .cockpit-queues { padding-inline:13px; gap:13px; }
+  .cockpit-metrics { grid-template-columns:repeat(4,minmax(0,1fr)); padding:9px 10px 15px; }
+  .cockpit-completion { grid-column:1/-1; flex-direction:row; justify-content:flex-start; padding:0 4px 9px; margin-bottom:9px; border-bottom:1px solid var(--cp-line); gap:8px; }
+  .cockpit-ring { width:32px; height:32px; }.cockpit-ring>span { width:26px; height:26px; font-size:11px; line-height:26px; padding:0; }.cockpit-ring small {font-size:7px;}
+  .cockpit-metric { padding:0 5px; }.cockpit-completion+.cockpit-metric { border-left:0; }
+  .cockpit-metric>span {font-size:11px;gap:3px;}.cockpit-metric svg {width:11px;}.cockpit-metric strong {font-size:25px;}
+  .cockpit-task-list {padding:0 6px;}
+  .cockpit-task-list .delivery-task>.cockpit-task-summary { grid-template-columns:26px minmax(0,1fr) max-content 10px; gap:3px 6px; }
+  .cockpit-task-summary .cockpit-side { grid-row:span 2; width:24px; height:24px; }
+  .cockpit-task-name {grid-row:span 2;}.cockpit-task-status {grid-column:3;}.cockpit-task-due {grid-column:3; grid-row:2;max-width:78px;}
+  .cockpit-open-icon {grid-column:4;grid-row:1 / 3;}
+  .cockpit-upcoming ol { display:block; }
+}
+
+/* 单标侧计划 */
+.bid-plan-settings {display:grid;grid-template-columns:1fr 1.4fr 1.2fr;gap:18px;padding:16px;margin:2px 0 16px;border:1px solid #dce5ed;border-radius:10px;background:#f6f8fb}
+.bid-plan-settings>div {min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:5px}
+.bid-plan-settings label,.single-plan-head {color:#54687d;font-size:12px;font-weight:600}
+.bid-plan-settings input,.bid-plan-settings select,.plan-side-value {box-sizing:border-box;padding:5px 9px;min-height:33px;border:1px solid #cdd8e1;border-radius:5px;background:white;color:#172d42;font:inherit}
+.plan-side-value {display:flex;align-items:center;font-weight:700}
+.bid-plan-settings small {color:#5c7084;overflow-wrap:anywhere}
+.single-plan-head,.single-plan-row {display:grid;grid-template-columns:minmax(112px,1fr) minmax(112px,1.15fr) minmax(0,2fr);gap:12px;align-items:center;padding:11px 14px}
+.single-plan-head {background:#f4f7fa;border-radius:6px}
+.single-plan-row .milestone-cell {min-width:0;padding:0;border:0}.plan-window time {white-space:nowrap}.plan-read-link {color:#355c98!important;text-decoration:underline}
+.plan-window {font-size:12px;font-variant-numeric:tabular-nums;color:#41596e}
+.plan-unselected,.plan-date-note {padding:16px 12px;color:#52687c}
+.plan-date-note {background:#fff6e4;border-radius:6px}
+@media(max-width:700px){.bid-plan-settings {grid-template-columns:1fr;gap:10px}.single-plan-head,.single-plan-row {grid-template-columns:minmax(0,.95fr) minmax(78px,1fr) minmax(0,1.3fr);padding:9px;gap:8px}.single-plan-row .stage-filters {flex-wrap:wrap}}
+
+.publication-inputs {display:flex;gap:5px;flex-wrap:wrap}.publication-inputs input[type=date] {flex:2 1 115px}.publication-inputs input[type=time] {flex:1 1 76px}
+
+.breakdown-board { display:block; }
+.inline-delivery > header { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:12px 16px; }
+.inline-delivery .delivery-detail { margin:0 12px 12px; }
+.breakdown-settings { margin:8px 0; font-size:12px; color:var(--text-2); }
+.breakdown-settings > summary { cursor:pointer; }
+.breakdown-state { white-space:nowrap; font-size:11px; border-radius:4px; padding:2px 4px; color:#41546d; background:#eff3f7; }
+.breakdown-state[data-status="待审核"] {color:#865209;background:#fff2d4}
+.breakdown-state[data-status="审核驳回"] {color:#ac3236;background:#ffe8e7}
+.breakdown-state[data-status="已完成"] {color:#206c48;background:#e6f5ec}
+.breakdown-state[data-status="已归档"] {color:#3f51a0;background:#eaf0ff}
+.milestone-schedule .schedule-toggle {border:0;font:inherit;font-weight:600;color:var(--text);gap:6px;text-align:left;cursor:pointer}
+.milestone-schedule .schedule-child .p9-gl > div {padding:7px 8px 7px 26px;align-items:flex-start;flex-direction:column;justify-content:center}
+.milestone-schedule .schedule-child small {color:var(--text-2)}
+.cockpit-task-list .delivery-task>.cockpit-task-summary {grid-template-columns:minmax(0,1fr) max-content max-content 12px}
+@container cockpit (max-width:520px) {
+.cockpit-task-list .delivery-task>.cockpit-task-summary {grid-template-columns:minmax(0,1fr) max-content 12px}
+.cockpit-task-summary .cockpit-task-status,.cockpit-task-summary .cockpit-task-due {grid-column:2}
+.cockpit-task-summary .cockpit-open-icon {grid-column:3}
+}
+
+.tb-workline { position:relative; }
+.tb-workline > .tb-wi, .tb-workline > .tb-list-wi { width:100%; }
+.tb-workline:has(> .todo-state-link) > .tb-list-wi { padding-right:72px; }
+.tb-workline > .todo-state-link { position:absolute; right:12px; top:50%; transform:translateY(-50%); }
+.todo-state-link { cursor:pointer; border:1px solid currentColor; padding:3px 8px; }
+.todo-state-link[data-status="待处理"] { background:#eef4ff; color:#335fac; }
+.tb-work-requirement { padding:10px 16px; margin:0; }
+.p9-todo-detail .inline-delivery > header > strong { display:none; }
+
+.p9-todo-title .todo-requirement { display:block; font-size:10px; color:var(--text-2); font-weight:400; overflow:hidden; text-overflow:ellipsis; margin:2px 0; }
+
+.p9-root .p9-workflow-status {
+  display:inline-flex; align-items:center; justify-content:center; white-space:nowrap;
+  padding:3px 8px; border:1px solid var(--status-border,#c3cedb); border-radius:5px;
+  color:var(--status-ink,#405267); background:var(--status-fill,#f0f4f7);
+  font-size:11px; font-weight:600; line-height:1.45;
+}
+.p9-root button.p9-workflow-status { cursor:pointer; }
+.p9-root button.p9-workflow-status:hover { border-color:currentColor; }
+.p9-root button.p9-workflow-status:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+.p9-workflow-status:is([data-status="待答复"],[data-status="部分完成"]) { --status-ink:#804b08; --status-fill:#fff0cc; --status-border:#e9c67a; }
+.p9-workflow-status[data-status="已答复"] { --status-ink:#17633c; --status-fill:#dcf4e3; --status-border:#9ed6b2; }
+.p9-workflow-status[data-status="需延期"] { --status-ink:#a02d38; --status-fill:#ffe7e9; --status-border:#e9b1b6; }
+.p9-workflow-status[data-status="进行中"] { --status-ink:#20568c; --status-fill:#e4f0ff; --status-border:#afcdef; }
+
+.p9-todo-detail .delivery-actions [data-status] > .p9-btn,
+.p9-todo-detail .delivery-actions .delivery-upload,
+.p9-todo-detail .delivery-reject [data-status] > .p9-btn {
+  background:var(--status-fill); color:var(--status-ink); border:1px solid var(--status-border);
+}

@@ -12,6 +12,7 @@ import "./tender-breakdown.css";
 export type WorkItem = {
   id: string; title: string; category: string; sourceClause: string; assigneeRole: string; reviewerRole?: string; end: string; status: string;
   requirementIds?: string[]; requirementCount?: number; mandatoryCount?: number; riskCount?: number; reviewCount?: number;
+  openTodo?: () => void; side?: string; stage?: string;
   amended?: boolean; deliverable?: string; grouping?: 'model' | 'fallback'; tenderKey?: string;
 };
 export type BreakdownMode = 'list' | 'split';
@@ -28,6 +29,11 @@ const where = (it: DecompItem) => `${it.fileName.replace(/\.[^.]+$/, '').slice(0
 const Th = ({ label, hint, w }: { label: string; hint: string; w?: number }) => (
   <div className="tb-th" style={w ? { width: w, flex: 'none' } : undefined}><b>{label}</b><small>{hint}</small></div>
 );
+
+function TodoLink({work}: {work: WorkItem}) {
+  return <button type="button" className="breakdown-state todo-state-link" data-status={work.status} onClick={work.openTodo}
+    aria-label={work.title+'，'+work.status}>{work.status}</button>;
+}
 
 function Dot({ label }: { label: string }) {
   return <span className="tb-dot"><i />{label}</span>;
@@ -146,12 +152,14 @@ export function ClauseDetail({ it, workItems, current, onReview, onDone, layout 
   );
 }
 
-export function TenderBreakdown(props: { result: TenderParseResult; items: WorkItem[]; onReview?: ReviewFn; excludedCount: number; onAddWord?: AddWordFn }) {
+type BreakdownResult = Pick<TenderParseResult, 'items'|'reviewItems'> & { stats: { risks: { high: number } } };
+
+export function TenderBreakdown(props: { result: BreakdownResult; items: WorkItem[]; onReview?: ReviewFn; excludedCount: number; onAddWord?: AddWordFn }) {
   ITEM_NAMES = new Map((props.result.reviewItems || []).map((i) => [i.id, i.name]));
   return <AddWord.Provider value={props.onAddWord}><Breakdown {...props} /></AddWord.Provider>;
 }
 function Breakdown({ result, items, onReview, excludedCount }: {
-  result: TenderParseResult; items: WorkItem[]; onReview?: ReviewFn; excludedCount: number;
+  result: BreakdownResult; items: WorkItem[]; onReview?: ReviewFn; excludedCount: number;
 }) {
   const [mode, setMode] = useState<BreakdownMode>(() => (localStorage.getItem('tb-mode') === 'split' ? 'split' : 'list'));
   const [cat, setCat] = useState<string>('all');
@@ -159,6 +167,7 @@ function Breakdown({ result, items, onReview, excludedCount }: {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [openReq, setOpenReq] = useState<string | null>(null);
+  const [activeWork, setActiveWork] = useState<string | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   useEffect(() => { try { localStorage.setItem('tb-mode', mode); } catch { /* 存不了就算了 */ } }, [mode]);
 
@@ -167,11 +176,12 @@ function Breakdown({ result, items, onReview, excludedCount }: {
   const pass = (it: DecompItem, w: WorkItem) => (!flags.review || it.needsReview) && (!flags.strong || strong(it.strength)) && (!flags.risk || it.risks.length > 0)
     && (!q || (w.title + it.text + (it.summary || '') + it.title).toLowerCase().includes(q.toLowerCase()));
   const filtering = flags.review || flags.strong || flags.risk || !!q;
-  const groups = useMemo(() => TENDER_CATEGORIES.map((c) => ({
+  const categories = useMemo(() => [...TENDER_CATEGORIES, ...[...new Set(items.map(w => w.category))].filter(label => !TENDER_CATEGORIES.some(c => c.label === label)).map(label => ({key:label,label}))], [items]);
+  const groups = useMemo(() => categories.map((c) => ({
     label: c.label,
     rows: items.filter((w) => w.category === c.label && (cat === 'all' || cat === c.label)).sort((a, b) => tailOf(a) - tailOf(b)).map((w) => ({ w, reqs: (w.requirementIds || []).map((id) => byId.get(id)).filter((x): x is DecompItem => !!x).filter((it) => pass(it, w)) }))
-      .filter((r) => !filtering || r.reqs.length),
-  })).filter((g) => g.rows.length), [items, byId, cat, flags, q]);
+      .filter((r) => !filtering || r.reqs.length || (r.w.openTodo && !flags.strong && !flags.risk && !flags.review && [r.w.title,r.w.deliverable,r.w.sourceClause,r.w.assigneeRole,r.w.status].join(' ').toLowerCase().includes(q.toLowerCase()))),
+  })).filter((g) => g.rows.length), [items, byId, cat, flags, q, categories]);
   const visible = groups.flatMap((g) => g.rows.flatMap((r) => r.reqs));
   const all = result.items;
   const counts = { review: all.filter((i) => i.needsReview).length, strong: all.filter((i) => strong(i.strength)).length, risk: all.filter((i) => i.risks.length).length };
@@ -184,7 +194,7 @@ function Breakdown({ result, items, onReview, excludedCount }: {
     setSel((after.find((v) => v.needsReview) || after[0])?.id || null);
   };
   const toggle = (id: string) => setOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const isOpen = (id: string) => filtering || open.has(id);
+  const isOpen = (id: string) => open.has(id) || (filtering && !items.find(w => w.id===id)?.openTodo);
 
   const toolbar = (
     <>
@@ -196,7 +206,7 @@ function Breakdown({ result, items, onReview, excludedCount }: {
         <span className="tb-vr" />
         <div className="tb-cats">
           <button type="button" className={cat === 'all' ? 'on' : ''} onClick={() => setCat('all')}>全部 <span>{items.length}</span></button>
-          {TENDER_CATEGORIES.map((c) => { const n = items.filter((w) => w.category === c.label).length; return n ? <button type="button" key={c.key} className={cat === c.label ? 'on' : ''} onClick={() => setCat(c.label)}>{c.label} <span>{n}</span></button> : null; })}
+          {categories.map((c) => { const n = items.filter((w) => w.category === c.label).length; return n ? <button type="button" key={c.key} className={cat === c.label ? 'on' : ''} onClick={() => setCat(c.label)}>{c.label} <span>{n}</span></button> : null; })}
         </div>
         <span className="tb-grow" />
         <span className="tb-filter-label"><ListFilter size={12} />筛选</span>
@@ -232,18 +242,19 @@ function Breakdown({ result, items, onReview, excludedCount }: {
               <div className="tb-group"><b>{g.label}</b><span>{g.rows.length} 个工作项 · {g.rows.reduce((n, r) => n + r.reqs.length, 0)} 条要求</span></div>
               {g.rows.map(({ w, reqs }) => (
                 <React.Fragment key={w.id}>
-                  <button type="button" className="tb-tr tb-wi" onClick={() => toggle(w.id)}>
+                  <div className="tb-workline" data-task-row={w.id}><button type="button" className="tb-tr tb-wi" aria-expanded={isOpen(w.id)} onClick={() => toggle(w.id)}>
                     <span className="tb-chev">{isOpen(w.id) ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
-                    <span className="tb-td tb-wi-main"><b>{w.title}{w.amended && <em className="tb-tag">含修订</em>}</b><small>{w.deliverable ? `交付：${w.deliverable}` : w.sourceClause}</small></span>
-                    <span className="tb-td" style={{ width: 110 }}>{w.requirementCount} 条 · 强制 {w.mandatoryCount}</span>
+                    <span className="tb-td tb-wi-main"><b>{w.title}{w.amended && <em className="tb-tag">含修订</em>}</b><small>{w.side && w.side+' 侧 · '+w.stage+' · '}{w.deliverable ? `交付：${w.deliverable}` : w.sourceClause}</small></span>
+                    <span className="tb-td" style={{ width: 110 }}>{w.requirementCount != null ? w.requirementCount+' 条 · 强制 '+(w.mandatoryCount || 0) : '见交付要求'}</span>
                     <span className="tb-td" style={{ width: 70 }}>{w.reviewCount ? <Dot label={String(w.reviewCount)} /> : <span className="tb-muted">—</span>}</span>
                     <span className="tb-td" style={{ width: 100 }}>{w.assigneeRole}{w.reviewerRole ? ' / ' + w.reviewerRole : ''}</span>
                     <span className="tb-td tb-muted" style={{ width: 64 }}>{w.end?.slice(5)}</span>
-                    <span className="tb-td tb-muted" style={{ width: 64 }}>{STATUS[w.status] || w.status}</span>
-                  </button>
+                    <span className="tb-td tb-muted" style={{ width: 64 }}>{!w.openTodo && (STATUS[w.status] || w.status)}</span>
+                  </button>{w.openTodo && <TodoLink work={w}/>}</div>
                   {isOpen(w.id) && (
                     <div className="tb-sub">
-                      <div className="tb-subtable">
+                      {w.openTodo && <p className="tb-work-requirement">{w.sourceClause}</p>}
+                      {!!reqs.length && <div className="tb-subtable">
                         <div className="tb-tr is-head is-sub">
                           <Th label="编号" hint="要求编号" w={60} />
                           <Th label="要求" hint="要求要点" />
@@ -265,7 +276,7 @@ function Breakdown({ result, items, onReview, excludedCount }: {
                             {openReq === it.id && <ClauseDetail it={it} workItems={items} current={w} onReview={onReview} layout="inline" />}
                           </React.Fragment>
                         ))}
-                      </div>
+                      </div>}
                     </div>
                   )}
                 </React.Fragment>
@@ -278,6 +289,7 @@ function Breakdown({ result, items, onReview, excludedCount }: {
     );
   }
 
+  const active = groups.flatMap(g => g.rows).find(r => r.w.id === activeWork)?.w;
   const cur = selected ? itemOf.get(selected.id) : undefined;
   const pos = selected ? visible.findIndex((v) => v.id === selected.id) : -1;
   return (
@@ -292,12 +304,12 @@ function Breakdown({ result, items, onReview, excludedCount }: {
                 const o = isOpen(w.id) || reqs.some((r) => r.id === selected?.id);
                 return (
                   <React.Fragment key={w.id}>
-                    <button type="button" className="tb-list-wi" onClick={() => toggle(w.id)}>
-                      {o ? <ChevronDown size={13} /> : <ChevronRight size={13} />}<b>{w.title}</b><span>{reqs.length} 条</span>
+                    <div className="tb-workline" data-task-row={w.id}><button type="button" className="tb-list-wi" onClick={() => {toggle(w.id); setActiveWork(w.openTodo ? w.id : null);}}>
+                      {o ? <ChevronDown size={13} /> : <ChevronRight size={13} />}<b>{w.title}</b><span>{w.openTodo ? null : reqs.length+" 条"}</span>
                       <span className="tb-grow" />{!!w.reviewCount && <Dot label={`${w.reviewCount} 待确认`} />}
-                    </button>
+                    </button>{w.openTodo && <TodoLink work={w}/>}</div>
                     {o && reqs.map((it) => (
-                      <button type="button" key={it.id} className={'tb-list-req' + (selected?.id === it.id ? ' on' : '')} onClick={() => setSel(it.id)}>
+                      <button type="button" key={it.id} className={'tb-list-req' + (selected?.id === it.id ? ' on' : '')} onClick={() => {setSel(it.id);setActiveWork(null);}}>
                         <span><b>{it.summary || it.title}</b><small>{it.strength ? STRENGTH_LABEL[it.strength] : '无强度'} · {where(it)}{it.source === 'human' ? ' · 已复核' : ''}</small></span>
                         {it.needsReview && <i className="tb-dot-only" />}
                       </button>
@@ -310,7 +322,7 @@ function Breakdown({ result, items, onReview, excludedCount }: {
           {!groups.length && <div className="tb-empty">没有符合条件的要求</div>}
         </div>
         <div className="tb-panel">
-          {selected ? (
+          {active?.openTodo ? <div className="tb-panel-head" data-task-row={active.id}><h4>{active.title}</h4><p>{active.sourceClause}</p><TodoLink work={active}/></div> : selected ? (
             <>
               <div className="tb-panel-head">
                 <div className="tb-crumb"><span>{CAT_LABEL[selected.category]}  /  {cur?.title || '—'}  /  {selected.id}</span>
@@ -324,7 +336,7 @@ function Breakdown({ result, items, onReview, excludedCount }: {
               </div>
               <ClauseDetail it={selected} workItems={items} current={cur} onReview={onReview} onDone={next} layout="panel" />
             </>
-          ) : <div className="tb-empty">左侧选一条要求</div>}
+          ) : <div className="tb-empty">在左侧选择工作项或要求</div>}
         </div>
       </div>
     </div>

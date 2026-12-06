@@ -1,3 +1,5 @@
+import { ProjectBreakdown, deliveryWorkItems } from './breakdown-deliveries';
+import type { DeliveryEditor } from './delivery';
 // P9.4 标书拆解（接后端）：空态（上传整包 / 选样本）→ 解析中（后台任务真实进度）→ 已解析。
 // 已解析分三个子 Tab：拆标分解表（默认，列表 / 左右两种视图，复核在表内完成）、解析概况、已排除。
 import React, { useEffect, useRef, useState } from 'react';
@@ -20,12 +22,12 @@ const POLL_MS = 1500;
 type Sub = 'breakdown' | 'overview' | 'excluded';
 const token = () => localStorage.getItem('sb-token') || '';
 
-function Empty({ onSample, onUpload }: { onSample: (s: Sample) => void; onUpload: (files: FileList | null) => void }) {
+export function Empty({ onSample, onUpload, listSamples }: { onSample: (s: Sample) => void; onUpload: (files: FileList | null) => void; listSamples?: () => Promise<{ packages: Sample[] }> }) {
   const { api, notify } = useP9();
   const file = useRef<HTMLInputElement>(null);
   const dir = useRef<HTMLInputElement>(null);
   const [samples, setSamples] = useState<Sample[] | null>(null);
-  const openSamples = () => { if (samples) setSamples(null); else void api('/tender/samples').then((r: { packages: Sample[] }) => setSamples(r.packages)).catch(() => notify('样本库读取失败')); };
+  const openSamples = () => { if (samples) setSamples(null); else void (listSamples ? listSamples() : api('/tender/samples')).then((r: { packages: Sample[] }) => setSamples(r.packages)).catch(() => notify('样本库读取失败')); };
   return (
     <div className="p9-docs-empty">
       <span className="p9-empty-ic"><FileUp size={30} /></span>
@@ -87,7 +89,7 @@ function Parsing({ name, progress }: { name: string; progress?: TenderProgress }
   );
 }
 
-export function LiveDocs() {
+export function LiveDocs({ delivery }: {delivery: DeliveryEditor}) {
   const { api, bid, notify, setTab, setPlan, today } = useP9();
   const [data, setData] = useState<Bundle | null>(null);
   const [job, setJob] = useState<TenderJob | null>(null);
@@ -157,7 +159,11 @@ export function LiveDocs() {
   if (uploading) return <Parsing name={uploading} />;
   if (job) return <Parsing name={job.packageName} progress={job.progress} />;
   if (!data) return <div className="p9-docs-empty"><Loader size={16} className="spin" /></div>;
-  if (!data.result) return <Empty onSample={parseSample} onUpload={upload} />;
+  if (!data.result) {
+    const intake = <Empty onSample={parseSample} onUpload={upload}/>;
+    return delivery.board.stages.some(s=>s.tasks.length) ? <ProjectBreakdown editor={delivery} intake={intake}/> : intake;
+  }
+  const workItems = deliveryWorkItems(delivery, data.items);
   const r = data.result;
   const s = r.stats;
   const onReview = data.canReview ? review : undefined;
@@ -182,7 +188,7 @@ export function LiveDocs() {
     <div className="p9-docs-live tb-page">
       <div className="tb-subtabs">
         <nav>
-          {([['breakdown', '拆标分解表', data.items.length], ['overview', '解析概况', null], ['excluded', '已排除', excludedCount]] as [Sub, string, number | null][]).map(([k, l, n]) => (
+          {([['breakdown', '拆标分解表', workItems.length], ['overview', '解析概况', null], ['excluded', '已排除', excludedCount]] as [Sub, string, number | null][]).map(([k, l, n]) => (
             <button type="button" key={k} className={sub === k ? 'on' : ''} onClick={() => setSub(k)}>{l}{n !== null && <span>{n}</span>}</button>
           ))}
         </nav>
@@ -209,7 +215,7 @@ export function LiveDocs() {
         </div>
       )}
       <div className="tb-tabbody">
-        {sub === 'breakdown' && <TenderBreakdown result={r} items={data.items} onReview={onReview} excludedCount={excludedCount} onAddWord={data.canBsd ? addWord : undefined} />}
+        {sub === 'breakdown' && <TenderBreakdown result={r} items={workItems} onReview={onReview} excludedCount={excludedCount} onAddWord={data.canBsd ? addWord : undefined} />}
         {sub === 'overview' && (
           <div className="tb-overview">
             <section className="p9-card">
@@ -234,6 +240,7 @@ export function LiveDocs() {
         )}
         {sub === 'excluded' && <div className="tb-excluded"><ExcludedCard rows={excluded} onReview={onReview} /></div>}
       </div>
+      {delivery.settings}
     </div>
   );
 }
