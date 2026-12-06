@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ArrowUp,ChevronRight,Copy,MessageCircle,Plus,Share2,Sparkles,ThumbsDown,ThumbsUp} from 'lucide-react';
 import type {Any} from './types';
 import {relTime,useQuery} from './shared';
@@ -19,7 +19,7 @@ function useChatSession(ctx: Ctx) {
   const [sending, setSending] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const poll = useRef<any>(null);
-  const bottom = useRef<HTMLDivElement>(null);
+  const messageList = useRef<HTMLDivElement>(null);
   const started = useRef(false);
 
   async function load() {
@@ -46,7 +46,6 @@ function useChatSession(ctx: Ctx) {
     return () => { abort.current?.abort(); clearInterval(poll.current); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ctx.chatId]);
-  useEffect(() => { bottom.current?.scrollIntoView({block: 'end'}); }, [messages, stream]);
 
   async function sendText(text: string) {
     if (!text.trim() || sending || !ctx.chatId) return;
@@ -101,7 +100,7 @@ function useChatSession(ctx: Ctx) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading]);
 
-  return {messages, question, setQuestion, busy, stream, error, title, loading, sending, sendText, bottom};
+  return {messages, question, setQuestion, busy, stream, error, title, loading, sending, sendText, messageList};
 }
 
 export function ChatListPage({ctx}: {ctx: Ctx}) {
@@ -142,6 +141,10 @@ export function ChatListPage({ctx}: {ctx: Ctx}) {
 export function ChatPage({ctx}: {ctx: Ctx}) {
   const mobile = useIsMobile();
   const s = useChatSession(ctx);
+  useLayoutEffect(() => {
+    const list = s.messageList.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [mobile, s.messageList, s.messages, s.stream, s.busy]);
   const quote = ctx.quote?.title || ctx.quote?.name;
   if (!mobile) {
     return <div className="sb-chatmain">
@@ -152,7 +155,7 @@ export function ChatPage({ctx}: {ctx: Ctx}) {
           <button className="sb-icon-btn" aria-label="更多"><ThumbsUp size={17}/></button>
         </span>
       </div>
-      <div className="sb-chatscroll">
+      <div className="sb-chatscroll" ref={s.messageList}>
         <div className="sb-chatcol">
           {s.messages.map((m: Any) => m.role === 'user'
             ? <div className="sb-msguser" key={m.id}><div className="b">{m.content}</div><span className="meta">{new Date().toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit', hour12: false})} · <Copy size={12}/></span></div>
@@ -169,7 +172,6 @@ export function ChatPage({ctx}: {ctx: Ctx}) {
           </div>}
           {s.error && <p className="sb-empty">{s.error}</p>}
           {!s.loading && !s.messages.length && !s.busy && <p className="sb-empty">这次想聊些什么？</p>}
-          <div ref={s.bottom}/>
         </div>
       </div>
       <div className="sb-chatinput">
@@ -184,14 +186,14 @@ export function ChatPage({ctx}: {ctx: Ctx}) {
     </div>;
   }
   return <>
-    <div className="sb-mcontent with-input">
+    <div className="sb-mcontent with-input sb-mobile-chat">
       <MobileHeader ctx={ctx} small title={s.title || '对话'} back="chats"/>
       {quote && <div className="sb-quote">
         <span className="badge"><Sparkles size={14}/></span>
         <span className="qt">来自：{quote}</span>
         <ChevronRight size={12} style={{color: 'var(--sb-text-2)'}}/>
       </div>}
-      <div className="sb-bubbles">
+      <div className="sb-bubbles" ref={s.messageList}>
         {s.messages.map((m: Any) => <ChatBubble key={m.id} message={{role: m.role, content: m.role === 'assistant' ? <AnswerContent content={m.content || m.text || ''}/> : (m.content || '')}}/>)}
         {s.busy && <div className="sb-brow">
           <div className="sb-bubble ai">
@@ -200,7 +202,6 @@ export function ChatPage({ctx}: {ctx: Ctx}) {
         </div>}
         {s.error && <p className="sb-empty">{s.error}</p>}
         {!s.loading && !s.messages.length && !s.busy && <p className="sb-empty">这次想聊些什么？</p>}
-        <div ref={s.bottom}/>
       </div>
     </div>
     <form className="sb-minput" onSubmit={e => { e.preventDefault(); void s.sendText(s.question); }}>

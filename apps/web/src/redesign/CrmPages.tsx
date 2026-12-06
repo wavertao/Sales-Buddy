@@ -1,8 +1,8 @@
-import React,{useMemo,useState} from 'react';
-import {ArrowRight,Building2,Calendar,CalendarDays,Check,ChevronRight,Globe,List,MapPin,Plus,Search,Sparkles,Users,UsersRound,Zap,MessageSquare} from 'lucide-react';
+import React,{useEffect,useMemo,useRef,useState} from 'react';
+import {ArrowRight,ArrowUp,Building2,Calendar,CalendarDays,Check,ChevronLeft,ChevronRight,ChevronsLeft,ChevronsRight,Ellipsis,Globe,List,MapPin,Mic,Plus,Search,Sparkles,SquarePen,Users,UsersRound,Zap,MessageSquare} from 'lucide-react';
 import type {Any} from './types';
 import {avatarColor,dueLabel,initials,relTime,stamp,todayKey,typeLabel,useQuery} from './shared';
-import {CustomerRow,MonthBars,ReportSummary,ReportTable} from './blocks';
+import {CueAvatar,CustomerRow,MonthBars,ReportSummary,ReportTable} from './blocks';
 import {useCueActions,type Ctx} from './context';
 import {MobileHeader} from './chrome';
 
@@ -218,29 +218,81 @@ function MicIcon() {
   return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8E8EA0" strokeWidth="2" strokeLinecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg>;
 }
 
-export function PcCrm({ctx}: {ctx: Ctx}) {
+export function PcCrm({ctx, onNewChat}: {ctx: Ctx; onNewChat: () => void}) {
   const {api} = ctx;
   const tab = ctx.crmTab;
+  const [assistantOpen, setAssistantOpen] = useState(true);
+  const [draft, setDraft] = useState('');
+  const [listening, setListening] = useState(false);
+  const assistantToggle = useRef<HTMLButtonElement>(null);
+  const assistantInput = useRef<HTMLInputElement>(null);
+  const pendingFocus = useRef<'toggle' | 'input' | null>(null);
+  const recognition = useRef<Any>(null);
+
+  useEffect(() => {
+    if (pendingFocus.current === 'toggle') assistantToggle.current?.focus();
+    if (pendingFocus.current === 'input') assistantInput.current?.focus();
+    pendingFocus.current = null;
+  }, [assistantOpen]);
+
+  useEffect(() => () => {
+    if (recognition.current) {
+      recognition.current.onend = recognition.current.onerror = recognition.current.onresult = null;
+      recognition.current.abort();
+    }
+  }, []);
+
+  function toggleAssistant(open: boolean, focus: 'toggle' | 'input' = 'toggle') {
+    pendingFocus.current = focus;
+    setAssistantOpen(open);
+  }
+
+  function startSpeech() {
+    toggleAssistant(true, 'input');
+    const Speech = (window as Any).SpeechRecognition || (window as Any).webkitSpeechRecognition;
+    if (!Speech) {
+      ctx.toast('当前浏览器不支持语音识别，请使用文字输入');
+      return;
+    }
+    const speech = new Speech();
+    recognition.current = speech;
+    speech.lang = 'zh-CN';
+    speech.onresult = (event: Any) => {
+      const transcript = event.results[0][0].transcript;
+      setDraft(previous => previous ? previous + ' ' + transcript : transcript);
+    };
+    speech.onerror = () => ctx.toast('语音识别失败，请检查麦克风权限');
+    speech.onend = () => { setListening(false); recognition.current = null; };
+    try {
+      speech.start();
+      setListening(true);
+    } catch {
+      recognition.current = null;
+      ctx.toast('无法启动麦克风，请使用文字输入');
+    }
+  }
   const customers = useQuery(() => api('/crm/customer?cursor=0'), [ctx.user.id]);
   const list = useQuery(() => api('/crm/' + tab + '?cursor=0'), [tab]);
   const records: Any[] = list.data?.records || [];
   const customerMap = useMemo(() => { const map: Any = {}; (customers.data?.records || []).forEach((c: Any) => { map[c.id] = c; }); return map; }, [customers.data]);
   const onAsk = (text: string) => void startChat(ctx, text);
   return <>
-    <div className="sb-pcheader">
+    <div className="sb-pcheader sb-pc-crm-header">
       <div className="l">
-        <button className="sb-icon-btn" aria-label="返回" onClick={() => ctx.setPage('home')}><ChevronRight size={18} style={{transform: 'rotate(180deg)'}}/></button>
+        <button className="sb-icon-btn" aria-label="返回" onClick={() => ctx.setPage('home')}><ChevronLeft size={18}/></button>
         <h1>客户经营</h1>
         <span className="desc">客户 / 线索 / 商机 / 活动的推进情况</span>
       </div>
-      <div className="r"><button className="sb-icon-btn" aria-label="更多" onClick={ctx.openMenu}><MoreDots/></button></div>
+      <div className="r">
+        <button className="sb-icon-btn" aria-label="更多" onClick={ctx.openMenu}><Ellipsis size={18}/></button>
+      </div>
     </div>
     <div className="sb-pc-tabs">
       <div className="sb-seg" role="tablist">
         {TABS.map(([id, label]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => ctx.setCrmTab(id)}>{label}</button>)}
       </div>
     </div>
-    <div className="sb-pc-content">
+    <div className="sb-pc-content sb-pc-crm">
       <div className="col">
         {tab === 'report' ? <>
           <ReportSummary report={null} counts={{overdue: 0, today: 0, activities: 0, customers: customers.data?.total || 0, opportunities: 0, progress: 0, tasks: 0}}/>
@@ -263,7 +315,7 @@ export function PcCrm({ctx}: {ctx: Ctx}) {
               {tab !== 'opportunity' && <button className="sb-btn-primary" onClick={() => onAsk('帮我新建一个' + typeLabel(tab))}><Plus size={12}/>新建{typeLabel(tab)}</button>}
             </div>
           </div>
-          <div className="sb-list" style={{gap: tab === 'activity' ? 8 : 10, overflow: 'auto'}}>
+          <div className="sb-list" style={{gap: ['activity', 'customer'].includes(tab) ? 8 : 10}}>
             {tab === 'customer' && records.map((r: Any) => <CustomerRow key={r.id} record={r} onClick={() => ctx.openRecord(r)}/>)}
             {tab === 'lead' && records.map((r: Any) => <LeadCard key={r.id} record={r} customer={customerMap[r.customerId]} onOpen={ctx.openRecord} onChat={(x: Any) => onAsk('为「' + x.name + '」记录一条进展')}/>)}
             {tab === 'opportunity' && records.map((r: Any) => <OppCard key={r.id} record={r} customer={customerMap[r.customerId]} onOpen={ctx.openRecord} onChat={(x: Any) => onAsk('为「' + x.name + '」记录一条进展')} onAssess={(x: Any) => onAsk('为「' + x.name + '」发起协同评估')}/>)}
@@ -272,29 +324,34 @@ export function PcCrm({ctx}: {ctx: Ctx}) {
           </div>
         </>}
       </div>
-      <aside className="sb-aside-chat" aria-label="小Cue 助理">
+      {!assistantOpen && <aside className="sb-crm-chat-rail" aria-label="小Cue">
+        <button ref={assistantToggle} type="button" aria-label="展开小Cue" aria-expanded={false} title="展开小Cue" onClick={() => toggleAssistant(true)}><ChevronsLeft size={15}/></button>
+        <span className="rail-divider" aria-hidden="true"/>
+        <CueAvatar size={26}/>
+        <button className="rail-current" type="button" aria-label="当前旁聊" title="当前旁聊" onClick={() => toggleAssistant(true)}><MessageSquare size={14}/></button>
+        <button type="button" aria-label="新建对话" title="新建对话" onClick={onNewChat}><SquarePen size={14}/></button>
+        <button className="rail-voice" type="button" aria-label="语音输入" title="语音输入" onClick={startSpeech}><Mic size={14}/></button>
+        <button type="button" aria-label="更多小Cue操作" title="更多" onClick={ctx.openMenu}><Ellipsis size={14}/></button>
+      </aside>}
+      {assistantOpen && <aside className="sb-aside-chat" aria-label="小Cue">
         <div className="head">
-          <span className="l"><span className="sb-avatar sm" style={{width: 26, height: 26, background: 'linear-gradient(135deg,#8B5CF6,#4F6CF7)'}}>C</span><span className="t"><b>小Cue 助理</b><small>已接入当前页数据</small></span></span>
-          <button className="sb-icon-btn" aria-label="收起"><ChevronRight size={13}/></button>
+          <span className="l"><CueAvatar size={26}/><span className="t"><b>小Cue</b><small>已接入当前页数据</small></span></span>
+          <button ref={assistantToggle} className="sb-icon-btn" aria-label="收起小Cue" aria-expanded={true} onClick={() => toggleAssistant(false)}><ChevronsRight size={13}/></button>
         </div>
         <div className="log">
           <div className="turn">
-            <span className="h"><Sparkles size={12}/>小Cue 助理</span>
+            <span className="h"><CueAvatar size={16}/>小Cue</span>
             <p>{tab === 'customer' ? `当前共 ${customers.data?.total || 0} 家客户。需要我把最近更新过的客户整理成跟进清单吗？` : `当前${typeLabel(tab)}共 ${list.data?.total || 0} 条。需要我按阶段和风险优先级整理一遍吗？`}</p>
           </div>
         </div>
-        <form className="in" onSubmit={e => { e.preventDefault(); const input = (e.currentTarget.elements.namedItem('q') as HTMLInputElement); if (input.value.trim()) { onAsk(input.value.trim()); input.value = ''; } }}>
-          <input name="q" aria-label="问一句" placeholder="问一句，或让我改…"/>
+        <form className="in" onSubmit={e => { e.preventDefault(); if (draft.trim()) { onAsk(draft.trim()); setDraft(''); } }}>
+          <input ref={assistantInput} name="q" aria-label="问一句" placeholder="问一句，或让我改…" value={draft} onChange={event => setDraft(event.target.value)}/>
           <div className="row">
-            <span className="l"><Plus size={14}/><UsersRound size={14}/></span>
-            <button className="send" type="submit" aria-label="发送"><ArrowRight size={14}/></button>
+            <span className="l"><Plus size={14}/><UsersRound size={14}/>{listening && <button type="button" onClick={() => recognition.current?.stop()}>结束录音</button>}</span>
+            <button className="send" type="submit" aria-label="发送"><ArrowUp size={14}/></button>
           </div>
         </form>
-      </aside>
+      </aside>}
     </div>
   </>;
-}
-
-function MoreDots() {
-  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>;
 }

@@ -112,80 +112,56 @@ export function Basic() {
 }
 
 export function Strategy() {
-  const { notify, call, bid } = useP9();
-  const [open, setOpen] = useState<Record<string, boolean>>({});
-  const [fold, setFold] = useState(false);
-  const [adopted, setAdopted] = useState(true);
-  const [regen, setRegen] = useState(false);
+  const { bid, call, notify, syncNode } = useP9();
+  const path = '/bids/' + encodeURIComponent(bid.id) + '/strategy';
+  const [saved, setSaved] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
   const [editing, setEditing] = useState(false);
-  // 已保存的策略内容 + 编辑中的草稿；取消时丢弃草稿
-  const init = { judge: D.STRATEGY_JUDGE, fields: D.STRATEGY_FIELDS, sections: D.STRATEGY_SECTIONS, dir: D.AI_DIRECTION };
-  const [saved, setSaved] = useState(init);
-  const [draft, setDraft] = useState(init);
-  const cur = editing ? draft : saved;
-  const setAt = <K extends keyof typeof init>(key: K, i: number, col: number, v: string) =>
-    setDraft(d => ({ ...d, [key]: (d[key] as string[][]).map((row, j) => j === i ? row.map((x, c) => c === col ? v : x) : row) }));
-  const regenerate = async () => {
-    setRegen(true);
-    await call(`/bids/${encodeURIComponent(bid.id)}/strategy/regenerate`, 'POST', { reason: '手动再生成' });
-    setTimeout(() => { setRegen(false); setAdopted(false); notify('AI 已按三段策略重新生成方向，待你采用'); }, 600);
-  };
-  const save = async () => {
-    setSaved(draft); setEditing(false);
-    await call(`/bids/${encodeURIComponent(bid.id)}/strategy`, 'PUT', { scope: draft.judge[0][1], customer: draft.judge[1][1], competition: draft.judge[2][1] });
-    notify('投标策略已保存，已归档到投标实体');
-  };
-  const text = (key: 'judge' | 'dir', i: number, v: string) => editing
-    ? <textarea className="p9-inline-input is-area" rows={1} value={v} onChange={e => setAt(key, i, 1, e.target.value)} />
-    : <span>{v}</span>;
-  return (
-    <Card icon={Target} title="投标策略" hint="三段模板化录入 · 归档到投标实体；AI 据此生成策略方向"
-      right={<>
-        <Pill tone={editing ? 'orange' : adopted ? 'green' : 'orange'}>{editing ? '编辑中 · 未保存' : adopted ? '已归档' : '待采用'}</Pill>
-        {editing ? <>
-          <Btn kind="outline" size="sm" onClick={() => { setDraft(saved); setEditing(false); }}>取消</Btn>
-          <Btn kind="primary" size="sm" icon={Check} onClick={() => void save()}>保存</Btn>
-        </> : <>
-          <Btn kind="outline" size="sm" icon={PenLine} onClick={() => { setDraft(saved); setEditing(true); setOpen({ 报价策略: true, 技术策略: true, 服务策略: true, 团队分工: true }); }}>编辑</Btn>
-          <Btn kind="primary" size="sm" icon={Check} disabled={adopted} onClick={() => { setAdopted(true); notify('已采用此方向，策略单已归档到投标实体'); }}>{adopted ? '已采用此方向' : '采用此方向'}</Btn>
-        </>}
-      </>}>
-      <div className="p9-secs">
-        <div className="p9-sec">
-          <SectionHead name="投标策略判断" summary="3 项判断 · 三段模板化录入" bar="purple" badge={<button type="button" className="p9-link" onClick={() => notify('模板：招标范围（范围 / 容量 / 排除项）· 对客策略（决策链 / 价值主线）· 竞争策略（对手 / 差异化）')}>查看模板<ChevronRight size={10} /></button>} />
-          <div className="p9-judge">{cur.judge.map(([k, v], i) => <div key={k} className="p9-judge-row"><b>{k}</b>{text('judge', i, v)}<YesNo value onChange={() => undefined} /></div>)}</div>
-        </div>
-        <div className="p9-sec">
-          <SectionHead name="策略字段" summary="12 项 · 已归档到投标实体" progress={{ done: cur.fields.filter(f => f[1]).length, total: 12 }}
-            action={<>{fold ? '展开' : '收起'}{fold ? <ChevronRight size={10} /> : <ChevronDown size={10} className="rot-180" />}</>} onAction={() => setFold(!fold)} />
-          {!fold && <div className="p9-fields">{cur.fields.map(([k, v], i) => (
-            <label key={k} className="p9-field"><span className="p9-field-label">{k}</span><span className={cx('p9-field-box', !editing && 'is-readonly')}><input value={v} readOnly={!editing} onChange={e => setAt('fields', i, 1, e.target.value)} /></span></label>
-          ))}</div>}
-        </div>
-        {cur.sections.map(([k, sum, detail], i) => (
-          <div key={k} className="p9-sec">
-            <SectionHead name={k} summary={sum} bar="gray" action={<>{open[k] ? '收起' : '展开'}{open[k] ? <ChevronDown size={10} className="rot-180" /> : <ChevronRight size={10} />}</>} onAction={() => setOpen(o => ({ ...o, [k]: !o[k] }))} />
-            {open[k] && (editing ? (
-              <div className="p9-sec-edit">
-                <label className="p9-field"><span className="p9-field-label">摘要</span><span className="p9-field-box"><input value={sum} onChange={e => setAt('sections', i, 1, e.target.value)} /></span></label>
-                <label className="p9-field"><span className="p9-field-label">详细说明</span><span className="p9-textarea"><textarea value={detail} onChange={e => setAt('sections', i, 2, e.target.value)} /></span></label>
-              </div>
-            ) : <p className="p9-sec-text">{detail}</p>)}
-          </div>
-        ))}
-        <div className="p9-sec">
-          <SectionHead name="AI 策略方向" summary="基于上面三段生成 · 仅作方向建议" bar="purple" badge={!editing && <button type="button" className="p9-link" onClick={() => void regenerate()}>重新生成<RefreshCw size={10} className={cx(regen && 'spin')} /></button>} />
-          <div className="p9-judge">{cur.dir.map(([k, v], i) => <div key={k} className="p9-judge-row"><b>{k}</b>{text('dir', i, v)}<YesNo value onChange={() => undefined} /></div>)}</div>
-        </div>
-      </div>
-    </Card>
-  );
+  const [adopted, setAdopted] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
+  React.useEffect(() => {
+    let active = true;
+    setFailed(false);
+    void call(path).then(data => {
+      if (!active) return;
+      if (!data) { setFailed(true); return; }
+      const s = data.strategy;
+      const value = s.text ?? [s.scope, s.customer, s.competition].filter(Boolean).join('\n\n');
+      setDraft(value); setSaved(value); setEditing(!value); setAdopted(s.status === 'archived');
+    });
+    return () => { active = false; };
+  }, [path, call, attempt]);
+
+  async function persist(adopt: boolean) {
+    setBusy(true);
+    const value = draft.trim();
+    const result = await call(path, 'PUT', { text: value, status: adopt ? 'archived' : 'saved' });
+    setBusy(false);
+    if (!result) return;
+    setSaved(value); setDraft(value); setEditing(false); setAdopted(adopt);
+    syncNode(Math.max(1, result.currentNode));
+    notify(adopt ? '已采用此策略' : '策略草稿已保存');
+  }
+  return <Card title="投标策略" icon={Target} right={<Pill tone={adopted && !editing ? 'green' : 'blue'}>{editing ? '编辑中' : adopted ? '已采用' : '草稿'}</Pill>}>
+    {saved === null ? (failed ? <Btn onClick={() => retry(attempt + 1)}>重新读取策略</Btn> : <p>正在读取策略…</p>) :
+      <div className="delivery-strategy"><label htmlFor="bid-strategy">策略正文</label>
+        <textarea id="bid-strategy" rows={12} maxLength={20000} value={draft} readOnly={!editing} disabled={busy}
+          placeholder="输入本次投标的策略，可分段填写报价思路、技术响应和团队分工。" onChange={e => setDraft(e.target.value)} />
+        <div className="delivery-actions">{editing ? <>
+          <Btn disabled={busy} onClick={() => { setDraft(saved); setEditing(false); }}>取消</Btn>
+          <Btn disabled={busy || !draft.trim()} onClick={() => void persist(false)}>保存草稿</Btn>
+        </> : <Btn icon={PenLine} onClick={() => setEditing(true)}>编辑</Btn>}
+        <Btn kind="primary" icon={Check} disabled={busy || !draft.trim() || (!editing && adopted)} onClick={() => void persist(true)}>采用此策略</Btn></div>
+      </div>}
+  </Card>;
 }
 
 /** 节点弹窗定位：贴在被点节点的正下方、左缘对齐节点；靠右放不下时向左收，始终留 12px 边距。窗口缩放时重算。 */
 function usePopPos(index: number, width: number) {
   const calc = () => {
-    const el = document.querySelectorAll<HTMLElement>('.p9-node')[index];
+    const el = document.querySelectorAll<HTMLElement>('.p9-node')[index - 1];
     if (!el) return { left: 12, top: 129 };
     const r = el.getBoundingClientRect();
     return { left: Math.max(12, Math.min(r.left, window.innerWidth - width - 12)), top: r.bottom + 8 };

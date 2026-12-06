@@ -1,3 +1,6 @@
+import { settingsForBid, currentDraft, persistSchedule } from './milestone-plan.ts';
+import { inheritTenderPlan } from '../../../../packages/contracts/tender-milestones.ts';
+import { applyPublication } from '../../../../packages/contracts/tender-publication.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
 import { BAFO_FIELDS, CHECKLIST_TEMPLATES, PIPELINE_LABEL, nodeDisplay, nodeName } from '../../../../packages/contracts/p9.ts';
@@ -127,15 +130,20 @@ export async function createBid(user: User, body: Record<string, unknown>) {
     customerName = String(customer?.name || customerName || '');
     if (!projectName) projectName = '未命名项目';
   }
-  const deadlineAt = String(body.deadlineAt || `${addDays(todayStr(), 20)}T14:00:00+08:00`);
+  const milestoneSettings = inheritTenderPlan(undefined,opp);
+  if ((body.tenderSide === 'AC' || body.tenderSide === 'DC') && body.tenderSide !== milestoneSettings.selectedSide) {
+    milestoneSettings.selectedSide=body.tenderSide;
+    milestoneSettings.sideSource='手动选择';
+  }
+  const deadlineAt = String(body.deadlineAt || milestoneSettings.dates?.deadline || `${addDays(todayStr(), 20)}T14:00:00+08:00`);
   const number = allocateBidNumber();
   let bid: P9Bid = {
     id: newId('BID'), type: 'bid', number, customerId,
     opportunityId: body.opportunityId ? String(body.opportunityId) : null,
     customerName, projectName, name: `${customerName} · ${projectName}`,
-    status: 'in_progress', currentNode: 0, ownerId: String(body.ownerId || user.id),
+    status: 'in_progress', currentNode: 1, ownerId: String(body.ownerId || user.id),
     sppTeam: String(body.sppTeam || ''), pricingTeam: (body.pricingTeam as string[]) || [],
-    deadlineAt, createdAt: stamp(), updatedAt: stamp(), atb: atbFromOpp(opp),
+    deadlineAt, milestoneSettings, createdAt: stamp(), updatedAt: stamp(), atb: atbFromOpp(opp),
     strategy: { scope: '', customer: '', competition: '', status: 'draft', updatedAt: stamp() },
     strategyHistory: [], aiPipeline: 'idle', aiDraft: null, aiLastError: null,
     reviewStatus: 'none', submission: null, award: null, groupUrl: null,
@@ -170,7 +178,7 @@ export async function createBid(user: User, body: Record<string, unknown>) {
 // ---- 策略 --------------------------------------------------------------------
 export function getStrategy(user: User, id: string) {
   const bid = loadBid(user, id);
-  return { strategy: bid.strategy, history: bid.strategyHistory, pendingVersion: bid.strategyHistory.find((v) => v.status === 'draft') || null, currentRound: currentRoundLabel(id) };
+  return { currentNode: bid.currentNode, strategy: bid.strategy, history: bid.strategyHistory, pendingVersion: bid.strategyHistory.find((v) => v.status === 'draft') || null, currentRound: currentRoundLabel(id) };
 }
 export function putStrategy(user: User, id: string, body: Record<string, unknown>) {
   let bid = loadBid(user, id);
@@ -178,6 +186,7 @@ export function putStrategy(user: User, id: string, body: Record<string, unknown
     throw new AppError('NOT_FOUND', '待确认的策略版本不存在', 404);
   }
   const s = { ...bid.strategy };
+  if (body.text !== undefined) s.text = String(body.text);
   if (body.scope !== undefined) s.scope = String(body.scope);
   if (body.customer !== undefined) s.customer = String(body.customer);
   if (body.competition !== undefined) s.competition = String(body.competition);
@@ -226,13 +235,16 @@ export function getPlan(user: User, id: string) {
   const all = collections(id);
   // 标书拆解里要求全被改走、没开始的条目只留痕，不进计划（和分解表一致）
   const c = { ...all, items: all.items.filter((it) => !(it.tenderKey && !Number(it.requirementCount) && it.status === 'pending')) };
+  const settings = settingsForBid(bid);
+  const draft = bid.aiDraft && currentDraft(bid,settings);
+  c.items = c.items.filter(it => {const side=it.tenderSide || it.title.match(/^(DC|AC)侧/)?.[1]; return !side || side===settings.selectedSide;});
   const gantt = [
-    ...(bid.aiDraft?.items || []).map((it) => ({ kind: 'draft', ...it })),
+    ...(draft?.items || []).map((it) => ({ kind: 'draft', ...it })),
     ...c.items.map((it) => ({ kind: 'item', id: it.id, title: it.title, node: it.node, assigneeRole: it.assigneeRole, assigneeId: it.assigneeId, start: it.start, end: it.end, status: it.status })),
   ];
   const today = todayStr();
   const workingLeft = workingDaysBetween(today, dateOnly(bid.deadlineAt));
-  return { bidId: id, deadlineAt: bid.deadlineAt, draft: bid.aiDraft, items: c.items, gantt, remainingWorkingDays: workingLeft, pipeline: bid.aiPipeline };
+  return { bidId: id, deadlineAt: bid.deadlineAt, draft, items: c.items, gantt, remainingWorkingDays: workingLeft, pipeline: bid.aiPipeline };
 }
 function workingDaysBetween(from: string, to: string): number {
   if (to < from) return 0;
@@ -651,7 +663,9 @@ export function aiDispatch(user: User, id: string) {
   if (!bid.aiDraft || !['plan_draft', 'decomposing', 'planning'].includes(bid.aiPipeline)) {
     throw new AppError('CONFLICT', '尚无可下发的 AI 计划草稿，须先生成计划（POST ai/plan）', 409);
   }
-  const draft = bid.aiDraft;
+  const settings = settingsForBid(bid);
+  if (!settings.selectedSide) throw new AppError('CONFLICT','请在计划页选择本标书的标侧',409);
+  const draft = currentDraft(bid,settings);
   const existingItems = children<BidItem>(id, 'bid_item');
   const byTitle = new Map(existingItems.map((x) => [x.title, x]));
   const tasks: BidTask[] = [];
@@ -749,6 +763,7 @@ export async function parseTenderForBid(user: User, bidId: string, input: { samp
     const out = syncTenderItems(bid, result, rules.modules, rules.items);
     let next = loadBid(user, bidId);
     if (['idle', 'planning', 'plan_draft', 'decomposing'].includes(next.aiPipeline)) next = saveBid({ ...next, aiPipeline: 'decomposing', aiLastError: null });
+    next = persistSchedule(next, applyPublication(settingsForBid(next), result.fields.find((field) => field.key === 'published')));
     finalizeParseStats(result);
     put('tender_runs', result.id, result);
     const index = get<Record<string, unknown>>('tender_run_index', result.id);

@@ -1,3 +1,5 @@
+import type { PersonalTaskFilter } from './project-todos';
+import type { ArchiveTarget } from '../../../../packages/contracts/delivery-archive';
 // P9 页面状态：路由（列表 / 商机 / 详情 / 移动端）、当前投标、可编辑数据与动作。
 // 投标列表只来自后端：读不到时显示读取失败，没有可查看的投标时显示空态，不再用设计稿演示数据顶替。
 // 动作先更新本地状态（界面立即响应），再调用对应接口；接口失败给出提示。
@@ -9,19 +11,29 @@ import { loadBundle, loadList } from './live';
 export type View = 'list' | 'opp' | 'detail' | 'mobile';
 export type Tab = 'cockpit' | 'basic' | 'strategy' | 'plan' | 'docs' | 'meetings' | 'files' | 'todos' | 'submit' | 'bafo' | 'review';
 export const TABS: [Tab, string, boolean?][] = [
-  ['cockpit', '驾驶舱'], ['basic', '基本信息'], ['strategy', '投标策略'], ['plan', '计划', true], ['docs', '标书拆解'],
+  ['cockpit', '作战室'], ['basic', '基本信息'], ['strategy', '投标策略'], ['plan', '计划', true], ['docs', '标书拆解'],
   ['meetings', '会议', true], ['files', '文件'], ['todos', '待办与澄清'], ['submit', '交标与结果'], ['bafo', 'BAFO 对比'], ['review', '定标复盘'],
 ];
 export type Modal = null | { kind: 'create' } | { kind: 'created'; number: string } | { kind: 'complete'; todoId: string } | { kind: 'comment'; todoId: string } | { kind: 'advance' } | { kind: 'rollback'; to: number } | { kind: 'round'; dir: 'next' | 'back' } | { kind: 'clarComment'; clarId: string };
 
+interface RoomTaskOrigin {
+  id: string;
+  expanded: boolean;
+  control: 'title' | 'action';
+  scroll: {element: Element; top: number}[];
+}
+
 export interface P9State {
+  roomTaskOrigin: React.RefObject<RoomTaskOrigin | null>;
   api: Api; user: any; online: boolean; today: string | null;
   listState: 'loading' | 'ready' | 'error'; listError: string; reloadList: () => void;
   view: View; setView: (v: View) => void;
-  tab: Tab; setTab: (t: Tab) => void;
+  tab: Tab; setTab: (t: Tab, filter?: PersonalTaskFilter) => void;
+  personalFilter: PersonalTaskFilter; setPersonalFilter: (filter: PersonalTaskFilter) => void;
+  archiveTarget: ArchiveTarget | null; openArchiveFolder: (target: ArchiveTarget) => void;
   bids: D.BidRow[]; bid: D.BidRow; openBid: (id: string, tab?: Tab) => void;
   live: LiveBundle | null;
-  node: number; advanceNode: (note: string) => void; rollbackNode: (to: number, reason: string) => void;
+  node: number; syncNode: (value: number) => void; advanceNode: (note: string) => void; rollbackNode: (to: number, reason: string) => void;
   rounds: D.Round[]; advanceRound: () => void; rollbackRound: (reason: string) => void;
   deleteComment: (todoId: string, index: number) => void;
   clarComments: Record<string, D.Comment[]>; commentClar: (id: string, text: string) => void; deleteClarComment: (id: string, index: number) => void;
@@ -35,7 +47,7 @@ export interface P9State {
   meetingId: string | null; setMeetingId: (id: string | null) => void;
   todoId: string | null; setTodoId: (id: string | null) => void;
   modal: Modal; setModal: (m: Modal) => void;
-  createBid: (form: { country: string; form: string; target: string }) => void;
+  createBid: (form: { country: string; form: string; target: string; tenderSide:'AC'|'DC' }) => void;
   toast: string; notify: (text: string) => void;
   dockOpen: boolean; setDockOpen: (v: boolean) => void;
   call: (path: string, method?: string, body?: unknown) => Promise<any>;
@@ -51,7 +63,10 @@ export const useP9 = () => {
 
 export function P9Provider({ api, user, onExit, children }: { api: Api; user: any; onExit: (page: string) => void; children: React.ReactNode }) {
   const [view, setView] = useState<View>('list');
+  const roomTaskOrigin = useRef<RoomTaskOrigin | null>(null);
+  const [personalFilter, setPersonalFilter] = useState<PersonalTaskFilter>('我的');
   const [tab, setTabRaw] = useState<Tab>('cockpit');
+  const [archiveTarget, setArchiveTarget] = useState<ArchiveTarget | null>(null);
   const [bids, setBids] = useState<D.BidRow[]>([]);
   const [bidId, setBidId] = useState('');
   const [listState, setListState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -64,8 +79,8 @@ export function P9Provider({ api, user, onExit, children }: { api: Api; user: an
   const [node, setNode] = useState(2);
   const [rounds, setRounds] = useState(D.ROUNDS);
   const [atb, setAtb] = useState(D.ATB_GROUPS);
-  const [todos, setTodos] = useState(D.TODOS);
-  const [clars, setClars] = useState(D.CLARS);
+  const [todos, setTodos] = useState<D.Todo[]>([]);
+  const [clars, setClars] = useState<D.Clar[]>([]);
   const [plan, setPlan] = useState(D.PLAN_ITEMS);
   const [docsState, setDocsState] = useState<'empty' | 'parsing' | 'parsed'>('parsed');
   const [meetingId, setMeetingId] = useState<string | null>(null);
@@ -107,8 +122,8 @@ export function P9Provider({ api, user, onExit, children }: { api: Api; user: an
       if (!alive || !b) return;
       setLive(b);
       setNode(b.node);
-      if (b.todos.length) setTodos(b.todos);
-      if (b.clars.length) setClars(b.clars);
+      setTodos(b.todos);
+      setClars(b.clars);
       if (b.plan.length) setPlan(b.plan);
     });
     return () => { alive = false; };
@@ -116,13 +131,18 @@ export function P9Provider({ api, user, onExit, children }: { api: Api; user: an
 
   // 没有投标时 Router 只显示空态，不会渲染用到 bid 的页面
   const bid = (bids.find(b => b.id === bidId) || bids[0]) as D.BidRow;
-  const setTab = useCallback((t: Tab) => { setTabRaw(t); setMeetingId(null); setTodoId(null); setClarIdRaw(null); }, []);
+  const setTab = useCallback((t: Tab, filter: PersonalTaskFilter = '我的') => { roomTaskOrigin.current=null; setPersonalFilter(filter); setArchiveTarget(null); setTabRaw(t); setMeetingId(null); setTodoId(null); setClarIdRaw(null); }, []);
+  const openArchiveFolder = useCallback((target: ArchiveTarget) => {
+    setTab('files');
+    setArchiveTarget(target);
+  }, [setTab]);
   const openBid = useCallback((id: string, t: Tab = 'cockpit') => {
-    setBidId(id); setView('detail'); setTabRaw(t); setMeetingId(null); setTodoId(null);
+    if (id !== bidId) {setTodos([]); setClars([]); setClarIdRaw(null);}
+    roomTaskOrigin.current=null; setPersonalFilter('我的'); setArchiveTarget(null); setBidId(id); setView('detail'); setTabRaw(t); setMeetingId(null); setTodoId(null);
     // 新发起（节点 ①②）的投标还没有招标文件：招标文件 Tab 显示空态，计划 Tab 显示阶段级初版
     const row = bids.find(b => b.id === id);
     if (row) { setNode(row.node); setDocsState(row.node < 2 ? 'empty' : 'parsed'); }
-  }, [bids]);
+  }, [bids, bidId]);
 
   const base = '/bids/' + encodeURIComponent(bidId);
   const completeTodo = useCallback((id: string, outcome: string, note: string, file?: string) => {
@@ -193,19 +213,19 @@ export function P9Provider({ api, user, onExit, children }: { api: Api; user: an
   const setAtbField = useCallback((group: string, field: string, value: string) => {
     setAtb(gs => gs.map(g => g.key !== group ? g : { ...g, fields: g.fields.map(([k, v]) => [k, k === field ? value : v] as [string, string]) }));
   }, []);
-  const createBid = useCallback(async (_form: { country: string; form: string; target: string }) => {
+  const createBid = useCallback(async (form: { country: string; form: string; target: string; tenderSide:'AC'|'DC' }) => {
     // 后端只存商机 / 团队；国家、招标形式、招标对象进入 ATB 基本信息，由详情页继续补录
-    const r = await call('/bids', 'POST', { opportunityId: 'OP-CATL-001', sppTeam: '储能 SPP' });
-    const id = r?.id || 'BID-20261010-026';
-    const number = r?.number || 'BID-20261010-026';
-    setBids(bs => bs.some(b => b.number === number) ? bs : [{ id, number, customer: '宁德时代', project: '储能项目', round: '首轮', node: 0, owner: '李明', team: '储能 SPP', due: '2026-11-20', left: '27 天', from: user?.name || '李明', fromDate: (today || '2026-10-24'), status: '进行中', mine: true }, ...bs]);
+    const r = await call('/bids', 'POST', { opportunityId: 'OP-CATL-001', sppTeam: '储能 SPP', tenderSide:form.tenderSide });
+    if (!r?.id) return;
+    const {id,number}=r;
+    setBids(bs => bs.some(b => b.number === number) ? bs : [{ id, number, customer: '宁德时代', project: '储能项目', round: '首轮', node: 1, owner: '李明', team: '储能 SPP', due: '2026-11-20', left: '27 天', from: user?.name || '李明', fromDate: (today || '2026-10-24'), status: '进行中', mine: true }, ...bs]);
     setModal({ kind: 'created', number });
   }, [call, today, user?.name]);
 
   const value = useMemo<P9State>(() => ({
-    api, user, online, today, listState, listError, reloadList, view, setView, tab, setTab, bids, bid, openBid, live, node, advanceNode, rollbackNode, rounds, advanceRound, rollbackRound, deleteComment, clarComments, commentClar, deleteClarComment, clarId, setClarId: setClarIdRaw, answerClar,
+    api, user, online, today, listState, listError, reloadList, view, setView, tab, setTab, roomTaskOrigin, personalFilter, setPersonalFilter, archiveTarget, openArchiveFolder, bids, bid, openBid, live, node, syncNode: setNode, advanceNode, rollbackNode, rounds, advanceRound, rollbackRound, deleteComment, clarComments, commentClar, deleteClarComment, clarId, setClarId: setClarIdRaw, answerClar,
     atb, setAtbField, todos, completeTodo, commentTodo, reopenTodo, clars, plan, setPlan, docsState, setDocsState,
     meetingId, setMeetingId, todoId, setTodoId, modal, setModal, createBid, toast, notify, call, exit: onExit, dockOpen, setDockOpen,
-  }), [api, user, online, today, listState, listError, reloadList, view, tab, setTab, bids, bid, openBid, live, node, advanceNode, rollbackNode, rounds, advanceRound, rollbackRound, deleteComment, clarComments, commentClar, deleteClarComment, clarId, answerClar, atb, setAtbField, todos, completeTodo, commentTodo, reopenTodo, clars, plan, docsState, meetingId, todoId, modal, createBid, toast, notify, call, onExit, dockOpen]);
+  }), [api, user, online, today, listState, listError, reloadList, view, tab, setTab, personalFilter, setPersonalFilter, archiveTarget, openArchiveFolder, bids, bid, openBid, live, node, advanceNode, rollbackNode, rounds, advanceRound, rollbackRound, deleteComment, clarComments, commentClar, deleteClarComment, clarId, answerClar, atb, setAtbField, todos, completeTodo, commentTodo, reopenTodo, clars, plan, docsState, meetingId, todoId, modal, createBid, toast, notify, call, onExit, dockOpen]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

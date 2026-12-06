@@ -1,9 +1,10 @@
+import { inheritTenderPlan, type TenderSide } from '../../../../../packages/contracts/tender-milestones';
 // P9.0 入口层：投标列表、商机详情 · 投标 Tab、发起投标（填写 → 结果）、搜索字段面板。
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDownWideNarrow, ArrowLeft, ArrowRight, Bell, Check, ChevronDown, ChevronRight, ChevronUp, CircleAlert, CircleCheck, Ellipsis, History, Lock, PenLine, Plus, Search, Send, Smartphone, Sparkles, Users, X } from 'lucide-react';
 import * as D from '../demo';
 import { useP9 } from '../store';
-import { Dock, Sidebar } from '../shell';
+import { Dock } from '../shell';
 import { Btn, Modal, Pill, cx } from '../ui';
 import type { Tone } from '../ui';
 
@@ -74,7 +75,6 @@ export function BidList() {
   const count = (f: string) => f === '全部' ? bids.length : f === '待我处理' ? bids.filter(b => b.mine).length : bids.filter(b => b.status === f).length;
   return (
     <div className="p9-page" onClick={() => setSearching(false)}>
-      <Sidebar />
       <main className="p9-main">
         <div className="p9-topbar">
           <div className="p9-topbar-left"><h1 className="p9-h1">投标</h1><span className="p9-count-tag">{bids.length} 个在跟 · {bids.filter(b => b.mine).length} 个待我处理</span></div>
@@ -139,7 +139,6 @@ export function OppBids() {
   const [tab, setTab] = useState('投标');
   return (
     <div className="p9-page">
-      <Sidebar />
       <main className="p9-main">
         <div className="p9-topbar">
           <div className="p9-topbar-left">
@@ -198,20 +197,36 @@ function Select({ value, options, onChange }: { value: string; options: string[]
 
 /** P9.0.3a 发起投标 · 填写基本信息 → P9.0.3 发起投标结果 */
 export function EntryModals() {
-  const { modal, setModal, createBid, openBid, bids } = useP9();
+  const { modal, setModal, createBid, openBid, bids, api } = useP9();
   const [country, setCountry] = useState('中国');
   const [form, setForm] = useState('公开招标');
   const [target, setTarget] = useState('开发商');
   const [busy, setBusy] = useState(false);
+  const [opportunitySide,setOpportunitySide]=useState<TenderSide>();
+  const [manualSide,setManualSide]=useState<TenderSide>();
+  const side=manualSide ?? opportunitySide;
+  useEffect(()=>{
+    if (modal?.kind!=='create') return;
+    let active=true;
+    setManualSide(undefined);setOpportunitySide(undefined);
+    api('/records/OP-CATL-001').then(opp=>{
+      if (active) setOpportunitySide(inheritTenderPlan(undefined,opp).selectedSide);
+    }).catch(()=>{});
+    return ()=>{active=false;};
+  },[api,modal?.kind]);
   if (modal?.kind === 'create') {
     return (
       <Modal icon={Send} title="发起投标" width={440} onClose={() => setModal(null)} footer={<>
         <Btn kind="outline" size="lg" onClick={() => setModal(null)}>取消</Btn>
-        <Btn kind="primary" size="lg" icon={Check} disabled={busy} onClick={async () => { setBusy(true); await createBid({ country, form, target }); setBusy(false); }}>发起投标</Btn>
+        <Btn kind="primary" size="lg" icon={Check} disabled={busy || !side} onClick={async () => { if (!side) return; setBusy(true); try {await createBid({ country, form, target, tenderSide:side });} finally {setBusy(false);} }}>发起投标</Btn>
       </>}>
-        <p className="p9-modal-desc">先确认 4 个基本信息，提交后生成投标编号并进入「投标详情 · 基本信息」，其余字段按 ATB 表继续补填。</p>
+        <p className="p9-modal-desc">先确认投标基本信息，提交后生成投标编号并进入「投标详情 · 基本信息」，其余字段按 ATB 表继续补填。</p>
         <div className="p9-mf"><span className="p9-mf-label">商机名称<i className="p9-req">*</i></span><span className="p9-mf-box is-locked">宁德时代 · 储能项目<Lock size={11} /></span></div>
         <div className="p9-mf"><span className="p9-mf-label">国家<i className="p9-req">*</i></span><Select value={country} options={D.COUNTRIES} onChange={setCountry} /></div>
+        <div className="p9-mf"><label className="p9-mf-label" htmlFor="new-bid-side">本标书标侧<i className="p9-req">*</i></label>
+          <span className="p9-select"><select id="new-bid-side" value={side || ''} onChange={e=>setManualSide(e.target.value as TenderSide)}>
+            <option value="" disabled>请选择标侧</option><option value="AC">AC 侧</option><option value="DC">DC 侧</option>
+          </select><ChevronDown size={12}/></span>{opportunitySide && !manualSide && <small>商机带入</small>}</div>
         <div className="p9-mf"><span className="p9-mf-label">招标形式<i className="p9-req">*</i></span><Select value={form} options={D.BID_FORMS} onChange={setForm} /><small>可选：{D.BID_FORMS.join(' / ')}</small></div>
         <div className="p9-mf"><span className="p9-mf-label">招标对象<i className="p9-req">*</i></span><Select value={target} options={D.BID_TARGETS} onChange={setTarget} /><small>可选：{D.BID_TARGETS.join(' / ')}</small></div>
       </Modal>
@@ -225,14 +240,14 @@ export function EntryModals() {
         <Btn kind="outline" size="lg" onClick={() => setModal(null)}>关闭</Btn>
         <Btn kind="primary" size="lg" iconRight={ArrowRight} onClick={go}>前往投标详情</Btn>
       </>}>
-        <p className="p9-created-desc">已基于「宁德时代 / 储能项目」创建投标，当前 R1 首轮，节点「商机判断」。</p>
+        <p className="p9-created-desc">已基于「宁德时代 / 储能项目」创建投标，当前 R1 首轮，节点「投标策略」。</p>
         <div className="p9-kv-box">
           <div><span>投标编号</span><b className="tone-blue p9-mono">{modal.number} · R1</b></div>
           <div><span>客户 / 商机</span><b>宁德时代 / 储能项目</b></div>
           <div><span>SPP 团队</span><b>储能 SPP</b></div>
           <div><span>负责人</span><b>李明 · SLS</b></div>
         </div>
-        <p className="p9-warn-line"><CircleAlert size={11} />ATB 还有 19 项待补 —— 不阻断发起，进入「商机判断」后逐项补录，缺失项自动生成待澄清</p>
+        <p className="p9-warn-line"><CircleAlert size={11} />ATB 还有 19 项待补 —— 不阻断发起，进入「基本信息」后逐项补录，缺失项自动生成待澄清</p>
       </Modal>
     );
   }

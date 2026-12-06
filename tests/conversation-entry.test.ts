@@ -19,3 +19,21 @@ test('普通对话提及商机只给链接，不改会话绑定、不创建项�
  assert.equal(D.get('runs',run.id).status,'completed');const answer=D.get('answers',run.answerId);assert.equal(answer.navigatorLinks[0].objectId,scope.objectId);assert.equal(D.get('conversations',c.id).scope,undefined);assert.equal(D.list('conversations').length,before);assert.equal(D.list('memories').length,memories);assert.equal(D.list('project_portraits').length,portraits);assert.ok(L.conversationLogs(u).some(l=>l.runId===run.id));assert.throws(()=>G.startGeneralRun(other,c.id,'hello','replay'));
  const target=A.createConversation(u,scope);assert.equal(target.kind,'navigator');assert.notEqual(target.id,c.id);assert.throws(()=>G.startGeneralRun(u,target.id,'不可切换范围','replay'));
 });
+
+test('会话归档仅限所有者，保留消息及 CRM 范围，并可恢复',()=>{
+ const conversation=A.createConversation(u,scope);
+ const message={id:'archive-test-message',userId:u.id,conversationId:conversation.id,role:'user',content:'保留我的会话历史'};
+ D.put('messages',message.id,message,u.id,scope.objectId);
+ assert.throws(()=>A.setConversationArchived(other,conversation.id,true));
+ const archived=A.setConversationArchived(u,conversation.id,true);
+ assert.ok(archived.archivedAt);
+ assert.equal(A.setConversationArchived(u,conversation.id,true).archivedAt,archived.archivedAt);
+ assert.ok(!A.history(u,scope).some(c=>c.id===conversation.id));
+ assert.ok(!A.history(other,undefined,true).some(c=>c.id===conversation.id));
+ assert.ok(A.history(u,scope,true).some(c=>c.id===conversation.id&&c.messageCount===1));
+ assert.deepEqual(C.own(u,'conversations',conversation.id).scope,scope);
+ assert.deepEqual(D.get('messages',message.id),message);
+ A.setConversationArchived(u,conversation.id,false);
+ assert.ok(A.history(u,scope).some(c=>c.id===conversation.id&&c.messageCount===1));
+ assert.ok(!A.history(u,scope,true).some(c=>c.id===conversation.id));
+});

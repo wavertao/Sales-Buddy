@@ -44,7 +44,8 @@ export function threadsOf(spaceId: string) {
   return list<SpaceThread>(THREADS).filter((t) => t.spaceId === spaceId).sort(byTime);
 }
 export function messagesOf(threadId: string) {
-  return list<SpaceMessage>(MESSAGES).filter((m) => m.threadId === threadId).sort(byTime);
+  // list() returns newest first. Reverse it before the stable sort to keep write order for equal timestamps.
+  return list<SpaceMessage>(MESSAGES).filter((m) => m.threadId === threadId).reverse().sort(byTime);
 }
 
 // ---------- 空间 ----------

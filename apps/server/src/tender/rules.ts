@@ -115,8 +115,12 @@ export function upgrade(rules: StoredRules): TenderRuleSet {
   for (const code of checklistRolesInUse({ modules: checklistModules, items: checklistItems })) {
     if (!activeRoles.has(code)) activeRoles.set(code, { code, label: '' });
   }
+  const publicationField = DEFAULT_RULES.fields.find((field) => field.key === 'published');
+  const fields = publicationField && !rest.fields.some((field) => field.key === 'published')
+    ? [...rest.fields, structuredClone(publicationField)]
+    : rest.fields;
   return {
-    ...rest, ...upgradeSubcategoryIds({ modules: checklistModules, items: checklistItems }), roles: [...activeRoles.values()],
+    ...rest, fields, ...upgradeSubcategoryIds({ modules: checklistModules, items: checklistItems }), roles: [...activeRoles.values()],
     judge: rules.judge ? { ...rules.judge, locked: rules.judge.locked || DEFAULT_LOCKED } : structuredClone(DEFAULT_RULES.judge),
     guards: rules.guards ?? structuredClone(DEFAULT_GUARDS),
     bidderAliases: rules.bidderAliases ?? [...DEFAULT_BIDDER_ALIASES],

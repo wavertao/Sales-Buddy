@@ -27,7 +27,7 @@ export function mapBidRow(b: Json, today: string | null, userId?: string): BidRo
   return {
     id: b.id, number: b.number || b.id,
     customer: b.customerName || customer || '', project: b.projectName || rest.join(' · '),
-    round: b.roundLabel || '首轮', node: Number(b.currentNode ?? 0),
+    round: b.roundLabel || '首轮', node: Math.max(1, Number(b.currentNode ?? 1)),
     owner: b.ownerName || '—', team: b.sppTeam || '—', due,
     left: n === null ? '—' : n < 0 ? '已过' : n + ' 天', leftTone: n === null ? undefined : n < 0 ? 'red' : n <= 7 ? 'orange' : undefined,
     from: b.creatorName || b.ownerName || '—', fromDate: day(b.createdAt), status: bidStatus(b, today),
@@ -120,7 +120,7 @@ export async function loadBundle(api: Api, bidId: string, userId?: string): Prom
   const overdueIds = new Set<string>((detail.overdueTasks || []).map((t: Json) => t.id));
   const deadline = day(detail.bid?.deadlineAt);
   return {
-    today, node: Number(detail.node?.current ?? detail.bid?.currentNode ?? 2),
+    today, node: Math.max(1, Number(detail.node?.current ?? detail.bid?.currentNode ?? 1)),
     daysLeft: today && deadline ? daysBetween(today, deadline) : null,
     health: typeof detail.health?.score === 'number' ? { score: detail.health.score, dims: order.filter(k => k in dims).map(k => [k, Number(dims[k])] as [string, number]) } : null,
     todos: todos ? mapTodos(todos, today, overdueIds, userId) : [],

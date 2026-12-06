@@ -1,3 +1,4 @@
+import { deliveryRoutes } from './deliveries.ts';
 import express from 'express';
 import multer from 'multer';
 import { z } from 'zod';
@@ -18,6 +19,7 @@ import * as S from './service.ts';
  */
 export const p9Routes = express.Router();
 const r = p9Routes;
+r.use(deliveryRoutes);
 const u = (_req: express.Request, res: express.Response) => res.locals.user;
 const q = (req: express.Request) => req.query as Record<string, string>;
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 120 * 1024 * 1024, files: 60, fields: 4 } });

@@ -1,8 +1,10 @@
+import { commercialDeliveryExamples, milestoneFileExamples, demoBidSides } from './seed-delivery-examples.ts';
+import { tenderPackages, inheritTenderPlan } from '../../../../packages/contracts/tender-milestones.ts';
 // P9 演示种子写入（协调人集成文件）。
 // 来源：fixtures/p9/*.json（数据组）+ seed-frontend.ts（前端演示数据，保证前端本地 ID 与后端记录对齐）。
 // 幂等：以 meta p9SeedVersion 为准，已写入则跳过；失败只告警不阻断服务器启动。
 // 注意：演示数据 only；生产路径不受影响；不含任何密钥与金额字段（报价版本只含商业条款）。
-import { saveRecord, setMeta, meta, now } from '../db.ts';
+import { db, record, saveRecord, setMeta, meta, now } from '../db.ts';
 import { getP9Seed } from './seed-data.ts';
 import { CHECKLIST_TEMPLATES } from '../../../../packages/contracts/p9.ts';
 import { BIDS, OPP_BIDS, PLAN_ITEMS, TODOS } from './seed-frontend.ts';
@@ -76,9 +78,65 @@ function rec(r: Record<string, unknown>): void {
   saveRecord({ ...r, updatedAt: now() });
 }
 
+function seedDeliveryExamples() {
+  const marker = 'p9AllBidDeliveryExamplesV1';
+  if (meta(marker,false)) return;
+  const insertFile = db.prepare(`INSERT OR IGNORE INTO p9_delivery_file
+    (bid,task,filename,content,state,revision,reason) VALUES (?,?,?,?,?,?,?)`);
+  db.exec('BEGIN');
+  try {
+    for (const [bidId, defaultSide] of demoBidSides) {
+      const bid = record(bidId);
+      if (!bid || bid.type !== 'bid') continue;
+      const opportunity = bid.opportunityId ? record(bid.opportunityId) : null;
+      const settings = inheritTenderPlan(bid.milestoneSettings, opportunity?.customerId === bid.customerId ? opportunity : null);
+      if (!settings.selectedSide) {
+        settings.selectedSide = defaultSide;
+        rec({...bid, milestoneSettings:settings});
+      }
+      const taskId = (key:string) => bidId === MAIN_BID ? key : bidId+'__'+key;
+      for (const sample of commercialDeliveryExamples) {
+        const stage = tenderPackages(bid.deadlineAt,{...settings,selectedSide:sample.side}).find(s=>s.key==='commercial')!;
+        const done = sample.state==='已完成' || sample.state==='已归档';
+        const id = taskId(sample.id);
+        if (!record(id)) rec({
+          id, type:'bid_task', bidId:bid.id, entityType:'bid', entityId:bid.id, customerId:bid.customerId,
+          name:sample.title, title:sample.side+'侧'+sample.title, node:stage.node, bidItemId:null, assigneeId:'U-018',
+          assigneeName:'张小小', assigneeRole:'SLS', source:'demo', priority:'P1', status:done?'done':'in_progress',
+          dueAt:stage.end, createdAt:now(), comments:[], completedAt:done?now():null, result:null, escalationLevel:null,
+        });
+        insertFile.run(bid.id,id,sample.title+'（示例）.txt',
+          Buffer.from(sample.side+'侧 · '+sample.title+'（演示数据）\n\n'+sample.content),sample.state,
+          sample.state==='待审核'?1:2,sample.reason || '');
+      }
+      for (const side of ['AC','DC'] as const) {
+        const milestones = tenderPackages(bid.deadlineAt,{...settings,selectedSide:side});
+        for (const sample of milestoneFileExamples) {
+          const stage = milestones.find(s=>s.key===sample.key)!;
+          insertFile.run(bid.id,stage.taskKey,side+'侧'+sample.name+'（示例）.txt',
+            Buffer.from(side+'侧 · '+sample.name+'\n'+sample.content),sample.state,
+            sample.state==='待审核'?1:2,'reason' in sample ? sample.reason : '');
+        }
+      }
+      const tech = tenderPackages(bid.deadlineAt,{...settings,selectedSide:'DC'}).find(s=>s.key==='stage-5')!;
+      for (const [key,title] of [['example-dc-parameters','设备参数清单'],['example-dc-interface','直流接口确认表']]) {
+        const id = taskId(key);
+        if (!record(id)) rec({id,type:'bid_task',bidId,entityType:'bid',entityId:bidId,customerId:bid.customerId,
+          name:title,title:'DC侧'+title,node:tech.node,bidItemId:null,assigneeId:'U-018',assigneeName:'张小小',
+          assigneeRole:'SLS',source:'demo',priority:'P1',status:'in_progress',dueAt:tech.end,createdAt:now(),comments:[]});
+        if (key==='example-dc-parameters') insertFile.run(bidId,id,'设备参数清单（示例）.txt',
+          Buffer.from('DC 侧设备参数清单 · 额定电压、容量与设备型号待复核。'),'待审核',1,'');
+      }
+    }
+    setMeta(marker,true);
+    db.exec('COMMIT');
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
+}
+
 export function seedP9(): void {
   try {
     if (String(meta('p9SeedVersion', '')) === P9_SEED_VERSION) return;
+    const hasExistingBids = !!db.prepare("SELECT 1 FROM records WHERE type='bid' LIMIT 1").get();
     const s = getP9Seed();
     const bid = s.bid as Record<string, any>;
     const atbArr = Array.isArray(bid.atb) ? bid.atb : [];
@@ -110,7 +168,7 @@ export function seedP9(): void {
 
     // 客户与商机（默认演示用户张小小 U-018 归属，保证列表可见）。
     rec({ id: CATL_CUSTOMER, type: 'customer', customerId: CATL_CUSTOMER, name: '宁德时代新能源', country: '中国', region: '亚太', roles: ['业主'], businessMode: 'utility_scale', ownerId: 'U-018', description: 'P9 演示客户（宁德时代·储能项目）。' });
-    rec({ id: CATL_OPP, type: 'opportunity', customerId: CATL_CUSTOMER, entityType: 'customer', entityId: CATL_CUSTOMER, name: '储能项目', stage: 'S4', businessMode: 'utility_scale', ownerId: 'U-018', description: 'P9 演示商机。' });
+    rec({ id: CATL_OPP, type: 'opportunity', customerId: CATL_CUSTOMER, entityType: 'customer', entityId: CATL_CUSTOMER, name: '储能项目', tenderSide:'DC', tenderDeadlineAt:shiftDate('2026-11-05'), stage: 'S4', businessMode: 'utility_scale', ownerId: 'U-018', description: 'P9 演示商机。' });
 
     // 主标。
     rec({
@@ -205,6 +263,7 @@ export function seedP9(): void {
     });
 
     setMeta('p9SeedVersion', P9_SEED_VERSION);
+    if (!hasExistingBids) seedDeliveryExamples();
   } catch (e) {
     console.warn('P9 seed skipped:', e instanceof Error ? e.message : String(e));
   }

@@ -37,7 +37,7 @@ import {initKnowledge,profiles,sourceCatalog,reindex,salesDocuments,knowledgeVer
 import {adminMemories,reviseMemory,verifyMemory,retryMemoryJob,listMemories,readMemory,memoryVersions,changeMemory,archivedMemories,migrateMemories} from './memory.ts';
 import {publicModelConfig,saveModelConfig,testModelConfig} from './model-config.ts';
 import {modelStatus} from './model.ts';
-import {createConversation,history,recent,startRun,controllers,prepareAction,executeDraft,executeBatch} from './agent.ts';
+import {createConversation,setConversationArchived,history,recent,startRun,controllers,prepareAction,executeDraft,executeBatch} from './agent.ts';
 import {AppError,scopeSchema} from '../../../packages/contracts/index.ts';
 import {initEvaluations} from './evaluations.ts';
 if(process.env.SALES_BUDDY_TEST_MODE==='1'&&(!testRuntime()||process.env.APP_PORT==='3001'))throw new Error('固定响应仅允许隔离测试数据库与测试端口');
@@ -86,7 +86,11 @@ app.get('/api/records/:id/detail',(req,res)=>{
  res.json({record:r,customer,parent,related:related.slice(0,80),relatedTotal:related.length});
 });
 app.post('/api/conversations',(req,res)=>{const body=z.object({scope:scopeSchema.optional(),kind:z.enum(['general','navigator']).optional()}).strict().parse(req.body);const scope=body.scope;if(body.kind==='navigator'&&scope?.objectType!=='opportunity')throw new AppError('INVALID_ARGUMENT','赢单领航员只关联具体商机');if(body.kind==='general'&&scope)throw new AppError('INVALID_ARGUMENT','普通对话不绑定客户或项目');res.json(createConversation(res.locals.user,scope));});
-app.get('/api/conversations',(req,res)=>{const scope=req.query.scope?scopeSchema.parse(JSON.parse(String(req.query.scope))):undefined;res.json(history(res.locals.user,scope));});
+app.get('/api/conversations',(req,res)=>{const scope=req.query.scope?scopeSchema.parse(JSON.parse(String(req.query.scope))):undefined;const archived=z.enum(['true','false']).optional().parse(req.query.archived)==='true';res.json(history(res.locals.user,scope,archived));});
+app.patch('/api/conversations/:id/archive',(req,res)=>{
+ const {archived}=z.object({archived:z.boolean()}).strict().parse(req.body);
+ res.json(setConversationArchived(res.locals.user,req.params.id,archived));
+});
 app.get('/api/conversations/:id',(req,res)=>{const c=own(res.locals.user,'conversations',req.params.id);const entity=c.scope?record(c.scope.objectId):null;const predecessor=entity?.type==='opportunity'&&entity.convertedFromLeadId?history(res.locals.user,{objectType:'lead',objectId:entity.convertedFromLeadId,customerId:entity.customerId}):[];res.json({...c,predecessorConversations:predecessor,kind:c.scope?.objectType==='opportunity'?'navigator':'general',messages:list('messages').filter(m=>m.conversationId===c.id&&m.userId===res.locals.user.id).reverse().map(m=>m.role==='assistant'?visibleAnswer({...m,...(get('answers',m.id)||{}),navigatorLinks:visibleNavigatorLinks(res.locals.user,(get('answers',m.id)||m).navigatorLinks||[])}):m),runs:list('runs').filter(r=>r.conversationId===c.id&&r.userId===res.locals.user.id)});});
 app.post('/api/conversations/:id/messages',(req,res)=>{const c=own(res.locals.user,'conversations',req.params.id);const question=z.string().parse(req.body.question),mode=userMode(req.body.mode);res.json(c.scope?startRun(res.locals.user,bearer(req),c.id,question,mode,req.body.origin==='system'?{origin:'system'}:{}):startGeneralRun(res.locals.user,c.id,question,mode));});
 app.get('/api/runs/:id/events',(req,res)=>{

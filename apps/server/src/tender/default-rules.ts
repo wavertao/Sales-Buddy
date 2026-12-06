@@ -1,3 +1,4 @@
+import { publicationPattern } from '../../../../packages/contracts/tender-publication.ts';
 import { DEFAULT_CHECKLIST } from './default-checklist.ts';
 import type { TenderRuleSet } from '../../../../packages/contracts/tender.ts';
 import { DEFAULT_LOCKED } from './judge.ts';
@@ -87,6 +88,7 @@ export const DEFAULT_RULES: Omit<TenderRuleSet, 'version' | 'updatedAt' | 'updat
   fields: [
     { id: 'f-energy', key: 'energy', label: '储能容量', pattern: '(\\d[\\d,.]*\\s*(?:MWh|GWh|兆瓦时))', normalize: 'number', unit: 'MWh', checkConflict: true, enabled: true },
     { id: 'f-power', key: 'power', label: '功率', pattern: '(\\d[\\d,.]*\\s*(?:MW|兆瓦))(?!h)', normalize: 'number', unit: 'MW', checkConflict: true, enabled: true },
+    { id:'f-published', key:'published', label:'招标文件发布日期', pattern:publicationPattern, normalize:'date', checkConflict:true, enabled:true },
     { id: 'f-deadline', key: 'deadline', label: '投标截止时间', pattern: '(?:投标截止时间|递交截止时间|开标时间|bid due date|last date (?:and time )?(?:for|of) (?:online )?(?:submission|bid submission)|proposal due date|deadline for submission|(?:rfp|tender|bid|proposal)s? closing (?:time|date))(?:[^\\d\\n]|\\d{1,2}(?:[:.]\\d{2})?\\s*(?:am|pm)\\b){0,50}?(\\d{4}\\s*[-./年]\\s*\\d{1,2}\\s*[-./月]\\s*\\d{1,2}日?|\\d{1,2}[-./]\\d{1,2}[-./]\\d{4}|\\d{1,2}\\s*(?:st|nd|rd|th)?\\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?,?\\s+\\d{4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?\\s+\\d{1,2},?\\s+\\d{4})', normalize: 'date', checkConflict: true, enabled: true },
     { id: 'f-security', key: 'bid_security', label: '投标保证金', pattern: '(?:投标保证金|bid security|earnest money deposit|EMD)[^\\d]{0,60}?((?:INR|Rs\\.?|USD|US\\$|\\$|人民币|¥)\\s?\\d[\\d,.]*\\s*(?:万元|元|lakhs?|crores?|million)?|\\d[\\d,.]*\\s*(?:万元|元|lakhs?|crores?|million))', normalize: 'text', checkConflict: true, enabled: true },
     { id: 'f-warranty', key: 'warranty', label: '质保期', pattern: '(?:质保期|保修期|warranty period|defect liability period)[^\\d]{0,40}(\\d{1,2}\\s*(?:年|个月|years?|months?))', normalize: 'text', checkConflict: true, enabled: true },

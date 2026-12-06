@@ -36,9 +36,16 @@ export function boundToolArguments(scope:Scope,name:string,args:any){
 }
 const chatNow=()=>new Date().toISOString();
 export function createConversation(u:User,scope?:Scope){const r=scope?authorize(u,scope):null,at=chatNow();const c={id:uid('conversation'),userId:u.id,...(scope?{scope}:{}),kind:scope?.objectType==='opportunity'?'navigator':'general',title:r?.name||'新的对话',createdAt:at,lastMessageAt:at};put('conversations',c.id,c,u.id,scope?.objectId||null);return c;}
-export function history(u:User,scope?:Scope){
+export function setConversationArchived(u:User,id:string,archived:boolean){
+ const conversation=own(u,'conversations',id);
+ const archivedAt=archived?(conversation.archivedAt||chatNow()):null;
+ const next={...conversation,archivedAt};
+ put('conversations',id,next,u.id,conversation.scope?.objectId||null);
+ return next;
+}
+export function history(u:User,scope?:Scope,archived=false){
  if(scope)authorize(u,scope);const messages=list('messages').filter(m=>m.userId===u.id&&m.role==='user');const runs=list('runs').filter(r=>r.userId===u.id);
- return list('conversations').filter(c=>c.userId===u.id&&(!scope||c.scope?.objectType===scope.objectType&&c.scope?.objectId===scope.objectId)).filter(c=>{try{if(c.scope)authorize(u,c.scope);if(c.cueAccess)own(u,'conversations',c.id);return true}catch{return false}}).map(c=>{const questions=messages.filter(m=>m.conversationId===c.id);const run=runs.find(r=>r.conversationId===c.id);const opportunity=c.scope?.objectType==='opportunity'?record(c.scope.objectId):null;const customer=opportunity?record(opportunity.customerId):null;return{...c,...(opportunity?{navigatorContext:{opportunityId:opportunity.id,opportunityName:opportunity.name,customerId:customer?.id||opportunity.customerId,customerName:customer?.name||'未设置客户名称'}}:{}),kind:c.scope?.objectType==='opportunity'?'navigator':'general',title:c.title===(c.scope?record(c.scope.objectId)?.name:null)&&questions.length?String(questions.at(-1).content).slice(0,48):c.title,messageCount:questions.length,lastQuestion:questions[0]?.content,lastStatus:run?.status||null};}).sort((a,b)=>Date.parse(b.lastMessageAt||b.createdAt)-Date.parse(a.lastMessageAt||a.createdAt));
+ return list('conversations').filter(c=>c.userId===u.id&&Boolean(c.archivedAt)===archived&&(!scope||c.scope?.objectType===scope.objectType&&c.scope?.objectId===scope.objectId)).filter(c=>{try{if(c.scope)authorize(u,c.scope);if(c.cueAccess)own(u,'conversations',c.id);return true}catch{return false}}).map(c=>{const questions=messages.filter(m=>m.conversationId===c.id);const run=runs.find(r=>r.conversationId===c.id);const opportunity=c.scope?.objectType==='opportunity'?record(c.scope.objectId):null;const customer=opportunity?record(opportunity.customerId):null;return{...c,...(opportunity?{navigatorContext:{opportunityId:opportunity.id,opportunityName:opportunity.name,customerId:customer?.id||opportunity.customerId,customerName:customer?.name||'未设置客户名称'}}:{}),kind:c.scope?.objectType==='opportunity'?'navigator':'general',title:c.title===(c.scope?record(c.scope.objectId)?.name:null)&&questions.length?String(questions.at(-1).content).slice(0,48):c.title,messageCount:questions.length,lastQuestion:questions[0]?.content,lastStatus:run?.status||null};}).sort((a,b)=>Date.parse(b.lastMessageAt||b.createdAt)-Date.parse(a.lastMessageAt||a.createdAt));
 }
 export function recent(u:User){
  const map=new Map<string,any>();for(const c of history(u)){if(!c.messageCount||!c.scope)continue;const key=c.scope.objectType+':'+c.scope.objectId;const old=map.get(key);if(old){old.count++;old.turnCount+=c.messageCount;continue;}const r=record(c.scope.objectId);map.set(key,{...c,title:r.name,count:1,turnCount:c.messageCount});}return [...map.values()];

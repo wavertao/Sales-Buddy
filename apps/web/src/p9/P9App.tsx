@@ -4,24 +4,24 @@ import './p9.css';
 import * as D from './demo';
 import type { Api } from './live';
 import { P9Provider, useP9 } from './store';
-import { DetailHeader, Dock, Sidebar } from './shell';
+import { DetailHeader, Dock } from './shell';
 import { Btn, Toast } from './ui';
 import { BidList, EntryModals, OppBids } from './screens/list';
 import { Cockpit } from './screens/cockpit';
 import { AdvanceModal, Basic, RollbackModal, RoundModal, Strategy } from './screens/basic';
 import { Plan } from './screens/plan';
-import { Docs } from './screens/docs';
+import { TaskPages } from './screens/docs';
 import { Files, Meetings } from './screens/meetings';
-import { ClarCommentModal, CommentModal, CompleteModal, Todos } from './screens/todos';
+import { ClarCommentModal, CommentModal, CompleteModal } from './screens/todos';
 import { Bafo, Review, Submit } from './screens/submit';
 import { Mobile } from './screens/mobile';
 import { AlertTriangle, Clock3, Inbox, LoaderCircle, RefreshCw, Sparkles } from 'lucide-react';
 
 function Detail() {
-  const { tab, modal, meetingId, dockOpen, setDockOpen } = useP9();
+  const { bid, tab, modal, meetingId, dockOpen, setDockOpen } = useP9();
   const body = {
-    cockpit: <Cockpit />, basic: <Basic />, strategy: <Strategy />, plan: <Plan />, docs: <Docs />, meetings: <Meetings />,
-    files: <Files />, todos: <Todos />, submit: <Submit />, bafo: <Bafo />, review: <Review />,
+    cockpit: <Cockpit key={bid.id} />, basic: <Basic />, strategy: <Strategy key={bid.id} />, plan: <Plan key={bid.id} />, docs: <TaskPages key={bid.id} section="docs"/>, meetings: <Meetings />,
+    files: <Files key={bid.id} />, todos: <TaskPages key={bid.id} section="todos"/>, submit: <Submit />, bafo: <Bafo />, review: <Review />,
   }[tab];
   // 会议详情顶栏右侧显示会议时间（设计稿 P9.5.2）
   const right = tab === 'meetings' && meetingId ? <>
@@ -30,7 +30,6 @@ function Detail() {
   </> : undefined;
   return (
     <div className="p9-page">
-      <Sidebar />
       <main className="p9-main">
         <DetailHeader right={right} />
         <div className="p9-work">
