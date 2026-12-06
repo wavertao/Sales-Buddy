@@ -7,6 +7,7 @@ import {
   applyOps, checklistItemFields, checklistNameKey, checklistRoleEntrySchema, checklistRolesInUse, nextChecklistId, validateChecklistOps, type ChecklistDraft,
 } from '../../../../packages/contracts/checklist-ops.ts';
 import type { ChecklistRole, ReviewItem, TenderRuleSet } from '../../../../packages/contracts/tender.ts';
+import { upgradeSubcategoryIds } from './checklist-migration.ts';
 import { applyDorDefaults } from './dor-module-defaults.ts';
 import { modelStatus } from '../model.ts';
 import { extractFile, extOf, readXlsxRows } from './extract.ts';
@@ -74,7 +75,7 @@ type ImportChanges = {
 
 export type ChecklistImportMode = 'merge' | 'replace';
 export function reconcileChecklistImport<T extends ChecklistDraft>(current: T, incoming: ImportedItem[], mode: ChecklistImportMode = 'merge', templateRoles: ChecklistRole[] = []) {
-  const draft = structuredClone(current);
+  const draft = upgradeSubcategoryIds(structuredClone(current));
   const changes: ImportChanges = { added: [], updated: [], disabled: [], deleted: [], addedRoles: [] };
   const seen = new Set<string>();
   const references = new Map<string, string>();

@@ -1,6 +1,8 @@
 import type { ChecklistModule, OwnerRule, ProgramCheck, RedLine, ReviewItem, TeamRole } from '../../../../packages/contracts/tender.ts';
 import { BUILTIN_MODULES, tenderCategoryLabel } from '../../../../packages/contracts/tender.ts';
 
+import { nextChecklistId, type ChecklistDraft } from '../../../../packages/contracts/checklist-ops.ts';
+
 export interface LegacyItem {
   id: string; category: string; name: string; ask: string; focus: string[];
   levels: { level: ProgramCheck['result']; when: string }[];
@@ -38,6 +40,38 @@ export function defaultModules(owners: OwnerRule[] = []): ChecklistModule[] {
       ],
     };
   });
+}
+
+export function upgradeSubcategoryIds<T extends ChecklistDraft>(rules: T): T {
+  const reserved = rules.modules.flatMap((module) => module.subcategories);
+  const owners = new Map<string, string>();
+  const replacements = new Map<string, Map<string, string>>();
+  const modules = rules.modules.map((module) => {
+    const changed = new Map<string, string>();
+    const subcategories = module.subcategories.map((subcategory) => {
+      const owner = owners.get(subcategory.id);
+      if (owner === undefined || owner === module.id) {
+        owners.set(subcategory.id, module.id);
+        return subcategory;
+      }
+      let id = changed.get(subcategory.id);
+      if (!id) {
+        id = nextChecklistId('sub', reserved);
+        reserved.push({ ...subcategory, id });
+        changed.set(subcategory.id, id);
+      }
+      return { ...subcategory, id };
+    });
+    if (!changed.size) return module;
+    replacements.set(module.id, changed);
+    return { ...module, subcategories };
+  });
+  if (!replacements.size) return rules;
+  const items = rules.items.map((item) => {
+    const id = item.subcategoryId && replacements.get(item.moduleId)?.get(item.subcategoryId);
+    return id ? { ...item, subcategoryId: id } : item;
+  });
+  return { ...rules, modules, items };
 }
 
 export const normalizeChecklistCategory = (category: string) => category === 'deviation' ? 'commercial' : category;

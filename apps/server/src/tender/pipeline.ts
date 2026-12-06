@@ -1,4 +1,5 @@
 import { normalizeChecklistCategory } from './checklist-migration.ts';
+import { startParsePhase, measureParsePhase, withParseStats } from '../parse-stats.ts';
 import { now, uid } from '../db.ts';
 import type {
   DecompItem, ExcludedClause, FieldHit, FieldSummary, FileRole, JudgeSummary, OverrideLink, ParsedFile, RulePreviewClause, Severity, Strength,
@@ -336,8 +337,10 @@ const addDays = (iso: string, days: number) => {
 };
 
 /** 分解表的统计项：解析和人工改判后都按这里重算。 */
-export function itemStats(items: DecompItem[], modules: TenderRuleSet['modules'] = []) {
-  const byCategory = Object.fromEntries([...new Set([...BUILTIN_MODULES, ...modules.map((m) => m.id), ...items.map((i) => i.category)])].map((id) => [id, items.filter((i) => i.category === id).length])) as Record<TenderCategory, number>;
+export function itemStats(items: DecompItem[], modules: Pick<TenderRuleSet['modules'][number], 'id'>[] = []) {
+  const categoryIds = modules.length ? modules.map(({ id }) => id) : BUILTIN_MODULES;
+  const byCategory = Object.fromEntries([...new Set([...categoryIds, ...items.map(({ category }) => category)])].map((id) => [id, 0])) as Record<TenderCategory, number>;
+  for (const { category } of items) byCategory[category]++;
   const risks = { high: 0, medium: 0, low: 0 } as Record<Severity, number>;
   for (const it of items) for (const r of it.risks) risks[r.severity]++;
   return { byCategory, risks, mandatory: items.filter((i) => i.strength === 'mandatory' || i.strength === 'prohibited').length };
@@ -360,15 +363,23 @@ export const titleOfClause = (text: string) => titleOf(text);
 
 export type ParseOptions = { projectType?: TenderProjectType; judge?: JudgeRunner; onProgress?: (p: TenderProgress) => void; onExcluded?: (runId: string, excluded: ExcludedClause[]) => void };
 
-export async function parsePackage(rules: TenderRuleSet, packageName: string, files: SourceFile[], source: 'sample' | 'upload', opts: ParseOptions = {}): Promise<TenderParseResult> {
+export function parsePackage(rules: TenderRuleSet, packageName: string, files: SourceFile[], source: 'sample' | 'upload', opts: ParseOptions = {}): Promise<TenderParseResult> {
+  return withParseStats(() => parsePackageWithStats(rules, packageName, files, source, opts));
+}
+
+async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, files: SourceFile[], source: 'sample' | 'upload', opts: ParseOptions): Promise<TenderParseResult> {
   const t0 = Date.now();
   const progress = opts.onProgress || (() => undefined);
   const c = compile(rules);
   const { maxPagesPerFile, minCharsPerPage, minCategoryScore } = rules.options;
   const warnings: string[] = [];
+  const modules = rules.modules.map(({ id, name, order }) => ({ id, name, order }));
+  const moduleIds = new Set(modules.map(({ id }) => id));
+  const asModule = (category?: TenderCategory) => category && moduleIds.has(category) ? category : undefined;
 
   // 1 抽取
   // 整包里常见「文件夹 + 同内容的压缩包」：先抽散文件，压缩包里内容完全相同的文件跳过
+  const endExtract = startParsePhase('extract');
   const extracted: Extracted[] = [];
   const dedupe = newDedupe();
   const ordered = [...files].sort((a, b) => Number(extOf(a.name) === 'zip') - Number(extOf(b.name) === 'zip'));
@@ -376,6 +387,9 @@ export async function parsePackage(rules: TenderRuleSet, packageName: string, fi
     progress({ stage: 'extract', done: i, total: files.length, message: `抽取 ${f.name}` });
     extracted.push(...(await extractFile(f, maxPagesPerFile, minCharsPerPage, dedupe)));
   }
+
+  endExtract();
+  const endSplit = startParsePhase('split');
 
   // 2 角色 + 3 切分
   type Work = { file: ParsedFile; ex: Extracted; extract: boolean; clauses: Clause[]; sections: Section[] };
@@ -428,13 +442,17 @@ export async function parsePackage(rules: TenderRuleSet, packageName: string, fi
   // 候选比规则的进表条件宽得多：有任何信号就交给模型，规则不再替人把条款删掉
   const candidates: Candidate[] = opts.judge ? rows.filter((r) => r.tag.strength || r.tag.risks.length || r.tag.score > 0 || r.itemHits.length).map((r) => ({
     key: r.clauseKey, text: r.cl.text.slice(0, CLAUSE_TEXT_CAP), section: r.cl.section.title, fileName: r.w.file.name, fileRole: r.w.file.role,
-    hint: { category: r.tag.category || r.itemHits[0]?.moduleId, strength: r.tag.strength, risks: r.tag.risks.map((x) => x.label), items: r.itemHits.length ? r.itemHits.map((i) => i.id) : undefined },
+    hint: { category: asModule(r.tag.category) || r.itemHits[0]?.moduleId, strength: r.tag.strength, risks: r.tag.risks.map((x) => x.label), items: r.itemHits.length ? r.itemHits.map((i) => i.id) : undefined },
   })) : [];
   const riskLabels = rules.risks.filter((r) => r.enabled).map((r) => r.label);
   const reviewItems = (rules.items || []).filter((i) => i.enabled);
   const reviewById = new Map(reviewItems.map((item) => [item.id, item]));
   const rootOf = (item: ReviewItem) => item.dedupe?.role === 'related' ? item.dedupe.primaryItemId || item.id : item.id;
-  const outcome: JudgeOutcome | undefined = opts.judge && candidates.length ? await opts.judge(candidates, rules.judge, progress, riskLabels, reviewItems) : undefined;
+  endSplit();
+  const judgeRunner = opts.judge;
+  const outcome: JudgeOutcome | undefined = judgeRunner && candidates.length
+    ? await measureParsePhase('judge', () => judgeRunner(candidates, rules.judge, progress, riskLabels, reviewItems, modules))
+    : undefined;
   // 模型自拟的风险名去掉空格后和规则库重名的，统一成规则库的名称和处理建议
   const ruleRisk = new Map(rules.risks.map((r) => [r.label.replace(/\s+/g, ''), r]));
   const canonRisk = (x: { label: string; severity: Severity; advice: string }) => {
@@ -449,7 +467,7 @@ export async function parsePackage(rules: TenderRuleSet, packageName: string, fi
   const valuesOf = new Map<DecompItem, NonNullable<NonNullable<JudgeOutcome['verdicts'] extends Map<string, infer V> ? V : never>['values']>>();
   for (const { w, cl, tag, keep, itemHits, clauseKey: key, ruleRisks } of rows) {
     const verdict = outcome?.verdicts.get(key);
-    const ruleCategory = tag.category ?? itemHits[0]?.moduleId;
+    const ruleCategory = itemHits[0]?.moduleId ?? asModule(tag.category);
     const ruleKeep = keep || (!verdict && itemHits.length > 0);
     const merged: Merged = outcome
       ? mergeVerdict({ keep: ruleKeep, category: ruleCategory, strength: tag.strength, risks: ruleRisks }, outcome.verdicts.get(key), rules.judge.minConfidence, outcome.source)
@@ -460,17 +478,17 @@ export async function parsePackage(rules: TenderRuleSet, packageName: string, fi
       if (reason) excluded.push({ clauseKey: key, text: cl.text.slice(0, CLAUSE_TEXT_CAP), fileId: w.file.id, fileName: w.file.name, fileRole: w.file.role, section: cl.section.title, page: cl.page, reason, score: tag.score, amended: amendedSections.has(`${w.file.name}::${cl.section.title}`), ruleCategory: tag.category, ruleStrength: tag.strength });
       continue;
     }
-    const matched = verdict?.requirements?.filter((req) => req.reviewItem && reviewById.has(req.reviewItem) && cl.text.includes(req.text)) || [];
+    const matched = verdict?.isRequirement ? verdict.requirements?.filter((req) => cl.text.includes(req.text)) || [] : [];
     const requirements = matched.length ? matched : [{
-      text: cl.text, reviewItem: verdict?.reviewItem || (!verdict ? itemHits[0]?.id : undefined),
+      text: cl.text, category: undefined, reviewItem: verdict?.isRequirement ? verdict.reviewItem : itemHits[0]?.id,
       alsoInvolved: itemHits.map((item) => item.id),
     }];
-    const groups = new Map<string, { text: string; selectedId?: string; ids: Set<string> }>();
+    const groups = new Map<string, { text: string; category?: TenderCategory; selectedId?: string; ids: Set<string> }>();
     for (const req of requirements) {
       const selected = req.reviewItem ? reviewById.get(req.reviewItem) : undefined;
       const root = selected ? rootOf(selected) : undefined;
-      const groupKey = JSON.stringify([req.text, root]);
-      const group = groups.get(groupKey) || { text: req.text, selectedId: selected?.id, ids: new Set<string>() };
+      const groupKey = JSON.stringify([req.text, root || asModule(req.category ?? undefined)]);
+      const group = groups.get(groupKey) || { text: req.text, category: req.category ?? undefined, selectedId: selected?.id, ids: new Set<string>() };
       if (selected) group.ids.add(selected.id);
       for (const id of req.alsoInvolved || []) {
         const related = reviewById.get(id);
@@ -478,19 +496,16 @@ export async function parsePackage(rules: TenderRuleSet, packageName: string, fi
       }
       groups.set(groupKey, group);
     }
-    for (const { text, selectedId, ids } of groups.values()) {
+    for (const { text, category, selectedId, ids } of groups.values()) {
       const selected = selectedId ? reviewById.get(selectedId) : undefined;
       const reviewItem = selected && ids.size > 1 ? reviewById.get(rootOf(selected)) || selected : selected;
       const alsoInvolved = reviewItem ? [...ids].filter((id) => id !== reviewItem.id) : [];
-      const itemKey = groups.size > 1 ? key + ':req:' + clauseKey((reviewItem?.id || '') + ':' + text) : key;
-      const m = { ...merged, category: reviewItem?.moduleId || merged.category };
-      if (!m.category) continue;
-      m.category = normalizeChecklistCategory(m.category);
-      const dedupe = text.slice(0, 140).toLowerCase().replace(/[^a-z0-9一-龥]/g, '') + (matched.length ? ':' + (reviewItem?.id || '') : '');
+      const itemKey = groups.size > 1 ? key + ':req:' + clauseKey((reviewItem?.id || asModule(category) || '') + ':' + text) : key;
+      const m = { ...merged, category: asModule(reviewItem?.moduleId) || asModule(category ?? merged.category) || 'unassigned' };
+      const dedupe = text.slice(0, 140).toLowerCase().replace(/[^a-z0-9一-龥]/g, '') + (matched.length ? ':' + (reviewItem?.id || m.category) : '');
       if (seen.has(dedupe)) continue;
       seen.add(dedupe);
       // 程序校验与兜底：审查项的数值红线、标准与资质库；结论冲突以程序为准并标待确认
-      if (!reviewItem && !rules.modules.some((module) => module.id === m.category)) m.category = tag.category ?? 'commercial';
       const applicability = reviewItem?.applicability;
       const applicable = opts.projectType && applicability?.length && !applicability.includes('全部')
         ? applicability.includes(opts.projectType) : undefined;
@@ -548,7 +563,7 @@ export async function parsePackage(rules: TenderRuleSet, packageName: string, fi
     [...p.text.matchAll(/^\s*(Schedule\s+[0-9]{1,2}[A-Z]?)\s*\|\s*([^|\n]{3,60})/gim)].map((m) => `${m[1]} ${m[2].trim()}`))))].slice(0, 40);
   return {
     id, packageName, source, createdAt: now(), durationMs: Date.now() - t0, ruleVersion: rules.version, judge, schedules,
-    files: parsed, fields, overrides, items,
+    files: parsed, fields, overrides, items, modules,
     stats: {
       files: parsed.length, pages: parsed.reduce((s, f) => s + f.pages, 0),
       scannedFiles: parsed.filter((f) => f.status === 'scanned').length,

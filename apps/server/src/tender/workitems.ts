@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { get, put } from '../db.ts';
 import { modelStatus } from '../model.ts';
+import { withParseModelMeta } from '../parse-stats.ts';
 import { tenderCategoryLabel } from '../../../../packages/contracts/tender.ts';
 import type { ChecklistModule, ChecklistRole, DecompItem, TeamRole, TenderProgress, TenderWorkItem } from '../../../../packages/contracts/tender.ts';
 import { defaultModelCall, type ModelCall } from './judge.ts';
@@ -21,7 +22,10 @@ const DIRECT = 100;
 const CHUNK = 40;
 const RANK = { prohibited: 4, mandatory: 3, required: 2, recommended: 1 } as const;
 /** 超时、坏 JSON 都重试一次 */
-async function twice<T>(f: () => Promise<T>) { try { return await f(); } catch { return f(); } }
+async function twice<T>(f: () => Promise<T>) {
+  try { return await f(); }
+  catch { return withParseModelMeta({ retry: true }, f); }
+}
 const hash = (v: unknown, n = 12) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, n);
 
 const itemSchema = z.object({
@@ -84,7 +88,7 @@ export function strongestOf(items: DecompItem[]) {
 }
 
 export function makeGrouper(call: ModelCall = defaultModelCall, model: string | null = modelStatus().model): Grouper {
-  return async (items, schedules, onProgress, modules = [], roles = []) => {
+  return async (items, _schedules, onProgress, modules = [], roles = []) => {
     const roleCodes = roles.length ? roles.map(({ code }) => code) : [...new Set(items.flatMap(({ owner, reviewer }) => [owner, reviewer]))];
     const present = new Set(items.map((item) => item.category));
     const cats = [...new Set([...modules.map((module) => module.id), ...present])].filter((category) => present.has(category));

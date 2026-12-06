@@ -1,9 +1,9 @@
 import type {
-  ChatMsg, Checklist, ChecklistModule, ChecklistOp, CkItem, DeliverableMode, ModuleDefaults, RedLine, RiskLevel, Role, RoleDef,
+  ChatMsg, Checklist, ChecklistModule, ChecklistOp, CkItem, DeliverableMode, ModuleDefaults, RedLine, RiskLevel, Role,
   StandardEntry, TrialBidOption, TrialReport, TrialRow,
 } from './types';
 import { DEFAULT_ROLES, LEGACY_ROLES, ROLE_ALIAS } from './types';
-import { checklistTrialInput } from '../../../../../packages/contracts/tender';
+import { checklistTrialInput, type ForcedChecklistPublication, type FullTrialJob, type FullTrialScope } from '../../../../../packages/contracts/tender';
 
 type Api = (path: string, options?: Record<string, unknown>) => Promise<any>;
 type Any = any;
@@ -231,7 +231,9 @@ export type Loaded = {
   published: Checklist; draft: Checklist | null; draftRev: number;
   version: number; updatedAt: string; updatedBy: string;
   canEdit: boolean; isAdmin: boolean; model: string | null;
-  trials: Record<string, { itemHash: string; passed: boolean; at: string }>;
+  trials: Record<string, { itemHash: string; passed: boolean; at: string; noSample?: boolean }>;
+  forced?: ForcedChecklistPublication;
+  unverified: Record<string, number>;
   raw: Any;
 };
 const PREVIEW_KEY = 'sb-checklist-preview-draft';
@@ -242,6 +244,11 @@ const read = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(
 const write = (k: string, v: unknown) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch { /* 浏览器存储不可用时只是不保留草稿 */ } };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const token = () => { try { return localStorage.getItem('sb-token') || ''; } catch { return ''; } };
+
+export type PublishOverride = { reason: string; acceptUntrialed?: boolean };
+export class PublishTrialConflict extends Error {
+  constructor(message: string, readonly missing: string[], readonly failed: string[]) { super(message); }
+}
 
 export function makeSource(api: Api) {
   let mode: 'live' | 'preview' = 'live';
@@ -260,6 +267,8 @@ export function makeSource(api: Api) {
       version: j.rules.version, updatedAt: j.rules.updatedAt, updatedBy: j.rules.updatedBy,
       canEdit: !!j.canEdit, isAdmin: !!j.isAdmin, model: j.model || null,
       trials: mode === 'live' ? j.trials || {} : read(PREVIEW_TRIALS, {}),
+      forced: j.rules.forced,
+      unverified: j.unverified || {},
       raw,
     };
   }
@@ -273,10 +282,27 @@ export function makeSource(api: Api) {
     if (mode === 'preview') { write(PREVIEW_KEY, null); return; }
     await api('/tender/rules/draft', { method: 'DELETE' });
   }
-  async function publish(draftRev: number, note: string, override?: string) {
+  async function publish(draftRev: number, note: string, override?: PublishOverride) {
     if (mode === 'preview') throw new Error('后端还没升级到新的审查清单结构，暂时不能发布。改动已暂存在本机浏览器');
-    return api('/tender/rules/publish', { method: 'POST', body: { draftRev, note, ...(override ? { override: { reason: override } } : {}) } });
+    const response = await fetch('/api/tender/rules/publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token() },
+      body: JSON.stringify({ draftRev, note, override }),
+    });
+    const data = await response.json();
+    if (response.status === 409 && Array.isArray(data.missing) && Array.isArray(data.failed)) {
+      throw new PublishTrialConflict(data.message || data.error, data.missing, data.failed);
+    }
+    if (!response.ok) throw new Error(data.message || data.error || '发布失败');
+    return data;
   }
+
+  const fullTrialPath = '/tender/rules/trial/full';
+  const latestFullTrial = (): Promise<FullTrialJob | null> => api(fullTrialPath + '/latest');
+  const startFullTrial = (draftRev: number, bidIds: string[], scope: FullTrialScope): Promise<{ jobId: string; items: number; bids: number; estimatedCalls: number }> =>
+    api(fullTrialPath, { method: 'POST', body: { draftRev, bidIds, scope } });
+  const fullTrial = (id: string): Promise<FullTrialJob> => api(fullTrialPath + '/' + encodeURIComponent(id));
+  const cancelFullTrial = (id: string): Promise<FullTrialJob> => api(fullTrialPath + '/' + encodeURIComponent(id) + '/cancel', { method: 'POST' });
 
   async function trialBids(): Promise<TrialBidOption[]> {
     if (mode === 'preview') return PREVIEW_BIDS;
@@ -345,7 +371,7 @@ export function makeSource(api: Api) {
     download(new Blob(['﻿' + checklistCsv(cl)], { type: 'text/csv;charset=utf-8' }), `审查清单-${new Date().toISOString().slice(0, 10)}.csv`);
   }
 
-  return { load, saveDraft, discardDraft, publish, trialBids, runTrial, lastTrial, answer, regenTerms, assistant, importFile, exportFile, get mode() { return mode; }, get roleDict() { return roleDict(); } };
+  return { load, saveDraft, discardDraft, publish, latestFullTrial, startFullTrial, fullTrial, cancelFullTrial, trialBids, runTrial, lastTrial, answer, regenTerms, assistant, importFile, exportFile, get mode() { return mode; }, get roleDict() { return roleDict(); } };
 }
 export type Source = ReturnType<typeof makeSource>;
 

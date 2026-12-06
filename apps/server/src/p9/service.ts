@@ -8,7 +8,7 @@ import { dateOnly, fmt, parseDate, validateReschedule } from './plan.ts';
 import { tryAdvance } from './state-machine.ts';
 import { allocateBidNumber, canViewQuote, childById, children, collections, loadBid, loadChild, newId, requireQuoteAccess, saveBid, saveChild, stamp } from './store.ts';
 import { allowedRecord, canAccess } from '../crm.ts';
-import { allRecords, put, record } from '../db.ts';
+import { allRecords, get, put, record } from '../db.ts';
 import { tenderCategoryLabel } from '../../../../packages/contracts/tender.ts';
 import type { ChecklistModule, ClauseReview, DecompItem, TenderParseResult, TenderProgress, TenderProjectType, TenderWorkItem } from '../../../../packages/contracts/tender.ts';
 import { getRun, parseSample, parseUpload, readRunFile, runningJobForBid, startJob } from '../tender/service.ts';
@@ -16,6 +16,7 @@ import { getRules } from '../tender/rules.ts';
 import { applyFeedback, excludedOf, reviewClause } from '../tender/review.ts';
 import { fallbackGroups, makeGrouper, strongestOf, type Grouper } from '../tender/workitems.ts';
 import { modelStatus } from '../model.ts';
+import { finalizeParseStats, measureParsePhase, runInParseStats, startParsePhase } from '../parse-stats.ts';
 import type { SourceFile } from '../tender/extract.ts';
 
 /** 业务时钟日期（db.now() 的日期部分，仓库约定；绝不硬编码 2026-10-24，演示时钟由 BUSINESS_CLOCK 控制）。 */
@@ -722,37 +723,40 @@ export function aiCheck(user: User, id: string) {
  * 同一类别同一文件的条目按 tenderKey 覆盖更新（仅限未开始的），重传新版不会重复生成。
  */
 export async function parseTenderForBid(user: User, bidId: string, input: { sample?: string; projectType?: TenderProjectType; upload?: { name: string; files: SourceFile[] } }, onProgress?: (p: TenderProgress) => void, deps: { grouper?: Grouper } = {}) {
-  const bid = loadBid(user, bidId);
-  const result = input.sample
-    ? await parseSample(user.name, input.sample, onProgress, input.projectType)
-    : await parseUpload(user.name, input.upload?.name || '', input.upload?.files || [], onProgress, input.projectType);
-  const doc: BidDoc = {
-    ...childBase(bid, newId('DOC'), 'bid_doc', result.packageName), filename: result.packageName,
-    category: '招标文件原件', version: 'v' + (children<BidDoc>(bid.id, 'bid_doc').filter((d) => d.tenderRunId).length + 1),
-    size: `${result.stats.files} 个文件 · ${result.stats.pages} 页`, uploader: user.id, status: 'parsed',
-    chapters: [], parseStatus: 'parsed', parseError: null, tenderRunId: result.id,
-  };
-  saveChild(doc);
-  const rules = getRules();
-  applyFeedback(bid.id, result, rules);
-  // 模型判断过的结果再归纳成工作项；没配模型或判断没走模型时按「类别 + 文件」分组
-  const grouper = deps.grouper ?? (result.judge?.mode === 'model' && rules.judge.enabled && modelStatus().configured ? makeGrouper() : undefined);
-  const applicableItems = result.items.filter((item) => item.applicable !== false);
-  if (grouper && applicableItems.length) {
-    try { result.workItems = await grouper(applicableItems, result.schedules || [], onProgress || (() => undefined), rules.modules, rules.roles); }
-    catch { result.workItems = undefined; }
+  return runInParseStats(async () => {
+    const bid = loadBid(user, bidId);
+    const rules = getRules();
+    const result = input.sample
+      ? await parseSample(user.name, input.sample, onProgress, input.projectType)
+      : await parseUpload(user.name, input.upload?.name || '', input.upload?.files || [], onProgress, input.projectType);
+    const doc: BidDoc = {
+      ...childBase(bid, newId('DOC'), 'bid_doc', result.packageName), filename: result.packageName,
+      category: '招标文件原件', version: 'v' + (children<BidDoc>(bid.id, 'bid_doc').filter((d) => d.tenderRunId).length + 1),
+      size: `${result.stats.files} 个文件 · ${result.stats.pages} 页`, uploader: user.id, status: 'parsed',
+      chapters: [], parseStatus: 'parsed', parseError: null, tenderRunId: result.id,
+    };
+    saveChild(doc);
+    applyFeedback(bid.id, result, rules);
+    // 模型判断过的结果再归纳成工作项；没配模型或判断没走模型时按「类别 + 文件」分组
+    const grouper = deps.grouper ?? (result.judge?.mode === 'model' && rules.judge.enabled && modelStatus().configured ? makeGrouper() : undefined);
+    const applicableItems = result.items.filter((item) => item.applicable !== false);
+    if (grouper && applicableItems.length) {
+      try {
+        result.workItems = await measureParsePhase('group', () => grouper(applicableItems, result.schedules || [], onProgress || (() => undefined), rules.modules, rules.roles));
+      }
+      catch { result.workItems = undefined; }
+    }
+    const out = syncTenderItems(bid, result, rules.modules);
+    let next = loadBid(user, bidId);
+    if (['idle', 'planning', 'plan_draft', 'decomposing'].includes(next.aiPipeline)) next = saveBid({ ...next, aiPipeline: 'decomposing', aiLastError: null });
+    finalizeParseStats(result);
     put('tender_runs', result.id, result);
-  }
-  const out = syncTenderItems(bid, result, rules.modules);
-  let next = loadBid(user, bidId);
-  if (['idle', 'planning', 'plan_draft', 'decomposing'].includes(next.aiPipeline)) next = saveBid({ ...next, aiPipeline: 'decomposing', aiLastError: null });
-  return { doc, result, items: out, pipeline: next.aiPipeline };
+    const index = get<Record<string, unknown>>('tender_run_index', result.id);
+    if (index) put('tender_run_index', result.id, { ...index, durationMs: result.durationMs });
+    return { doc, result, items: out, pipeline: next.aiPipeline };
+  });
 }
-/**
- * 写回分解条目：有工作项分组就按工作项，否则按「类别 + 文件」。改判后归属变了的要求（换了类别、被捞回的）不在原工作项里，走兜底分组。
- * 已开始的条目不动；没开始的条目如果要求被改走了，清零留痕，不删除。
- */
-function syncTenderItems(bid: P9Bid, result: TenderParseResult, modules: ChecklistModule[]) {
+function planTenderItems(result: TenderParseResult, modules: ChecklistModule[]) {
   const applicableItems = result.items.filter((item) => item.applicable !== false);
   const byKey = new Map(applicableItems.map((i) => [i.clauseKey || i.id, i]));
   const placed = new Set<string>();
@@ -772,12 +776,20 @@ function syncTenderItems(bid: P9Bid, result: TenderParseResult, modules: Checkli
     const to = plan.find((p) => p.w.key === it.workItemKey);
     const from = plan.find((p) => p.its.includes(it));
     if (!to || !from || to === from) continue;
+    if (to.w.category !== it.category && (to.w.category === 'unassigned' || it.category === 'unassigned')) continue;
     from.its.splice(from.its.indexOf(it), 1);
     to.its.push(it);
   }
-  for (let i = plan.length - 1; i >= 0; i--) if (!plan[i].its.length) plan.splice(i, 1);
+  return plan.filter((p) => p.its.length);
+}
+
+/** 写回当前分组。已开始的条目不动，已移空的待办条目清零留痕。 */
+function syncTenderItems(bid: P9Bid, result: TenderParseResult, modules: ChecklistModule[]) {
+  const stopGrouping = startParsePhase('group');
+  const plan = planTenderItems(result, modules);
   const groups = new Map(plan.map((p) => [p.w.key, p.its]));
   const meta = new Map(plan.map((p) => [p.w.key, p.w]));
+  stopGrouping();
   const existing = new Map(children<BidItem>(bid.id, 'bid_item').filter((x) => x.tenderKey).map((x) => [String(x.tenderKey), x]));
   const today = todayStr();
   const fallbackEnd = dateOnly(bid.deadlineAt);
@@ -831,9 +843,17 @@ export function reviewTenderClause(user: User, bidId: string, key: string, body:
   const run = latestRun(bidId);
   const rules = getRules();
   const category = body.category;
-  if (category && category !== 'deviation' && !rules.modules.some((module) => module.id === category)
+  if (category && category !== 'deviation' && category !== 'unassigned'
+    && !run.modules?.some((module) => module.id === category) && !rules.modules.some((module) => module.id === category)
     && !run.items.some((item) => item.category === category) && !excludedOf(run.id).some((item) => item.ruleCategory === category)) {
     throw new AppError('INVALID_ARGUMENT', '这个类别不在当前审查清单或解析结果中，请重新选择。', 400);
+  }
+  if (body.isRequirement && category && body.workItemKey && body.party !== 'owner' && body.party !== 'other') {
+    const current = run.items.find((item) => item.clauseKey === key);
+    const target = planTenderItems(run, rules.modules).find(({ w }) => w.key === body.workItemKey);
+    if (!target || (category !== current?.category && target.w.category !== category)) {
+      throw new AppError('INVALID_ARGUMENT', '这个工作项不在当前分解结果中或不属于所选类别，请重新选择。', 400);
+    }
   }
   const result = reviewClause(user.name, bidId, run, rules, key, body);
   syncTenderItems(bid, result, rules.modules);

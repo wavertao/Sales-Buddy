@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { get, put } from '../db.ts';
+import { withParseModelMeta } from '../parse-stats.ts';
 import { modelStatus, modelTurn } from '../model.ts';
-import type { FileRole, JudgeConfig, JudgeSource, ReviewItem, Severity, Strength, TenderCategory, TenderProgress } from '../../../../packages/contracts/tender.ts';
+import type { ChecklistModule, FileRole, JudgeConfig, JudgeSource, ReviewItem, Severity, Strength, TenderCategory, TenderProgress } from '../../../../packages/contracts/tender.ts';
 
 /**
  * 判断层：把候选条款分批交给模型，只收得到校验的结论。
@@ -13,6 +14,7 @@ export type Candidate = {
   key: string; text: string; section: string; fileName: string; fileRole: FileRole;
   hint: { category?: TenderCategory; strength?: Strength; risks: string[]; items?: string[] };
 };
+type JudgeModule = Pick<ChecklistModule, 'id' | 'name'>;
 export type Verdict = {
   isRequirement: boolean; category?: TenderCategory; strength?: Strength;
   /** 谁来履行：投标方（我方）、业主、其他承包商；整包里常混着别家承包商的责任 */
@@ -20,18 +22,18 @@ export type Verdict = {
   risks: { label: string; severity: Severity; advice: string }[];
   summary: string; quote: string; reason: string; confidence: number;
   /** 归到哪个审查项，和要求 AI 抽出的数值（程序拿去比阈值） */
-  requirements?: { text: string; reviewItem?: string | null; alsoInvolved?: string[] }[];
+  requirements?: { text: string; category?: TenderCategory | null; reviewItem?: string | null; alsoInvolved?: string[] }[];
   redLines?: string[]; reviewItem?: string; values?: { field: string; value: number | null; unit?: string | null }[];
 };
 export type JudgeOutcome = {
   verdicts: Map<string, Verdict>; source: JudgeSource; model: string | null;
   batches: number; failedBatches: number; cached: number; note?: string;
 };
-export type JudgeRunner = (cands: Candidate[], cfg: JudgeConfig, onProgress: (p: TenderProgress) => void, riskLabels?: string[], items?: ReviewItem[]) => Promise<JudgeOutcome>;
+export type JudgeRunner = (cands: Candidate[], cfg: JudgeConfig, onProgress: (p: TenderProgress) => void, riskLabels?: string[], items?: ReviewItem[], modules?: JudgeModule[]) => Promise<JudgeOutcome>;
 export type ModelCall = (system: string, user: string) => Promise<string>;
 export type Party = 'bidder' | 'owner' | 'other';
 /** 下面固定指令改动时加一，旧缓存随之失效 */
-const PROMPT_VERSION = 5;
+const PROMPT_VERSION = 6;
 
 /** 连续这么多批调用失败就停（密钥错、服务挂了），不再把整包发一遍 */
 const MAX_CONSECUTIVE_FAILURES = 3;
@@ -53,7 +55,7 @@ const verdictSchema = z.object({
   confidence: z.number().min(0).max(1),
   reviewItem: z.string().max(60).nullish().catch(null),
   requirements: z.array(z.object({
-    text: z.string().trim().min(1).max(3000), reviewItem: z.string().max(60).nullish(),
+    text: z.string().trim().min(1).max(3000), category: z.string().max(60).nullish(), reviewItem: z.string().max(60).nullish(),
     alsoInvolved: z.array(z.string().max(60)).max(20).optional(),
   })).max(16).optional().catch(undefined),
   redLines: z.array(z.string().min(1).max(60)).max(50).default([]),
@@ -96,12 +98,12 @@ export function itemsSection(batch: Candidate[], items: ReviewItem[]) {
     ...i.redLines.flatMap((line) => line.compiled?.mode === 'check' ? ['  需要抽取的数值：' + line.compiled.field] : []),
   ].filter(Boolean).join('\n'));
   return `## 审查清单（本批相关）
-下述审查项括号中的编号是当前使用的模块，优先于前文的历史类别。要求属于下面某个审查项时，category 填其模块编号，reviewItem 填其编号，将命中的非程序比较红线编号填进 redLines；程序比较的红线由程序决定是否命中，只从原文抽出对应数值填进 values。不属于任何审查项的照常判断，reviewItem 填 null。
-同一条款命中多个审查项时，先拆为可独立验收的原文子需求，在 requirements 中各填原文片段 text、reviewItem。一个不可再拆的子需求命中同一去重组时只返回一次，reviewItem 填主条目编号，alsoInvolved 填确实命中的关联条目编号。不能把不同子需求都写成整条原文。
+下述审查项括号中的编号是所属模块。要求属于下面某个审查项时，category 填其模块编号，reviewItem 填其编号，将命中的非程序比较红线编号填进 redLines；程序比较的红线由程序决定是否命中，只从原文抽出对应数值填进 values。不属于任何审查项时，reviewItem 填 null。
+同一条款命中多个审查项时，先拆为可独立验收的原文子需求，在 requirements 中各填原文片段 text、category 和 reviewItem。一个不可再拆的子需求命中同一去重组时只返回一次，reviewItem 填主条目编号，alsoInvolved 填确实命中的关联条目编号。不能把不同子需求都写成整条原文。
 ${lines.join('\n')}`;
 }
 
-export function buildPrompt(batch: Candidate[], cfg: JudgeConfig, riskLabels: string[] = [], items: ReviewItem[] = []): { system: string; user: string } {
+export function buildPrompt(batch: Candidate[], cfg: JudgeConfig, riskLabels: string[] = [], items: ReviewItem[] = [], modules: JudgeModule[] = []): { system: string; user: string } {
   const examples = cfg.examples.filter((e) => e.enabled).map((e) => JSON.stringify({ 原文: e.text, isRequirement: e.isRequirement, category: e.category, strength: e.strength, 说明: e.note }));
   const system = [
     cfg.prompt,
@@ -109,6 +111,7 @@ export function buildPrompt(batch: Candidate[], cfg: JudgeConfig, riskLabels: st
     examples.length ? `## 标注示例\n${examples.join('\n')}` : '',
     itemsSection(batch, items),
     lockedInstructions(riskLabels, cfg.locked || DEFAULT_LOCKED),
+    `## 当前模块\n以下是 category 可用的模块编号和名称。每条要求和每个 requirements 子需求都选择一个模块。适用审查项时，用该审查项所属模块。没有合适的审查项时，reviewItem 填 null，仍按要求内容选择模块。模块也不确定时，category 填 unassigned。前文示例中的类别只在这里列出时才可用。\n${modules.map(({ id, name }) => `- [${id}] ${name}`).join('\n')}`,
   ].filter(Boolean).join('\n\n');
   const user = JSON.stringify(batch.map((c) => ({ key: c.key, file: c.fileName, fileRole: c.fileRole, section: c.section, hint: c.hint, text: c.text })));
   return { system, user };
@@ -137,15 +140,18 @@ export function parseVerdicts(raw: string, batch: Candidate[]): { ok: Map<string
 const chunk = <T>(xs: T[], n: number) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
 /** 走仓库统一的模型入口。 */
-export const defaultModelCall: ModelCall = async (system, user) => {
-  const r = await modelTurn([{ role: 'system', content: system }, { role: 'user', content: user }], [], AbortSignal.timeout(Number(process.env.MODEL_TIMEOUT_MS || 120000)), () => undefined);
+export async function callJudgeModel(system: string, user: string, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(Number(process.env.MODEL_TIMEOUT_MS || 120000));
+  const r = await modelTurn([{ role: 'system', content: system }, { role: 'user', content: user }], [], signal ? AbortSignal.any([signal, timeout]) : timeout, () => undefined);
   return r.content || '';
-};
+}
 
-export function makeJudge(call: ModelCall = defaultModelCall, source: JudgeSource = 'model', model: string | null = modelStatus().model): JudgeRunner {
-  return async (cands, cfg, onProgress, riskLabels = [], items = []) => {
+export const defaultModelCall: ModelCall = callJudgeModel;
+
+export function makeJudge(call: ModelCall = defaultModelCall, source: JudgeSource = 'model', model: string | null = modelStatus().model, signal?: AbortSignal): JudgeRunner {
+  return async (cands, cfg, onProgress, riskLabels = [], items = [], modules = []) => {
     // 同一套配置和模型下，同样的条款不重复花钱
-    const stamp = createHash('sha256').update(JSON.stringify([PROMPT_VERSION, cfg.prompt, cfg.locked || DEFAULT_LOCKED, cfg.policies, cfg.examples, riskLabels, model, items.filter((i) => i.enabled).map(({ terms: _t, ...i }) => i)])).digest('hex').slice(0, 12);
+    const stamp = createHash('sha256').update(JSON.stringify([PROMPT_VERSION, cfg.prompt, cfg.locked || DEFAULT_LOCKED, cfg.policies, cfg.examples, riskLabels, model, modules, items.filter((i) => i.enabled).map(({ terms: _t, ...i }) => i)])).digest('hex').slice(0, 12);
     const cacheId = (key: string) => `${stamp}:${key}`;
     const verdicts = new Map<string, Verdict>();
     const unique = [...new Map(cands.map((c) => [c.key, c])).values()];
@@ -160,13 +166,13 @@ export function makeJudge(call: ModelCall = defaultModelCall, source: JudgeSourc
     const report = () => onProgress({ stage: 'judge', done, total: batches.length, message: `模型判断第 ${done} / ${batches.length} 批` });
 
     const runBatch = async (batch: Candidate[]) => {
-      const { system, user } = buildPrompt(batch, cfg, riskLabels, items);
+      const { system, user } = buildPrompt(batch, cfg, riskLabels, items, modules);
       let got = parseVerdicts(await call(system, user), batch);
       // 只重试没通过校验的条款，一次为限
       if (got.bad.length) {
         const again = batch.filter((c) => got.bad.includes(c.key));
-        const retry = buildPrompt(again, cfg, riskLabels, items);
-        const second = parseVerdicts(await call(retry.system, retry.user), again);
+        const retry = buildPrompt(again, cfg, riskLabels, items, modules);
+        const second = parseVerdicts(await withParseModelMeta({ retry: true }, () => call(retry.system, retry.user)), again);
         got = { ok: new Map([...got.ok, ...second.ok]), bad: second.bad };
       }
       for (const [key, v] of got.ok) { verdicts.set(key, v); put('tender_judgments', cacheId(key), v); }
@@ -175,13 +181,15 @@ export function makeJudge(call: ModelCall = defaultModelCall, source: JudgeSourc
     let next = 0;
     report();
     await Promise.all(Array.from({ length: Math.min(cfg.concurrency, batches.length) }, async () => {
-      while (next < batches.length && streak < MAX_CONSECUTIVE_FAILURES) {
+      while (!signal?.aborted && next < batches.length && streak < MAX_CONSECUTIVE_FAILURES) {
         const batch = batches[next++];
         // 超时、网络抖动常是一过性的：同一批隔几秒再试一次，仍失败才算失败（2026-11-11 SCNet 并发 10 时 52 批里 10 批超时）
         try { await runBatch(batch); streak = 0; }
         catch {
+          if (signal?.aborted) break;
           await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
-          try { await runBatch(batch); streak = 0; }
+          if (signal?.aborted) break;
+          try { await withParseModelMeta({ retry: true }, () => runBatch(batch)); streak = 0; }
           catch (e) { failedBatches++; streak++; note = `模型调用失败：${(e as Error).message}`; }
         }
         done++;

@@ -12,7 +12,7 @@ export const excludedOf = (runId: string) => get<ExcludedClause[]>('tender_exclu
 export const feedbackForBid = (bidId: string) => list<TenderFeedback>('tender_feedback').filter((f) => f.bidId === bidId);
 
 /** 把一条人工结论应用到结果和已排除列表上，都是原地修改。 */
-function applyOne(r: TenderParseResult, excluded: ExcludedClause[], rules: TenderRuleSet, f: TenderFeedback) {
+function applyOne(r: TenderParseResult, excluded: ExcludedClause[], rules: TenderRuleSet, f: TenderFeedback, replay = false) {
   const at = r.items.findIndex((i) => i.clauseKey === f.clauseKey);
   const human = { source: 'human' as const, needsReview: undefined, reviewReasons: undefined, reason: f.note || undefined, workItemKey: f.workItemKey,
     ...(f.applicable === undefined ? {} : { applicable: f.applicable }),
@@ -28,10 +28,15 @@ function applyOne(r: TenderParseResult, excluded: ExcludedClause[], rules: Tende
     });
     return;
   }
-  const category = f.category!;
-  const owner = ownerFields(rules, category, deadlineOf(r.fields), rules.items.find((item) => item.id === r.items[at]?.reviewItem && item.moduleId === category));
+  const category = replay && !rules.modules.some((module) => module.id === f.category) ? 'unassigned' : f.category!;
+  const reviewItem = rules.items.find((item) => item.id === r.items[at]?.reviewItem && item.moduleId === category);
+  const owner = ownerFields(rules, category, deadlineOf(r.fields), reviewItem);
   if (at >= 0) {
-    r.items[at] = { ...r.items[at], ...human, category, strength: f.strength, ...owner };
+    const current = r.items[at];
+    const changed = current.category !== category;
+    r.items[at] = { ...current, ...human, category, strength: f.strength, ...owner,
+      ...(changed ? { reviewItem: reviewItem?.id, alsoInvolved: undefined, checks: undefined } : {}),
+    };
     return;
   }
   const ex = excluded.findIndex((e) => e.clauseKey === f.clauseKey);
@@ -47,7 +52,7 @@ function applyOne(r: TenderParseResult, excluded: ExcludedClause[], rules: Tende
 }
 
 function refresh(r: TenderParseResult, excluded: ExcludedClause[]) {
-  const { byCategory, risks, mandatory } = itemStats(r.items);
+  const { byCategory, risks, mandatory } = itemStats(r.items, r.modules);
   r.stats = { ...r.stats, items: r.items.length, mandatory, byCategory, risks };
   if (r.judge) r.judge = { ...r.judge, excluded: excluded.length, needsReview: r.items.filter((i) => i.needsReview).length, unverified: r.items.filter((i) => i.source === 'rule').length };
   put('tender_runs', r.id, r);
@@ -59,7 +64,7 @@ export function applyFeedback(bidId: string, r: TenderParseResult, rules: Tender
   const all = feedbackForBid(bidId);
   if (!all.length) return r;
   const excluded = excludedOf(r.id);
-  for (const f of all) applyOne(r, excluded, rules, f);
+  for (const f of all) applyOne(r, excluded, rules, f, true);
   refresh(r, excluded);
   return r;
 }

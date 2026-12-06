@@ -1,14 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bot, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Download, History, Loader2, Plus, Save, Send, SlidersHorizontal, Trash2, Upload, Users, X,
+  Bot, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Download, FlaskConical, History, Loader2, MoreHorizontal, Plus, RotateCcw, Save, Send, SlidersHorizontal, Trash2, Upload, Users, X,
 } from 'lucide-react';
 import '../tender.css';
 import '../rules-page.css';
 import './checklist.css';
 import type { ChatMsg, Checklist, ChecklistModule, ChecklistOp, CkItem, DeliverableMode, Role, RoleDef, StandardEntry, TrialReport } from './types';
+import type { FullTrialJob, FullTrialScope } from '../../../../../packages/contracts/tender';
+import { FullTrialPanel } from './FullTrialPanel';
 import { MODE_HINT, MODE_LABEL } from './types';
-import { applyOps, describeOp, emptyItem, itemHash, makeSource, newModule, roleUsage, sameChecklist, uid, validate, type Loaded } from './data';
-import { ItemCard, MultiRole, RoleSelect, RolesCtx, type DedupeInfo, type TrialState } from './ItemCard';
+import { applyOps, describeOp, emptyItem, itemHash, makeSource, newModule, PublishTrialConflict, roleUsage, sameChecklist, uid, validate, type Loaded, type PublishOverride } from './data';
+import { ItemCard, MultiRole, RoleSelect, RolesCtx, TrialPicker, type DedupeInfo, type TrialState } from './ItemCard';
 import { Select } from './Select';
 import { LibraryPanel, SuggestionsPanel, VersionsPanel } from '../EvolvePanels';
 import { TenderRulesPage } from '../TenderRulesPage';
@@ -30,7 +32,8 @@ export function ChecklistPage({ api }: { api: Api }) {
   const [tab, setTab] = useState<Tab>('checklist');
   const [sel, setSel] = useState<{ moduleId: string; subId?: string }>({ moduleId: 'technical' });
   const [open, setOpen] = useState<string[]>([]);
-  const [hashes, setHashes] = useState<Record<string, string>>({});
+  const [fingerprints, setFingerprints] = useState<{ draft: Checklist; hashes: Record<string, string> } | null>(null);
+  const hashes = fingerprints?.hashes ?? {};
   const [baseHashes, setBaseHashes] = useState<Record<string, string>>({});
   const [trials, setTrials] = useState<Loaded['trials']>({});
   const [msg, setMsg] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
@@ -39,6 +42,12 @@ export function ChecklistPage({ api }: { api: Api }) {
   const [dock, setDock] = useState(() => typeof window === 'undefined' || window.innerWidth >= 1600);
   const [history, setHistory] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [fullPicker, setFullPicker] = useState(false);
+  const [fullPanel, setFullPanel] = useState(false);
+  const [more, setMore] = useState(false);
+  const [fullJob, setFullJob] = useState<FullTrialJob | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [focusTrial, setFocusTrial] = useState<{ id: string; request: number } | null>(null);
   const [lib, setLib] = useState(false);
   const [importAsk, setImportAsk] = useState(false);
   const importMode = useRef<'merge' | 'replace'>('merge');
@@ -59,9 +68,52 @@ export function ChecklistPage({ api }: { api: Api }) {
   useEffect(() => {
     if (!draft) return;
     let live = true;
-    Promise.all(draft.items.map(async (i) => [i.id, await itemHash(i)] as const)).then((rows) => live && setHashes(Object.fromEntries(rows)));
+    Promise.all(draft.items.map(async (i) => [i.id, await itemHash(i)] as const)).then((rows) => live && setFingerprints({ draft, hashes: Object.fromEntries(rows) }));
     return () => { live = false; };
   }, [draft]);
+
+  const supportsFull = L?.mode === 'live' && L.canEdit;
+  useEffect(() => {
+    if (!supportsFull) return;
+    let active = true;
+    source.latestFullTrial().then((job) => {
+      if (active && job) { setFullJob((current) => current ?? job); if (job.status === 'running') setFullPanel(true); }
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [source, supportsFull]);
+
+  const runningId = fullJob?.status === 'running' ? fullJob.id : null;
+  useEffect(() => {
+    if (!runningId) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const job = await source.fullTrial(runningId!);
+        if (!active) return;
+        setFullJob((current) => current?.id === job.id && current.status === 'running' ? job : current);
+        if (job.status !== 'running') { if (job.status === 'cancelled') { setFullPanel(false); flash('green', '已取消全量试跑'); } else setFullPanel(true); return; }
+      } catch {
+        if (!active) return;
+      }
+      timer = setTimeout(poll, 1700);
+    }
+    timer = setTimeout(poll, 1700);
+    return () => { active = false; clearTimeout(timer); };
+  }, [source, runningId]);
+
+  const finishedSummary = fullJob?.summary;
+  useEffect(() => {
+    if (!finishedSummary) return;
+    let active = true;
+    source.load().then((latest) => {
+      if (active) {
+        setTrials(latest.trials);
+        setL((current) => current && current.version === latest.version ? { ...current, unverified: latest.unverified } : current);
+      }
+    }).catch((e) => { if (active) flash('red', e.message); });
+    return () => { active = false; };
+  }, [source, finishedSummary]);
 
   if (!L || !draft) return <div className="rp-shell"><div className="rp-body"><div className="rp-card cl-pad">{msg?.text || '正在读取审查清单…'}</div></div></div>;
 
@@ -72,9 +124,16 @@ export function ChecklistPage({ api }: { api: Api }) {
   const trialOf = (i: CkItem): TrialState => {
     const t = trials[i.id];
     const isChanged = hashes[i.id] && hashes[i.id] !== baseHashes[i.id];
-    if (t && t.itemHash === hashes[i.id]) return { status: t.passed ? 'passed' : 'failed', at: t.at };
-    return { status: isChanged ? 'stale' : t ? 'passed' : 'none', at: t?.at };
+    if (t && t.itemHash === hashes[i.id]) return { status: t.passed ? 'passed' : 'failed', at: t.at, hash: t.itemHash, noSample: t.noSample };
+    return { status: isChanged ? 'stale' : t ? 'passed' : 'none', at: t?.at, hash: t?.itemHash };
   };
+  const hashesReady = fingerprints?.draft === draft && L.published.items.every((i) => baseHashes[i.id]);
+  const unverified = Object.fromEntries(draft.items.flatMap((item) => {
+    const version = L.unverified[item.id];
+    const trial = trials[item.id];
+    if (!version || (trial?.passed && trial.itemHash === baseHashes[item.id])) return [];
+    return [[item.id, `v${version} 强制发布时${version === L.version ? (L.forced?.untrialed.includes(item.id) ? '未试跑' : '试跑未通过') : '尚未验证'}`]];
+  }));
   const mod = draft.modules.find((m) => m.id === sel.moduleId) || draft.modules[0];
   const items = draft.items.filter((i) => i.moduleId === mod?.id && (!sel.subId || i.subcategoryId === sel.subId));
 
@@ -84,12 +143,13 @@ export function ChecklistPage({ api }: { api: Api }) {
     related: draft.items.filter((x) => x.dedupe?.role === 'related' && x.dedupe.primaryItemId === i.id).length,
     primary: primaries.find((p) => p.id === i.dedupe?.primaryItemId),
   });
-  const jump = (id: string) => {
+  const jump = (id: string, scrollToCard = true) => {
     const t = draft.items.find((x) => x.id === id);
     if (!t) return;
+    setTab('checklist');
     setSel({ moduleId: t.moduleId, subId: undefined });
     setOpen((o) => (o.includes(id) ? o : [...o, id]));
-    setTimeout(() => document.getElementById('cl-item-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+    if (scrollToCard) setTimeout(() => document.getElementById('cl-item-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   };
   const setItem = (i: CkItem) => setDraft({ ...draft, items: draft.items.map((x) => (x.id === i.id ? i : x)) });
   const setModule = (m: ChecklistModule) => setDraft({ ...draft, modules: draft.modules.map((x) => (x.id === m.id ? m : x)) });
@@ -100,9 +160,39 @@ export function ChecklistPage({ api }: { api: Api }) {
     return skipped;
   };
 
+  async function saveCurrent() {
+    const rev = await source.saveDraft(draft!, L!.version, draftRev);
+    setDraftRev(rev);
+    setSaved(structuredClone(draft!));
+    return rev;
+  }
+  async function startFull(ids: string[], scope: FullTrialScope) {
+    const rev = dirty ? await saveCurrent() : draftRev;
+    try {
+      const job = await source.startFullTrial(rev, ids, scope);
+      setFullJob({
+        id: job.jobId, status: 'running',
+        progress: { bidsDone: 0, bidsTotal: job.bids, message: `准备解析 · 约 ${job.estimatedCalls} 次模型调用` },
+      });
+    } catch (e) {
+      const active = await source.latestFullTrial().catch(() => null);
+      if (active?.status !== 'running') throw e;
+      setFullJob(active);
+      flash('green', '已恢复正在运行的全量试跑任务');
+    }
+    setFullPanel(true);
+    setFullPicker(false);
+  }
+  async function cancelFull() {
+    if (!runningId) return;
+    setCancelling(true);
+    try { const job = await source.cancelFullTrial(runningId); setFullJob(job); setFullPanel(job.status === 'running'); if (job.status === 'cancelled') flash('green', '已取消全量试跑'); }
+    catch (e) { flash('red', (e as Error).message); }
+    finally { setCancelling(false); }
+  }
   async function stash() {
     setBusy('save');
-    try { const rev = await source.saveDraft(draft!, L!.version, draftRev); setDraftRev(rev); setSaved(structuredClone(draft!)); flash('green', source.mode === 'preview' ? '已暂存在本机浏览器' : '已暂存，还没有发布'); }
+    try { await saveCurrent(); flash('green', source.mode === 'preview' ? '已暂存在本机浏览器' : '已暂存，还没有发布'); }
     catch (e) { flash('red', (e as Error).message); } finally { setBusy(null); }
   }
   async function discard() {
@@ -119,9 +209,9 @@ export function ChecklistPage({ api }: { api: Api }) {
       flash('green', `${r.summary}${r.changes.length ? `（${r.changes.slice(0, 4).join('；')}${r.changes.length > 4 ? ' …' : ''}）` : ''}。已存为暂存，检查、试跑后再发布`);
     } catch (e) { flash('red', (e as Error).message); } finally { setBusy(null); if (fileRef.current) fileRef.current.value = ''; }
   }
-  function onTrialDone(r: TrialReport) { setTrials((t) => ({ ...t, [r.itemId]: { itemHash: r.itemHash, passed: r.passed, at: r.at } })); }
+  function onTrialDone(r: TrialReport) { setTrials((t) => ({ ...t, [r.itemId]: { itemHash: r.itemHash, passed: r.passed, at: r.at, noSample: r.noSample } })); }
 
-  const tabs: [Tab, string][] = [['checklist', '审查清单'], ['pending', '待确认'], ['standards', '我方资质'], ...(L.isAdmin ? [['system', '系统设置（管理员）'] as [Tab, string]] : [])];
+  const tabs: [Tab, string][] = [['checklist', '审查清单'], ['pending', '改进建议'], ['standards', '我方资质'], ...(L.isAdmin ? [['system', '系统设置（管理员）'] as [Tab, string]] : [])];
   return (
     <RolesCtx.Provider value={draft.roles}>
     <div className="rp-shell cl-shell">
@@ -132,19 +222,38 @@ export function ChecklistPage({ api }: { api: Api }) {
         {msg && <span className={`rp-msg is-${msg.tone}`}>{msg.text}</span>}
         {canEdit && <button className="rp-btn" disabled={busy === 'import'} onClick={() => (source.roleDict ? setImportAsk(true) : fileRef.current?.click())}>{busy === 'import' ? <Loader2 size={13} className="spin" /> : <Upload size={13} />}上传新版</button>}
         <input ref={fileRef} type="file" hidden accept=".xlsx,.docx,.csv,.txt" onChange={(e) => e.target.files?.[0] && void onImport(e.target.files[0])} />
-        <button className="rp-btn" onClick={() => void source.exportFile(draft).catch((e) => flash('red', e.message))}><Download size={13} />导出</button>
-        <button className="rp-btn" onClick={() => setHistory(true)}><History size={13} />历史版本</button>
-        {canEdit && hasDraft && <button className="rp-btn" onClick={() => void discard()}>放弃改动</button>}
         {canEdit && <button className="rp-btn" disabled={!dirty || busy === 'save'} onClick={() => void stash()}>{busy === 'save' ? <Loader2 size={13} className="spin" /> : <Save size={13} />}暂存</button>}
-        {canEdit && <button className="rp-btn primary" disabled={!hasDraft} onClick={() => setPublishing(true)}><Upload size={13} />发布新版本</button>}
+        {supportsFull && <span className="cl-btn-group">
+          <button className="rp-btn" disabled={!!runningId || !!busy || !hashesReady} onClick={() => setFullPicker(true)}><FlaskConical size={13} />全量试跑</button>
+          {fullJob?.summary && !runningId && <button className={'cl-last' + (fullJob.summary.totals.failed ? ' is-bad' : '')} title="查看上次全量试跑结果" onClick={() => setFullPanel((open) => !open)}>
+            上次 {fullJob.summary.totals.failed ? `差异 ${fullJob.summary.totals.failed}` : '无差异'}</button>}
+        </span>}
+        {canEdit && <button className="rp-btn primary" disabled={!hasDraft || !!busy || !hashesReady} onClick={() => setPublishing(true)}><Upload size={13} />发布新版本</button>}
+        <span className="cl-more">
+          <button className="rp-icon" title="更多" aria-label="更多操作" onClick={() => setMore((v) => !v)}><MoreHorizontal size={16} /></button>
+          {more && <>
+            <div className="cl-more-mask" onClick={() => setMore(false)} />
+            <div className="cl-more-menu" onClick={() => setMore(false)}>
+              <button onClick={() => void source.exportFile(draft).catch((e) => flash('red', e.message))}><Download size={13} />导出清单</button>
+              <button onClick={() => setHistory(true)}><History size={13} />历史版本</button>
+              {canEdit && hasDraft && <button className="is-danger" onClick={() => void discard()}><RotateCcw size={13} />放弃暂存的改动</button>}
+            </div>
+          </>}
+        </span>
       </header>
+      {fullJob && (runningId || fullPanel) && <FullTrialPanel job={fullJob} cancelling={cancelling} onCancel={() => void cancelFull()}
+        onClose={() => setFullPanel(false)} onJump={(id) => {
+          if (!draft.items.some((item) => item.id === id)) { flash('red', '这个审查项已不在当前清单中'); return; }
+          setFullPanel(false); jump(id, false);
+          setFocusTrial((previous) => ({ id, request: (previous?.request || 0) + 1 }));
+        }} />}
       <nav className="rp-tabs">{tabs.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</nav>
       {!canEdit && <div className="cl-banner is-info">只读：只有主管和管理员可以修改审查清单、试跑和发布。需要修改请切换到主管账号。</div>}
       {source.mode === 'preview' && <div className="cl-banner">预览模式：后端还没升级到新的审查清单结构。现在看到的是由当前规则自动转换的清单，改动只暂存在本机浏览器，试跑为示例数据，暂时不能发布。</div>}
 
       {tab === 'checklist' && (
         <div className={'cl-layout' + (dock ? ' has-dock' : '')}>
-          <ModuleNav cl={draft} sel={sel} setSel={setSel} canEdit={canEdit} onChange={setDraft} />
+          <ModuleNav unverified={unverified} cl={draft} sel={sel} setSel={setSel} canEdit={canEdit} onChange={setDraft} />
           <div className="rp-card cl-main">
             <div className="cl-main-head"><b>{mod?.name}</b>{sel.subId && <span className="rp-tag is-gray">{mod?.subcategories.find((s) => s.id === sel.subId)?.name}</span>}</div>
             {mod && <Defaults m={mod} onChange={setModule} disabled={!canEdit} />}
@@ -156,7 +265,7 @@ export function ChecklistPage({ api }: { api: Api }) {
               {items.map((i) => (
                 <ItemCard key={i.id} item={i} modules={draft.modules} open={open.includes(i.id)} toggle={() => setOpen((o) => (o.includes(i.id) ? o.filter((x) => x !== i.id) : [...o, i.id]))}
                   onChange={setItem} onRemove={() => setDraft({ ...draft, items: draft.items.filter((x) => x.id !== i.id) })}
-                  source={source} canEdit={canEdit} trial={trialOf(i)} onTrialDone={onTrialDone} onApplyOps={(ops) => void apply(ops)}
+                  source={source} canEdit={canEdit} trial={trialOf(i)} unverified={unverified[i.id]} focusTrial={focusTrial?.id === i.id ? focusTrial.request : undefined} onTrialDone={onTrialDone} onApplyOps={(ops) => void apply(ops)}
                   dedupe={dedupeOf(i)} primaries={primaries} onJump={jump} />
               ))}
             </div>
@@ -168,7 +277,7 @@ export function ChecklistPage({ api }: { api: Api }) {
       )}
       {tab === 'pending' && (
         <div className="rp-body"><div className="cl-stack">
-          <div className="rp-seg"><button className={lib ? '' : 'on'} onClick={() => setLib(false)}>改进建议</button><button className={lib ? 'on' : ''} onClick={() => setLib(true)}>改进库（人工改判）</button></div>
+          <div className="rp-seg"><button className={lib ? '' : 'on'} onClick={() => setLib(false)}>待处理</button><button className={lib ? 'on' : ''} onClick={() => setLib(true)}>人工改判记录</button></div>
           {lib ? <LibraryPanel api={api} canEdit={canEdit} onChanged={() => void reload()} /> : <SuggestionsPanel api={api} canEdit={canEdit} version={L.version} onChanged={() => void reload()} />}
         </div></div>
       )}
@@ -201,11 +310,13 @@ export function ChecklistPage({ api }: { api: Api }) {
           </div>
         </div>
       )}
+      {fullPicker && <TrialPicker source={source} onCancel={() => setFullPicker(false)} onStart={startFull}
+        full={{ needed: changed.filter((i) => trials[i.id]?.itemHash !== hashes[i.id]).length, all: draft.items.filter((i) => i.enabled).length, batchSize: Number(L.raw.judge?.batchSize) || 24, modelEnabled: !!L.model && !!L.raw.judge?.enabled }} />}
       {publishing && <PublishDialog L={L} draft={draft} changed={changed} trialOf={trialOf} dirty={dirty}
         onCancel={() => setPublishing(false)}
+        onTrial={supportsFull ? () => { setPublishing(false); if (runningId) setFullPanel(true); else setFullPicker(true); } : undefined}
         onPublish={async (note, override) => {
-          let rev = draftRev;
-          if (dirty) { rev = await source.saveDraft(draft, L.version, draftRev); setDraftRev(rev); setSaved(structuredClone(draft)); }
+          const rev = dirty ? await saveCurrent() : draftRev;
           const r = await source.publish(rev, note, override);
           setPublishing(false); await reload(); flash('green', `已发布为 v${r.version}，下次解析生效`);
         }} />}
@@ -215,7 +326,7 @@ export function ChecklistPage({ api }: { api: Api }) {
 }
 
 // ---------- 左侧：模块 / 子类别 ----------
-function ModuleNav({ cl, sel, setSel, canEdit, onChange }: { cl: Checklist; sel: { moduleId: string; subId?: string }; setSel: (s: { moduleId: string; subId?: string }) => void; canEdit: boolean; onChange: (c: Checklist) => void }) {
+function ModuleNav({ cl, sel, setSel, canEdit, onChange, unverified }: { unverified: Record<string, string>; cl: Checklist; sel: { moduleId: string; subId?: string }; setSel: (s: { moduleId: string; subId?: string }) => void; canEdit: boolean; onChange: (c: Checklist) => void }) {
   const [adding, setAdding] = useState<string | null>(null); // 'module' 或模块编号（加子类别）
   const [name, setName] = useState('');
   const commit = () => {
@@ -230,15 +341,17 @@ function ModuleNav({ cl, sel, setSel, canEdit, onChange }: { cl: Checklist; sel:
       <div className="cl-nav-head"><small>模块 / 子类别</small><span className="rp-grow" />{canEdit && <button className="rp-icon cl-blue" title="新增模块" onClick={() => setAdding('module')}><Plus size={13} /></button>}</div>
       {[...cl.modules].sort((a, b) => a.order - b.order).map((m) => {
         const on = sel.moduleId === m.id;
-        const count = cl.items.filter((i) => i.moduleId === m.id).length;
+        const moduleItems = cl.items.filter((i) => i.moduleId === m.id);
+        const count = moduleItems.length;
+        const pending = moduleItems.filter((i) => unverified[i.id]).length;
         return (
           <React.Fragment key={m.id}>
             <button className={'cl-nav-mod' + (on && !sel.subId ? ' on' : on ? ' in' : '')} onClick={() => setSel({ moduleId: m.id })}>
-              {on ? <ChevronDown size={12} /> : <ChevronRight size={12} />}<b>{m.name}</b><span className="rp-grow" /><i>{count}</i>
+              {on ? <ChevronDown size={12} /> : <ChevronRight size={12} />}<b title={m.name}>{m.name}</b>{pending > 0 && <span className="cl-nav-flag" title={`${pending} 条强制发布后还没验证`}>{pending}</span>}<i>{count}</i>
             </button>
             {on && m.subcategories.map((s) => (
               <button key={s.id} className={'cl-nav-sub' + (sel.subId === s.id ? ' on' : '')} onClick={() => setSel({ moduleId: m.id, subId: s.id })}>
-                <span>{s.name}</span><span className="rp-grow" /><i>{cl.items.filter((i) => i.subcategoryId === s.id).length}</i>
+                <span>{s.name}</span><span className="rp-grow" /><i>{cl.items.filter((i) => i.moduleId === m.id && i.subcategoryId === s.id).length}</i>
               </button>
             ))}
             {on && canEdit && (adding === m.id ? <div className="cl-nav-sub">{input}</div> : <button className="cl-nav-sub cl-blue" onClick={() => setAdding(m.id)}><Plus size={11} />新增子类别</button>)}
@@ -325,42 +438,66 @@ function Standards({ rows, onChange, disabled }: { rows: StandardEntry[]; onChan
 }
 
 // ---------- 发布 ----------
-function PublishDialog({ L, draft, changed, trialOf, dirty, onCancel, onPublish }: {
+function PublishDialog({ L, draft, changed, trialOf, dirty, onCancel, onTrial, onPublish }: {
   L: Loaded; draft: Checklist; changed: CkItem[]; trialOf: (i: CkItem) => TrialState; dirty: boolean;
-  onCancel: () => void; onPublish: (note: string, override?: string) => Promise<void>;
+  onCancel: () => void; onTrial?: () => void; onPublish: (note: string, override?: PublishOverride) => Promise<void>;
 }) {
   const [note, setNote] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [force, setForce] = useState(false);
+  const [conflict, setConflict] = useState<PublishTrialConflict | null>(null);
   const problems = validate(draft);
-  const untested = changed.filter((i) => trialOf(i).status === 'stale' || trialOf(i).status === 'none');
-  const failed = changed.filter((i) => trialOf(i).status === 'failed');
-  const blocked = problems.length > 0 || untested.length > 0 || (failed.length > 0 && !reason.trim());
+  const untested = conflict?.missing ?? changed.filter((i) => ['stale', 'none'].includes(trialOf(i).status)).map((i) => i.id);
+  const failed = conflict?.failed ?? changed.filter((i) => trialOf(i).status === 'failed').map((i) => i.id);
+  const needsTrial = untested.length > 0;
+  const needsReason = needsTrial ? force : failed.length > 0;
+  const blocked = busy || problems.length > 0 || (needsTrial && (!L.isAdmin || !force || [...reason.trim()].length < 10))
+    || (!needsTrial && needsReason && !reason.trim());
+  const itemName = (id: string) => draft.items.find((i) => i.id === id)?.name || id;
+  async function submit() {
+    setBusy(true); setErr('');
+    try {
+      await onPublish(note, needsReason ? { reason: reason.trim(), ...(needsTrial ? { acceptUntrialed: true } : {}) } : undefined);
+    } catch (e) {
+      if (e instanceof PublishTrialConflict) setConflict(e);
+      setErr((e as Error).message);
+    } finally { setBusy(false); }
+  }
   return (
-    <div className="cl-modal-mask" onClick={onCancel}>
+    <div className="cl-modal-mask" onClick={busy ? undefined : onCancel}>
       <div className="cl-modal" onClick={(e) => e.stopPropagation()}>
-        <header><b>发布为 v{L.version + 1}</b><button className="rp-icon" onClick={onCancel}><X size={14} /></button></header>
+        <header><b>发布为 v{L.version + 1}</b><button className="rp-icon" disabled={busy} onClick={onCancel}><X size={14} /></button></header>
         <p className="rp-hint">发布后下一次解析按新版本判断。{dirty ? '还没暂存的改动会先暂存。' : ''}</p>
-        {changed.length > 0 && (
-          <div className="cl-pub-list">
-            <small>改过的审查项（{changed.length}）</small>
-            {changed.map((i) => { const t = trialOf(i); return (
-              <div key={i.id} className="cl-pub-row"><span className="cl-grow">{i.name}</span>
-                <span className={`rp-tag ${t.status === 'passed' ? 'is-green' : t.status === 'failed' ? 'is-red' : 'is-orange'}`}>{t.status === 'passed' ? '试跑通过' : t.status === 'failed' ? '试跑没通过' : '还没试跑'}</span></div>
-            ); })}
-          </div>
-        )}
+        <div className="cl-pub-list">
+          <b>试跑情况</b>
+          {!needsTrial && !failed.length && <p className="rp-hint">全部审查项已试跑通过</p>}
+          {needsTrial && <details><summary>还有 {untested.length} 条没有试跑</summary>
+            <ul>{untested.map((id) => <li key={id}>{itemName(id)}</li>)}</ul>
+          </details>}
+          {failed.length > 0 && <><p className="rp-hint">有 {failed.length} 条试跑未通过</p>
+            <ul>{failed.map((id) => <li key={id}>{itemName(id)}</li>)}</ul>
+          </>}
+        </div>
         {problems.map((p) => <p key={p} className="rp-msg is-red">{p}</p>)}
-        {untested.length > 0 && <p className="rp-msg is-red">还有 {untested.length} 个改过的审查项没试跑，试跑后才能发布。</p>}
-        {failed.length > 0 && <label className="cl-field"><small>有审查项试跑没通过，仍要发布请写明理由</small><input className="cl-input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="例如：漏判的是旧标书的特殊写法，已和 BSPD 确认" /></label>}
+        {needsTrial && !L.isAdmin && <p className="rp-hint">需要管理员强制发布，或先完成全量试跑。</p>}
+        {needsTrial && force && <p className="rp-hint">这些审查项会以未验证状态生效，可能导致拆解结果多了或漏了。</p>}
+        {needsReason && <label className="cl-field"><small>{needsTrial ? '强制发布理由（至少 10 个字）' : '有审查项试跑没通过，仍要发布请写明理由'}</small>
+          <textarea className="cl-input" value={reason} onChange={(e) => setReason(e.target.value)} />
+        </label>}
         <label className="cl-field"><small>这一版改了什么（选填）</small><input className="cl-input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如：质保年限红线改为 20 年" /></label>
         {err && <p className="rp-msg is-red">{err}</p>}
         <footer>
-          <button className="rp-btn" onClick={onCancel}>取消</button>
-          <button className="rp-btn primary" disabled={blocked || busy} onClick={async () => { setBusy(true); setErr(''); try { await onPublish(note, failed.length ? reason : undefined); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } }}>
+          <button className="rp-btn" onClick={onCancel} disabled={busy}>取消</button>
+          {needsTrial && L.isAdmin && !force && <button className="rp-btn" onClick={() => setForce(true)}>强制发布</button>}
+          {needsTrial && force && <button className="rp-btn" disabled={blocked} onClick={() => void submit()}>
+            {busy && <Loader2 size={13} className="spin" />}确认强制发布
+          </button>}
+          {needsTrial && onTrial && <button className="rp-btn primary" disabled={busy} onClick={onTrial}><FlaskConical size={13} />先全量试跑</button>}
+          {!needsTrial && <button className="rp-btn primary" disabled={blocked} onClick={() => void submit()}>
             {busy ? <Loader2 size={13} className="spin" /> : <Upload size={13} />}发布新版本
-          </button>
+          </button>}
         </footer>
       </div>
     </div>

@@ -12,7 +12,7 @@ const { get, put } = await import('../apps/server/src/db.ts');
 const { DEFAULT_RULES } = await import('../apps/server/src/tender/default-rules.ts');
 const { LEGACY_DEFAULT_ITEMS } = await import('../apps/server/src/tender/default-checklist.ts');
 const { defaultModules, upgradeChecklist } = await import('../apps/server/src/tender/checklist-migration.ts');
-const { getRules, upgrade, getChecklistDraft, saveChecklistDraft, publishChecklistDraft, resetRules, ruleSnapshot } = await import('../apps/server/src/tender/rules.ts');
+const { getRules, upgrade, getChecklistDraft, saveChecklistDraft, publishChecklistDraft, resetRules, ruleSnapshot, ruleHistory, publishRules, checklistUnverifiedItems, ChecklistTrialConflict } = await import('../apps/server/src/tender/rules.ts');
 const { checklistItemHash, compileChecklistItem } = await import('../apps/server/src/tender/checklist-redlines.ts');
 const { programChecks } = await import('../apps/server/src/tender/checks.ts');
 const { itemsSection } = await import('../apps/server/src/tender/judge.ts');
@@ -166,7 +166,7 @@ test('共享草稿阻止并发覆盖，发布校验承接、重名、试跑及�
   const restored = await saveChecklistDraft(admin, { baseVersion: active.version, draftRev: duplicated.draftRev, rules: proposal });
   const published = publishChecklistDraft(admin, { draftRev: restored.draftRev, override: { reason: '复核人已确认适用范围' } });
   assert.equal(published.version, active.version + 1);
-  assert.match(published.changeNote, /复核人已确认适用范围/);
+  assert.match(published.changeNote ?? '', /复核人已确认适用范围/);
   assert.equal(getChecklistDraft().draft, null);
   assert.deepEqual(ruleSnapshot(published.version), JSON.parse(JSON.stringify(published)));
 });
@@ -191,4 +191,78 @@ test('只允许替换导入明确移除历史审查项，发布仍须试跑且�
   const published = publishChecklistDraft(admin, { draftRev: edited.draftRev });
   assert.ok(!published.items.some(({ id }) => id === removed.id));
   assert.ok(ruleSnapshot(active.version)?.items.some(({ id }) => id === removed.id));
+});
+
+test('未试跑项只允许管理员确认理由后发布，未验证标记随当前指纹试跑结果更新', async () => {
+  const active = getRules();
+  const next = structuredClone(active);
+  const items = next.items.filter((item) => item.enabled);
+  const [untrialed, failed, noSample] = items;
+  for (const item of [untrialed, failed, noSample]) item.ask += ' 更新试跑范围。';
+  const saveTrial = (item: ReviewItem, passed: boolean, noSample = false) => {
+    put('tender_item_trials', item.id, { itemId: item.id, itemHash: checklistItemHash(item), passed, noSample });
+  };
+  saveTrial(failed, false);
+  saveTrial(noSample, true, true);
+  const { draftRev } = await saveChecklistDraft(admin, {
+    baseVersion: active.version, draftRev: getChecklistDraft().draftRev, rules: next,
+  });
+  const verifiedConflict = (error: unknown) => {
+    assert.ok(error instanceof ChecklistTrialConflict);
+    assert.equal(error.http, 409);
+    assert.deepEqual(error.trials, { missing: [untrialed.id], failed: [failed.id], noSample: [noSample.id] });
+    return true;
+  };
+  const manager: User = { ...admin, role: 'manager' };
+  const override = { reason: ' 已复核风险并记录待验证事项 ', acceptUntrialed: true };
+  assert.throws(() => publishChecklistDraft(manager, { draftRev, override }), verifiedConflict);
+  assert.throws(() => publishChecklistDraft(admin, { draftRev }), verifiedConflict);
+  assert.throws(() => publishChecklistDraft(admin, { draftRev, override: { ...override, reason: ' 不足十字 ' } }), verifiedConflict);
+  const published = publishChecklistDraft(admin, { draftRev, override });
+  assert.deepEqual(published.forced, {
+    by: admin.name, at: published.updatedAt, reason: override.reason.trim(), untrialed: [untrialed.id], failed: [failed.id],
+  });
+  assert.deepEqual(ruleHistory()[0].forced, published.forced);
+  assert.deepEqual(checklistUnverifiedItems(getRules()), { [untrialed.id]: published.version, [failed.id]: published.version });
+  const subsequent = publishRules(admin.name, '更新系统规则', (rules) => rules);
+  assert.equal(subsequent.forced, undefined);
+  assert.deepEqual(checklistUnverifiedItems(getRules()), { [untrialed.id]: published.version, [failed.id]: published.version });
+  saveTrial(active.items.find((item) => item.id === untrialed.id)!, true);
+  assert.deepEqual(checklistUnverifiedItems(getRules()), { [untrialed.id]: published.version, [failed.id]: published.version });
+  saveTrial(untrialed, true);
+  assert.deepEqual(checklistUnverifiedItems(getRules()), { [failed.id]: published.version });
+  saveTrial(failed, true);
+  assert.deepEqual(checklistUnverifiedItems(getRules()), {});
+});
+
+test('草稿、发布规则和历史快照迁移跨模块重复的子类别编号', () => {
+  const saved = structuredClone({ ...DEFAULT_RULES, version: 700, updatedBy: '规则管理员' });
+  assert.equal(new Set(saved.modules.flatMap((module) => module.subcategories.map((sub) => sub.id))).size,
+    saved.modules.reduce((count, module) => count + module.subcategories.length, 0));
+  const [first, second] = saved.modules;
+  const oldId = second.subcategories[0].id;
+  const duplicateId = first.subcategories[0].id;
+  second.subcategories[0].id = duplicateId;
+  const movedItems = saved.items.filter((item) => item.moduleId === second.id && item.subcategoryId === oldId);
+  assert.ok(movedItems.length > 0);
+  for (const item of movedItems) item.subcategoryId = duplicateId;
+  const activeBefore = get('tender_rules', 'active');
+  const draftBefore = get('tender_rules', 'draft');
+  try {
+    put('tender_rules', 'active', saved);
+    put('tender_rules', 'draft', { draftRev: 3, draft: saved });
+    put('tender_rules_history', 'v700', saved);
+    const active = getRules();
+    assert.deepEqual(getChecklistDraft().draft, active);
+    assert.deepEqual(ruleSnapshot(700), active);
+    assert.deepEqual(upgrade(active), active);
+    assert.equal(active.modules[0].subcategories[0].id, duplicateId);
+    const newId = active.modules[1].subcategories[0].id;
+    assert.notEqual(newId, duplicateId);
+    for (const item of movedItems) assert.equal(active.items.find(({ id }) => id === item.id)?.subcategoryId, newId);
+    assert.deepEqual(get('tender_rules_history', 'v700'), JSON.parse(JSON.stringify(saved)));
+  } finally {
+    put('tender_rules', 'active', activeBefore);
+    put('tender_rules', 'draft', draftBefore);
+  }
 });

@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { testDirectory } from './helpers/temp.ts';
+import type { ReviewItem, TrialReport } from '../packages/contracts/tender.ts';
+
+process.env.DATABASE_PATH = testDirectory('tender-full-trial') + '/test.sqlite';
+process.env.TENDER_JUDGE_RETRY_MS = '0';
+delete process.env.MODEL_NAME;
+
+const { startFullTrial, getFullTrial, getLatestFullTrial, cancelFullTrial } = await import('../apps/server/src/tender/checklist-full-trial.ts');
+const { put, get, saveRecord, list } = await import('../apps/server/src/db.ts');
+const { parseUpload, loadRunSources } = await import('../apps/server/src/tender/service.ts');
+const { getRules } = await import('../apps/server/src/tender/rules.ts');
+const { checklistItemHash } = await import('../apps/server/src/tender/checklist-redlines.ts');
+
+const admin = { id: 'full-admin', name: '全量管理员', role: 'admin' as const, teamId: 'full-team' };
+const published = getRules();
+const moduleId = published.modules[0].id;
+const main: ReviewItem = { id: 'full-main', moduleId, name: '质保', terms: ['质保'],
+  ask: '核对质保', enabled: true, redLines: [], supporters: [], typicalResponses: [] };
+const related = { ...main, id: 'full-related', name: '质保关联', dedupe: { role: 'related' as const, primaryItemId: main.id, topic: '质保' } };
+const unused = { ...main, id: 'full-unused', name: '出口许可', terms: ['出口许可'] };
+const items = [main, related, unused];
+const bidIds = ['full-first', 'full-second', 'full-third'];
+const report = (id: string) => get<TrialReport>('tender_item_trials', id);
+const draft = { ...published, items, judge: { ...published.judge, enabled: true, batchSize: 64 } };
+const saveDraft = (draftRev: number, versionItems = items) => put('tender_rules', 'draft', { draftRev, draft: { ...draft, items: versionItems } });
+const modelAnswer = (prompt: string) => JSON.stringify(JSON.parse(prompt).map(({ key, text }: { key: string; text: string }) => ({
+  key, quote: text, isRequirement: true, party: 'bidder', category: moduleId, strength: 'mandatory',
+  reviewItem: main.id, requirements: [{ text, reviewItem: main.id, alsoInvolved: [related.id] }], confidence: 1,
+})));
+
+async function settled(jobId: string) {
+  for (let count = 0; count < 200; count++) {
+    const job = getFullTrial(admin, jobId);
+    if (job.status !== 'running') return job;
+    await delay(10);
+  }
+  assert.fail('Full trial did not settle');
+}
+
+test('全量试跑复用完整的历史原件，按每份标书一次解析，使用启动指纹且关联项不计多了', async () => {
+  saveRecord({ id: 'full-customer', type: 'customer', name: '测试客户', customerId: 'full-customer' });
+  for (const [index, id] of bidIds.entries()) {
+    const name = '历史标书 ' + (index + 1);
+    saveRecord({ id, type: 'bid', name, customerId: 'full-customer' });
+    const text = '投标人必须提供设备全生命周期质保协议。本项目质保承诺专用编号 ZB' + index + '，并随响应文件一同提交。';
+    const files = [{ name: 'RFP.txt', path: 'package/RFP.txt', bytes: Buffer.from(text) },
+      { name: 'readme.bin', path: 'package/readme.bin', bytes: Buffer.from([1, 2, 3]) }];
+    const run = await parseUpload(admin.name, name, files);
+    assert.deepEqual(loadRunSources(run).files, files);
+    put('tender_runs', run.id, { ...run, items: run.items.map((row) => ({ ...row, reviewItem: main.id, alsoInvolved: undefined, risks: [] })) });
+    saveRecord({ id: id + '-doc', type: 'bid_doc', bidId: id, customerId: 'full-customer', tenderRunId: run.id,
+      name, bsd: { status: 'approved', reviewedAt: '2026-11-30' } });
+  }
+  saveDraft(10);
+  const changed = { ...main, ask: '补充验收后的质保要求' };
+  let calls = 0;
+  const before = list('tender_runs').length;
+  const { jobId, items: count, estimatedCalls } = startFullTrial(admin, { draftRev: 10, bidIds, scope: 'needed' }, {
+    modelCall: async (system, prompt) => {
+      assert.match(system, /full-main/);
+      if (++calls === 1) saveDraft(11, [changed, related, unused]);
+      return modelAnswer(prompt);
+    },
+  });
+  assert.equal(count, 3);
+  assert.equal(estimatedCalls, 3);
+  assert.throws(() => startFullTrial(admin, { draftRev: 10, bidIds, scope: 'all' }), (error) =>
+    (error as { http: number; jobId: string }).http === 409 && (error as { jobId: string }).jobId === jobId);
+  const job = await settled(jobId);
+  assert.equal(job.status, 'done', job.error);
+  assert.equal(job.actualCalls, 3);
+  assert.equal(calls, 3);
+  assert.equal(list('tender_runs').length, before);
+  assert.equal(report(main.id)?.itemHash, checklistItemHash(main));
+  assert.notEqual(report(main.id)?.itemHash, checklistItemHash(changed));
+  assert.ok(report(main.id)?.bids.every((bid) => bid.rows.length > 0));
+  assert.equal(report(related.id)?.noSample, false);
+  assert.ok(report(related.id)?.bids.every((bid) => bid.rows.some((row) => row.kind === 'same' && row.reason?.includes('也涉及'))));
+  assert.equal(report(unused.id)?.passed, true);
+  assert.equal(report(unused.id)?.noSample, true);
+  assert.equal(job.summary?.totals.items, 3);
+  assert.equal(job.summary?.totals.noSample, 1);
+  assert.equal(job.summary?.issues.some(({ itemId }) => itemId === related.id), false);
+  assert.deepEqual(getLatestFullTrial(admin), job);
+});
+
+test('范围 all 含已验证项，取消和部分失败都不覆盖上一次试跑记录', async () => {
+  const prior = report(main.id);
+  let enteredSecond!: () => void;
+  let releaseSecond!: () => void;
+  const secondStarted = new Promise<void>((resolve) => { enteredSecond = resolve; });
+  const secondCanFinish = new Promise<void>((resolve) => { releaseSecond = resolve; });
+  let calls = 0;
+  const { jobId: cancelledId, items: scheduled } = startFullTrial(admin, { draftRev: 11, bidIds, scope: 'all' }, {
+    modelCall: async (_system, prompt) => {
+      if (++calls === 2) {
+        enteredSecond();
+        await secondCanFinish;
+      }
+      return modelAnswer(prompt);
+    },
+  });
+  assert.equal(scheduled, 3);
+  await secondStarted;
+  assert.equal(getFullTrial(admin, cancelledId).progress.bidsDone, 1);
+  assert.equal(cancelFullTrial(admin, cancelledId).status, 'cancelled');
+  releaseSecond();
+  await delay(10);
+  assert.equal(getLatestFullTrial(admin)?.status, 'cancelled');
+  assert.deepEqual(report(main.id), prior);
+
+  const missingId = 'full-missing';
+  saveRecord({ id: missingId, type: 'bid', name: '丢失文件的标书', customerId: 'full-customer' });
+  const doc = { id: missingId + '-doc', bidId: missingId, type: 'bid_doc', name: '标书', customerId: 'full-customer',
+    tenderRunId: 'missing-run', bsd: { status: 'approved', reviewedAt: '2026-12-01' } };
+  saveRecord(doc);
+  put('tender_runs', 'missing-run', { id: 'missing-run', source: 'upload', packageName: '丢失文件的标书', files: [], items: [] });
+  const { jobId, items: needed } = startFullTrial(admin, { draftRev: 11, bidIds: [...bidIds, missingId], scope: 'needed' },
+    { modelCall: async (_system, prompt) => modelAnswer(prompt) });
+  assert.equal(needed, 1);
+  const job = await settled(jobId);
+  assert.equal(job.status, 'failed');
+  assert.equal(job.progress.bidsDone, 3);
+  assert.deepEqual(job.summary?.incompleteBids, [missingId]);
+  assert.equal(job.summary?.totals.items, 1);
+  assert.deepEqual(report(main.id), prior);
+});
+
+test('模型批次重试失败标记标书未完成', async () => {
+
+  put('tender_rules', 'draft', { draftRev: 12, draft: { ...draft, judge: { ...draft.judge, prompt: '专项测试模型超时' } } });
+  const next = startFullTrial(admin, { draftRev: 12, bidIds: [bidIds[0]], scope: 'all' }, {
+    modelCall: async () => { throw new Error('test model timeout'); },
+  });
+  const job = await settled(next.jobId);
+  assert.equal(job.status, 'failed');
+  assert.equal(job.actualCalls, 2);
+  assert.deepEqual(job.summary?.incompleteBids, [bidIds[0]]);
+  assert.match(job.error ?? '', /test model timeout/);
+});
+
+test('全量试跑优先使用人工标注和审核前反馈，并恢复已排除条款的正例', async () => {
+  const bidId = 'full-labeled';
+  const name = '人工校准的历史标书';
+  saveRecord({ id: bidId, type: 'bid', name, customerId: 'full-customer' });
+  const run = await parseUpload(admin.name, name, [{ name: 'RFP.txt', path: 'package/RFP.txt', bytes: Buffer.from(
+    '投标人必须提供设备全生命周期质保协议。本项目质保承诺专用编号 ZB99，并随响应文件一同提交。',
+  ) }]);
+  const [first, ...rest] = run.items;
+  assert.ok(first?.clauseKey);
+  const historical = { ...first, reviewItem: main.id, alsoInvolved: undefined, source: 'rule', risks: [] };
+  put('tender_runs', run.id, { ...run, items: [historical, ...rest,
+    { ...historical, clauseKey: 'before-cutoff' }, { ...historical, clauseKey: 'at-cutoff' },
+  ] });
+  put('tender_excluded', run.id, [{ ...first, clauseKey: 'excluded-label', reason: '试跑前已排除' }]);
+  saveRecord({ id: bidId + '-doc', type: 'bid_doc', bidId, customerId: 'full-customer', tenderRunId: run.id,
+    name, bsd: { status: 'approved', reviewedAt: '2026-11-30' } });
+  put('tender_item_answers', main.id + ':' + bidId + ':' + first.clauseKey,
+    { bidId, clauseKey: first.clauseKey, correct: false });
+  put('tender_item_answers', related.id + ':' + bidId + ':excluded-label',
+    { bidId, clauseKey: 'excluded-label', correct: true, level: 'high' });
+  for (const [clauseKey, at] of [['before-cutoff', '2026-11-29'], ['at-cutoff', '2026-11-30']]) {
+    put('tender_feedback', bidId + ':' + clauseKey, { bidId, clauseKey, at, isRequirement: false, party: 'owner' });
+  }
+  saveDraft(13);
+  const { jobId } = startFullTrial(admin, { draftRev: 13, bidIds: [bidId], scope: 'all' },
+    { modelCall: async (_system, prompt) => modelAnswer(prompt) });
+  const job = await settled(jobId);
+  assert.equal(job.status, 'done', job.error);
+  const mainRows = new Map(report(main.id)?.bids[0].rows.map((row) => [row.clauseKey, row]));
+  assert.equal(mainRows.get(first.clauseKey)?.kind, 'extra');
+  assert.equal(mainRows.get(first.clauseKey)?.gold, 'none');
+  assert.equal(mainRows.get('before-cutoff')?.gold, 'none');
+  assert.equal(mainRows.get('at-cutoff')?.kind, 'missing');
+  const restored = report(related.id)?.bids[0].rows.find(({ clauseKey }) => clauseKey === 'excluded-label');
+  assert.equal(restored?.gold, 'high');
+  assert.equal(restored?.kind, 'missing');
+  assert.equal(restored?.fileId, run.id + ':' + first.fileId);
+});

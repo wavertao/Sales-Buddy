@@ -4,8 +4,9 @@ import JSZip from 'jszip';
 import { dbPath, get, list, now, put, uid } from '../db.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { TenderJob, TenderParseResult, TenderProgress, TenderProjectType } from '../../../../packages/contracts/tender.ts';
+import { finalizeParseStats, runInParseStats } from '../parse-stats.ts';
 import { modelStatus } from '../model.ts';
-import { getRules } from './rules.ts';
+import { getRules, ruleSnapshot } from './rules.ts';
 import { parsePackage } from './pipeline.ts';
 import { makeJudge } from './judge.ts';
 import type { SourceFile } from './extract.ts';
@@ -18,13 +19,13 @@ export const sampleRoot = () => resolve(process.env.TENDER_SAMPLE_DIR || '../招
 const SKIP = /^(目录\.txt|\.DS_Store|Thumbs\.db)$/i;
 const MAX_PACKAGE_BYTES = 400 * 1024 * 1024;
 
-function walk(dir: string): string[] {
+function walk(dir: string, includeAll = false): string[] {
   const out: string[] = [];
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
     const st = statSync(p);
-    if (st.isDirectory()) out.push(...walk(p));
-    else if (!SKIP.test(name) && !name.endsWith('.partial')) out.push(p);
+    if (st.isDirectory()) out.push(...walk(p, includeAll));
+    else if (includeAll || (!SKIP.test(name) && !name.endsWith('.partial'))) out.push(p);
   }
   return out.sort();
 }
@@ -76,21 +77,27 @@ type OnProgress = (p: TenderProgress) => void;
 
 /** 上传的原文件存在数据目录（和数据库同级，Git 忽略），按解析记录分目录，相对路径不变 */
 const uploadRoot = (runId: string) => join(dirname(dbPath), 'tender-uploads', runId);
+type RunSources = { files: Omit<SourceFile, 'bytes'>[]; projectType?: TenderProjectType };
 const safeSegments = (path: string) => path.split(/[\\/]/).filter((s) => s && s !== '.' && s !== '..');
 
-async function run(by: string, name: string, files: SourceFile[], source: 'sample' | 'upload', onProgress?: OnProgress, sampleId?: string, projectType?: TenderProjectType) {
+function run(by: string, name: string, files: SourceFile[], source: 'sample' | 'upload', onProgress?: OnProgress, sampleId?: string, projectType?: TenderProjectType) {
+  return runInParseStats(() => persistRun(by, name, files, source, onProgress, sampleId, projectType));
+}
+
+async function persistRun(by: string, name: string, files: SourceFile[], source: 'sample' | 'upload', onProgress?: OnProgress, sampleId?: string, projectType?: TenderProjectType) {
   const rules = getRules();
   // 没配模型就走规则，结果上会明确标「未经模型复核」
   const judge = rules.judge.enabled && modelStatus().configured ? makeJudge() : undefined;
   const result = await parsePackage(rules, name, files, source, { judge, onProgress, projectType, onExcluded: (runId, excluded) => put('tender_excluded', runId, excluded) });
   if (sampleId) result.sampleId = sampleId;
-  if (source === 'upload') {
-    for (const f of files) {
-      const target = join(uploadRoot(result.id), ...safeSegments(f.path || f.name));
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, f.bytes);
-    }
+  for (const f of files) {
+    const target = join(uploadRoot(result.id), ...safeSegments(f.path || f.name));
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, f.bytes);
   }
+  const sources: RunSources = { files: files.map(({ name, path }) => ({ name, path })), projectType };
+  put('tender_run_sources', result.id, sources);
+  finalizeParseStats(result);
   put('tender_runs', result.id, result);
   const idx: RunIndex = { id: result.id, packageName: result.packageName, source, createdAt: result.createdAt, durationMs: result.durationMs, ruleVersion: result.ruleVersion, stats: result.stats, by };
   put('tender_run_index', result.id, idx);
@@ -101,6 +108,22 @@ export const parseSample = (by: string, id: string, onProgress?: OnProgress, pro
   const s = loadSample(id);
   return run(by, s.name, s.files, 'sample', onProgress, id, projectType);
 };
+
+/** Reuse the complete original input, including archive containers and non-text files. */
+export function loadRunSources(run: TenderParseResult): { files: SourceFile[]; projectType?: TenderProjectType } {
+  const sources = get<RunSources>('tender_run_sources', run.id);
+  const root = uploadRoot(run.id);
+  if (!sources && run.sampleId) return loadSample(run.sampleId);
+  if (!existsSync(root)) throw new AppError('NOT_FOUND', '这份已审核标书的原文件已不在', 404);
+  const files = sources?.files ?? walk(root, true).map((path) => ({
+    name: path.split(sep).pop()!, path: relative(root, path).split(sep).join('/'),
+  }));
+  if (!files.length) throw new AppError('NOT_FOUND', '这份已审核标书没有留存原文件', 404);
+  return {
+    projectType: sources?.projectType,
+    files: files.map(({ name, path }) => ({ name, path, bytes: readFileSync(join(root, ...safeSegments(path || name))) })),
+  };
+}
 
 const MIME: Record<string, string> = {
   pdf: 'application/pdf', txt: 'text/plain; charset=utf-8', md: 'text/plain; charset=utf-8', csv: 'text/csv; charset=utf-8',
@@ -121,7 +144,8 @@ export async function readRunFile(runId: string, fileId: string) {
   const f = r.files.find((x) => x.id === fileId);
   if (!f) throw new AppError('NOT_FOUND', '解析记录里没有这个文件', 404);
   let root: string;
-  if (r.sampleId) root = resolve(sampleRoot(), r.sampleId);
+  if (existsSync(uploadRoot(r.id))) root = uploadRoot(r.id);
+  else if (r.sampleId) root = resolve(sampleRoot(), r.sampleId);
   else if (r.source === 'upload') root = uploadRoot(r.id);
   else throw new AppError('NOT_FOUND', '这次解析没有保存原文件，重新解析一次后可以打开', 404);
   if (!existsSync(root)) throw new AppError('NOT_FOUND', '原文件已不在，重新上传后可以打开', 404);
@@ -175,5 +199,7 @@ export const listRuns = () => list<RunIndex>('tender_run_index').slice(0, 50);
 export function getRun(id: string): TenderParseResult {
   const r = get<TenderParseResult>('tender_runs', id);
   if (!r) throw new AppError('NOT_FOUND', '解析记录不存在', 404);
-  return r;
+  if (r.modules) return r;
+  const snapshot = ruleSnapshot(r.ruleVersion);
+  return snapshot ? { ...r, modules: snapshot.modules.map(({ id, name, order }) => ({ id, name, order })) } : r;
 }

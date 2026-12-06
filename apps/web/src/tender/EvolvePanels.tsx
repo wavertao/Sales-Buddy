@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronLeft, FileText, Loader2, RotateCcw, ShieldAlert, Sparkles, UserCheck, X, Zap } from "lucide-react";
 import "./evolve.css";
+import type { ForcedChecklistPublication } from "../../../../packages/contracts/tender";
 
 /** 标书解析规则页的自进化三块：改进建议（含回放报告）、改进库、历史版本。布局和配色按 Pencil 原型 R1–R4。 */
 type Api = (path: string, options?: Record<string, unknown>) => Promise<any>;
@@ -15,7 +16,7 @@ type LibRow = { id: string; at: string; bid: string; text: string; machine: stri
 type Lib = { rows: LibRow[]; stats: { total: number; changed: number; examples: number; suggested: number; conflicts: number; unused: number; bids: number; reviewers: number } };
 type Version = {
   version: number; updatedAt: string; updatedBy: string; changeNote: string; policies: number; examples: number; policyList: string[]; batchSize?: number; concurrency?: number; minConfidence?: number;
-  source: 'auto' | 'suggestion' | 'rollback' | 'default' | 'manual'; replay: string; changed: number; items: number; rate: number | null;
+  source: 'auto' | 'suggestion' | 'rollback' | 'default' | 'manual'; replay: string; changed: number; items: number; rate: number | null; forced?: ForcedChecklistPublication;
 };
 
 const KIND: Record<Suggestion['kind'], [string, string]> = { examples: ['新增示例', 'blue'], policy: ['公司口径', 'purple'], veto: ['放宽否决', 'red'] };
@@ -295,7 +296,7 @@ export function VersionsPanel({ api, canEdit, current, onChanged }: { api: Api; 
             {rows.map((r) => (
               <tr key={r.version} className={(r.version === current ? 'is-current ' : '') + (pick === r.version ? 'is-pick' : '')} onClick={() => setPick(r.version)}>
                 <td><b className={r.version === current ? 'is-blue' : ''}>v{r.version}</b></td><td className="ev-muted">{at(r.updatedAt)}</td>
-                <td><Tag tone={r.source === 'rollback' ? 'orange' : SOURCE[r.source][1]}>{r.source === 'rollback' ? (r.updatedBy.match(/回滚到 v\d+/)?.[0] || '回滚') : SOURCE[r.source][0]}</Tag></td>
+                <td><Tag tone={r.source === 'rollback' ? 'orange' : SOURCE[r.source][1]}>{r.source === 'rollback' ? (r.updatedBy.match(/回滚到 v\d+/)?.[0] || '回滚') : SOURCE[r.source][0]}</Tag>{r.forced && <button className="ev-link" onClick={(e) => { e.stopPropagation(); setPick(r.version); }}><Tag tone="orange">强制发布</Tag></button>}</td>
                 <td className="ev-text">{r.changeNote.replace(/^#\d+\s*/, '') || (r.source === 'manual' ? `${r.updatedBy} 在规则页修改` : r.source === 'default' ? '出厂规则' : '—')}</td>
                 <td className="ev-muted">{r.replay || (r.source === 'manual' || r.source === 'default' ? '—' : '')}</td>
                 <td>{r.version === current ? <Tag tone="blue">当前</Tag> : <span className="ev-actions"><button className="ev-link" onClick={(e) => { e.stopPropagation(); setPick(r.version); }}>对比</button><button className="ev-link" disabled={!canEdit || !!busy} onClick={(e) => { e.stopPropagation(); restore(r.version); }}>回滚到此版</button></span>}</td>
@@ -312,6 +313,17 @@ export function VersionsPanel({ api, canEdit, current, onChanged }: { api: Api; 
             <div className="ev-bars">{rated.map((r) => <div key={r.version} className={r.version === current ? 'on' : ''}><small>{r.rate}%</small><i style={{ height: `${Math.max(6, ((r.rate || 0) / max) * 100)}px` }} /><span>v{r.version}</span></div>)}</div>
           )}
         </section>
+        {focus?.forced && <section className="ev-card ev-pad">
+          <h4>v{focus.version} 强制发布</h4>
+          <p className="ev-note">{focus.forced.by} · {at(focus.forced.at)}</p>
+          <p>{focus.forced.reason}</p>
+          <details><summary>未试跑（{focus.forced.untrialed.length}）</summary>
+            <ul>{focus.forced.untrialed.map((id) => <li key={id}>{id}</li>)}</ul>
+          </details>
+          <details><summary>试跑未通过（{focus.forced.failed.length}）</summary>
+            <ul>{focus.forced.failed.map((id) => <li key={id}>{id}</li>)}</ul>
+          </details>
+        </section>}
         {focus && prev && <section className="ev-card ev-pad">
           <h4>v{focus.version} 对比 v{prev.version}</h4>
           {diff.map(([k, t], i) => <div key={i} className={'ev-diff ' + (k === '+' ? 'is-add' : k === '−' ? 'is-del' : 'is-mod')}><span>{k}</span>{t}</div>)}

@@ -87,9 +87,9 @@ export interface TrialSuggestion { id: string; text: string; ops: ChecklistOp[] 
 export interface TrialReport {
   itemId: string; itemHash: string; at: string; durationMs: number;
   mode: 'compare' | 'label'; bids: TrialBid[]; suggestions: TrialSuggestion[];
-  passed: boolean; blockers: string[];
+  passed: boolean; noSample?: boolean; blockers: string[];
 }
-export interface TrialBidOption { bidId: string; name: string; approvedAt: string; runId: string }
+export interface TrialBidOption { bidId: string; name: string; approvedAt: string; runId: string; estimatedCandidates?: number }
 
 // ---------- 改动指令（规则助理、导入、试跑建议共用） ----------
 export type ChecklistOp =

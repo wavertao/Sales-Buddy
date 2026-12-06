@@ -13,31 +13,31 @@
       },
       "subcategories": [
         {
-          "id": "sub-000001",
+          "id": "sub-000001-000001",
           "name": "投标说明"
         },
         {
-          "id": "sub-000002",
+          "id": "sub-000001-000002",
           "name": "投标时间表"
         },
         {
-          "id": "sub-000003",
+          "id": "sub-000001-000003",
           "name": "投标保证金"
         },
         {
-          "id": "sub-000004",
+          "id": "sub-000001-000004",
           "name": "资格"
         },
         {
-          "id": "sub-000005",
+          "id": "sub-000001-000005",
           "name": "澄清"
         },
         {
-          "id": "sub-000006",
+          "id": "sub-000001-000006",
           "name": "供应商注册"
         },
         {
-          "id": "sub-000007",
+          "id": "sub-000001-000007",
           "name": "文件管控"
         }
       ],
@@ -63,43 +63,43 @@
       },
       "subcategories": [
         {
-          "id": "sub-000001",
+          "id": "sub-000002-000001",
           "name": "电池系统"
         },
         {
-          "id": "sub-000002",
+          "id": "sub-000002-000002",
           "name": "电池性能"
         },
         {
-          "id": "sub-000003",
+          "id": "sub-000002-000003",
           "name": "运行条件"
         },
         {
-          "id": "sub-000004",
+          "id": "sub-000002-000004",
           "name": "热管理"
         },
         {
-          "id": "sub-000005",
+          "id": "sub-000002-000005",
           "name": "BMS"
         },
         {
-          "id": "sub-000006",
+          "id": "sub-000002-000006",
           "name": "消防与气体"
         },
         {
-          "id": "sub-000007",
+          "id": "sub-000002-000007",
           "name": "PCS(变流器)"
         },
         {
-          "id": "sub-000008",
+          "id": "sub-000002-000008",
           "name": "电气系统"
         },
         {
-          "id": "sub-000009",
+          "id": "sub-000002-000009",
           "name": "EMS / PPC / SCADA"
         },
         {
-          "id": "sub-00000a",
+          "id": "sub-000002-00000a",
           "name": "电网合规"
         }
       ],
@@ -125,39 +125,39 @@
       },
       "subcategories": [
         {
-          "id": "sub-000001",
+          "id": "sub-000003-000001",
           "name": "设计基准"
         },
         {
-          "id": "sub-000002",
+          "id": "sub-000003-000002",
           "name": "电气设计"
         },
         {
-          "id": "sub-000003",
+          "id": "sub-000003-000003",
           "name": "土建设计"
         },
         {
-          "id": "sub-000004",
+          "id": "sub-000003-000004",
           "name": "机械设计"
         },
         {
-          "id": "sub-000005",
+          "id": "sub-000003-000005",
           "name": "电缆设计"
         },
         {
-          "id": "sub-000006",
+          "id": "sub-000003-000006",
           "name": "接地设计"
         },
         {
-          "id": "sub-000007",
+          "id": "sub-000003-000007",
           "name": "消防工程"
         },
         {
-          "id": "sub-000008",
+          "id": "sub-000003-000008",
           "name": "接口设计"
         },
         {
-          "id": "sub-000009",
+          "id": "sub-000003-000009",
           "name": "设计文件"
         }
       ],
@@ -185,55 +185,55 @@
       },
       "subcategories": [
         {
-          "id": "sub-000001",
+          "id": "sub-000004-000001",
           "name": "FAT(工厂验收测试)"
         },
         {
-          "id": "sub-000002",
+          "id": "sub-000004-000002",
           "name": "检验"
         },
         {
-          "id": "sub-000003",
+          "id": "sub-000004-000003",
           "name": "发运前"
         },
         {
-          "id": "sub-000004",
+          "id": "sub-000004-000004",
           "name": "SAT(现场验收测试)"
         },
         {
-          "id": "sub-000005",
+          "id": "sub-000004-000005",
           "name": "安装检验"
         },
         {
-          "id": "sub-000006",
+          "id": "sub-000004-000006",
           "name": "预调试"
         },
         {
-          "id": "sub-000007",
+          "id": "sub-000004-000007",
           "name": "调试"
         },
         {
-          "id": "sub-000008",
+          "id": "sub-000004-000008",
           "name": "功能测试"
         },
         {
-          "id": "sub-000009",
+          "id": "sub-000004-000009",
           "name": "性能测试"
         },
         {
-          "id": "sub-00000a",
+          "id": "sub-000004-00000a",
           "name": "电网测试"
         },
         {
-          "id": "sub-00000b",
+          "id": "sub-000004-00000b",
           "name": "可靠性测试"
         },
         {
-          "id": "sub-00000c",
+          "id": "sub-000004-00000c",
           "name": "验收"
         },
         {
-          "id": "sub-00000d",
+          "id": "sub-000004-00000d",
           "name": "测试费用"
         }
       ],
@@ -259,43 +259,43 @@
       },
       "subcategories": [
         {
-          "id": "sub-000001",
+          "id": "sub-000005-000001",
           "name": "设备供货"
         },
         {
-          "id": "sub-000002",
+          "id": "sub-000005-000002",
           "name": "控制与软件"
         },
         {
-          "id": "sub-000003",
+          "id": "sub-000005-000003",
           "name": "辅助系统"
         },
         {
-          "id": "sub-000004",
+          "id": "sub-000005-000004",
           "name": "附件"
         },
         {
-          "id": "sub-000005",
+          "id": "sub-000005-000005",
           "name": "备件"
         },
         {
-          "id": "sub-000006",
+          "id": "sub-000005-000006",
           "name": "服务"
         },
         {
-          "id": "sub-000007",
+          "id": "sub-000005-000007",
           "name": "土建工程"
         },
         {
-          "id": "sub-000008",
+          "id": "sub-000005-000008",
           "name": "物流"
         },
         {
-          "id": "sub-000009",
+          "id": "sub-000005-000009",
           "name": "接口"
         },
         {
-          "id": "sub-00000a",
+          "id": "sub-000005-00000a",
           "name": "排除项"
         }
       ],
@@ -321,43 +321,43 @@
       },
       "subcategories": [
         {
-          "id": "sub-000001",
+          "id": "sub-000006-000001",
           "name": "项目管理"
         },
         {
-          "id": "sub-000002",
+          "id": "sub-000006-000002",
           "name": "进度计划"
         },
         {
-          "id": "sub-000003",
+          "id": "sub-000006-000003",
           "name": "制造"
         },
         {
-          "id": "sub-000004",
+          "id": "sub-000006-000004",
           "name": "物流"
         },
         {
-          "id": "sub-000005",
+          "id": "sub-000006-000005",
           "name": "现场执行"
         },
         {
-          "id": "sub-000006",
+          "id": "sub-000006-000006",
           "name": "调试"
         },
         {
-          "id": "sub-000007",
+          "id": "sub-000006-000007",
           "name": "里程碑"
         },
         {
-          "id": "sub-000008",
+          "id": "sub-000006-000008",
           "name": "文件"
         },
         {
-          "id": "sub-000009",
+          "id": "sub-000006-000009",
           "name": "培训"
         },
         {
-          "id": "sub-00000a",
+          "id": "sub-000006-00000a",
           "name": "移交"
         }
       ],
@@ -385,35 +385,35 @@
       },
       "subcategories": [
         {
-          "id": "sub-000001",
+          "id": "sub-000007-000001",
           "name": "定价"
         },
         {
-          "id": "sub-000002",
+          "id": "sub-000007-000002",
           "name": "币种"
         },
         {
-          "id": "sub-000003",
+          "id": "sub-000007-000003",
           "name": "价格调整"
         },
         {
-          "id": "sub-000004",
+          "id": "sub-000007-000004",
           "name": "付款"
         },
         {
-          "id": "sub-000005",
+          "id": "sub-000007-000005",
           "name": "税务"
         },
         {
-          "id": "sub-000006",
+          "id": "sub-000007-000006",
           "name": "国际贸易术语(Incoterms)"
         },
         {
-          "id": "sub-000007",
+          "id": "sub-000007-000007",
           "name": "物流成本"
         },
         {
-          "id": "sub-000008",
+          "id": "sub-000007-000008",
           "name": "付款保障"
         }
       ],
@@ -439,63 +439,63 @@
       },
       "subcategories": [
         {
-          "id": "sub-000001",
+          "id": "sub-000008-000001",
           "name": "合同成立"
         },
         {
-          "id": "sub-000002",
+          "id": "sub-000008-000002",
           "name": "范围与变更"
         },
         {
-          "id": "sub-000003",
+          "id": "sub-000008-000003",
           "name": "时间"
         },
         {
-          "id": "sub-000004",
+          "id": "sub-000008-000004",
           "name": "违约金"
         },
         {
-          "id": "sub-000005",
+          "id": "sub-000008-000005",
           "name": "质保"
         },
         {
-          "id": "sub-000006",
+          "id": "sub-000008-000006",
           "name": "性能担保"
         },
         {
-          "id": "sub-000007",
+          "id": "sub-000008-000007",
           "name": "责任"
         },
         {
-          "id": "sub-000008",
+          "id": "sub-000008-000008",
           "name": "担保/保函"
         },
         {
-          "id": "sub-000009",
+          "id": "sub-000008-000009",
           "name": "保险"
         },
         {
-          "id": "sub-00000a",
+          "id": "sub-000008-00000a",
           "name": "不可抗力"
         },
         {
-          "id": "sub-00000b",
+          "id": "sub-000008-00000b",
           "name": "终止"
         },
         {
-          "id": "sub-00000c",
+          "id": "sub-000008-00000c",
           "name": "争议"
         },
         {
-          "id": "sub-00000d",
+          "id": "sub-000008-00000d",
           "name": "知识产权与数据"
         },
         {
-          "id": "sub-00000e",
+          "id": "sub-000008-00000e",
           "name": "合规"
         },
         {
-          "id": "sub-00000f",
+          "id": "sub-000008-00000f",
           "name": "其他法律条款"
         }
       ],
@@ -521,31 +521,31 @@
       },
       "subcategories": [
         {
-          "id": "sub-000001",
+          "id": "sub-000009-000001",
           "name": "质量体系"
         },
         {
-          "id": "sub-000002",
+          "id": "sub-000009-000002",
           "name": "质量计划"
         },
         {
-          "id": "sub-000003",
+          "id": "sub-000009-000003",
           "name": "检验"
         },
         {
-          "id": "sub-000004",
+          "id": "sub-000009-000004",
           "name": "制造质量"
         },
         {
-          "id": "sub-000005",
+          "id": "sub-000009-000005",
           "name": "测试"
         },
         {
-          "id": "sub-000006",
+          "id": "sub-000009-000006",
           "name": "NCR(不符合项报告)"
         },
         {
-          "id": "sub-000007",
+          "id": "sub-000009-000007",
           "name": "审核"
         }
       ],
@@ -571,31 +571,31 @@
       },
       "subcategories": [
         {
-          "id": "sub-000001",
+          "id": "sub-00000a-000001",
           "name": "HSE 管理"
         },
         {
-          "id": "sub-000002",
+          "id": "sub-00000a-000002",
           "name": "现场安全"
         },
         {
-          "id": "sub-000003",
+          "id": "sub-00000a-000003",
           "name": "风险评估"
         },
         {
-          "id": "sub-000004",
+          "id": "sub-00000a-000004",
           "name": "应急"
         },
         {
-          "id": "sub-000005",
+          "id": "sub-00000a-000005",
           "name": "消防安全"
         },
         {
-          "id": "sub-000006",
+          "id": "sub-00000a-000006",
           "name": "环境"
         },
         {
-          "id": "sub-000007",
+          "id": "sub-00000a-000007",
           "name": "电池安全"
         }
       ],
@@ -621,35 +621,35 @@
       },
       "subcategories": [
         {
-          "id": "sub-000001",
+          "id": "sub-00000b-000001",
           "name": "当地标准"
         },
         {
-          "id": "sub-000002",
+          "id": "sub-00000b-000002",
           "name": "并网规范"
         },
         {
-          "id": "sub-000003",
+          "id": "sub-00000b-000003",
           "name": "认证"
         },
         {
-          "id": "sub-000004",
+          "id": "sub-00000b-000004",
           "name": "进口"
         },
         {
-          "id": "sub-000005",
+          "id": "sub-00000b-000005",
           "name": "出口"
         },
         {
-          "id": "sub-000006",
+          "id": "sub-00000b-000006",
           "name": "本地化含量"
         },
         {
-          "id": "sub-000007",
+          "id": "sub-00000b-000007",
           "name": "网络安全"
         },
         {
-          "id": "sub-000008",
+          "id": "sub-00000b-000008",
           "name": "道德与合规"
         }
       ],
@@ -675,47 +675,47 @@
       },
       "subcategories": [
         {
-          "id": "sub-000001",
+          "id": "sub-00000c-000001",
           "name": "产品质保"
         },
         {
-          "id": "sub-000002",
+          "id": "sub-00000c-000002",
           "name": "质保起算"
         },
         {
-          "id": "sub-000003",
+          "id": "sub-00000c-000003",
           "name": "性能担保"
         },
         {
-          "id": "sub-000004",
+          "id": "sub-00000c-000004",
           "name": "质保免责"
         },
         {
-          "id": "sub-000005",
+          "id": "sub-00000c-000005",
           "name": "缺陷管理"
         },
         {
-          "id": "sub-000006",
+          "id": "sub-00000c-000006",
           "name": "服务水平"
         },
         {
-          "id": "sub-000007",
+          "id": "sub-00000c-000007",
           "name": "备件"
         },
         {
-          "id": "sub-000008",
+          "id": "sub-00000c-000008",
           "name": "维护保养"
         },
         {
-          "id": "sub-000009",
+          "id": "sub-00000c-000009",
           "name": "监控"
         },
         {
-          "id": "sub-00000a",
+          "id": "sub-00000c-00000a",
           "name": "LTSA(长期服务协议)"
         },
         {
-          "id": "sub-00000b",
+          "id": "sub-00000c-00000b",
           "name": "服务性能"
         }
       ],
@@ -756,7 +756,7 @@
       "enabled": true,
       "id": "ri-000001",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000001-000001",
       "redLines": []
     },
     {
@@ -786,7 +786,7 @@
       "enabled": true,
       "id": "ri-000002",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000001-000001",
       "redLines": [
         {
           "text": "逾期、格式不符或缺签字即废标或不予评审",
@@ -822,7 +822,7 @@
       "enabled": true,
       "id": "ri-000003",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000001-000002",
       "redLines": []
     },
     {
@@ -849,7 +849,7 @@
       "enabled": true,
       "id": "ri-000004",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000001-000002",
       "redLines": []
     },
     {
@@ -876,7 +876,7 @@
       "enabled": true,
       "id": "ri-000005",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000001-000002",
       "redLines": []
     },
     {
@@ -904,7 +904,7 @@
       "enabled": true,
       "id": "ri-000006",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000003",
+      "subcategoryId": "sub-000001-000003",
       "redLines": [
         {
           "text": "未按要求提交投标保证金即废标或不予评审",
@@ -939,7 +939,7 @@
       "enabled": true,
       "id": "ri-000007",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000003",
+      "subcategoryId": "sub-000001-000003",
       "redLines": []
     },
     {
@@ -968,7 +968,7 @@
       "enabled": true,
       "id": "ri-000008",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000003",
+      "subcategoryId": "sub-000001-000003",
       "redLines": []
     },
     {
@@ -997,7 +997,7 @@
       "enabled": true,
       "id": "ri-000009",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000001-000004",
       "redLines": []
     },
     {
@@ -1025,7 +1025,7 @@
       "enabled": true,
       "id": "ri-00000a",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000001-000004",
       "redLines": []
     },
     {
@@ -1054,7 +1054,7 @@
       "enabled": true,
       "id": "ri-00000b",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000001-000004",
       "redLines": []
     },
     {
@@ -1082,7 +1082,7 @@
       "enabled": true,
       "id": "ri-00000c",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000001-000004",
       "redLines": []
     },
     {
@@ -1112,7 +1112,7 @@
       "enabled": true,
       "id": "ri-00000d",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000001-000004",
       "redLines": []
     },
     {
@@ -1140,7 +1140,7 @@
       "enabled": true,
       "id": "ri-00000e",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000005",
+      "subcategoryId": "sub-000001-000005",
       "redLines": []
     },
     {
@@ -1167,7 +1167,7 @@
       "enabled": true,
       "id": "ri-00000f",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000006",
+      "subcategoryId": "sub-000001-000006",
       "redLines": []
     },
     {
@@ -1195,7 +1195,7 @@
       "enabled": true,
       "id": "ri-00000g",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-000001-000007",
       "redLines": []
     },
     {
@@ -1222,7 +1222,7 @@
       "enabled": true,
       "id": "ri-00000h",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-000001-000007",
       "redLines": []
     },
     {
@@ -1248,7 +1248,7 @@
       "enabled": true,
       "id": "ri-00000i",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-000001-000007",
       "redLines": []
     },
     {
@@ -1275,7 +1275,7 @@
       "enabled": true,
       "id": "ri-00000j",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000002-000001",
       "redLines": []
     },
     {
@@ -1302,7 +1302,7 @@
       "enabled": true,
       "id": "ri-00000k",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000002-000001",
       "redLines": []
     },
     {
@@ -1328,7 +1328,7 @@
       "enabled": true,
       "id": "ri-00000l",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000002-000001",
       "redLines": []
     },
     {
@@ -1353,7 +1353,7 @@
       "enabled": true,
       "id": "ri-00000m",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000002-000001",
       "redLines": []
     },
     {
@@ -1379,7 +1379,7 @@
       "enabled": true,
       "id": "ri-00000n",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000002-000002",
       "redLines": []
     },
     {
@@ -1405,7 +1405,7 @@
       "enabled": true,
       "id": "ri-00000o",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000002-000002",
       "redLines": []
     },
     {
@@ -1433,7 +1433,7 @@
       "enabled": true,
       "id": "ri-00000p",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000002-000002",
       "redLines": [
         {
           "text": "要求的往返效率超过 90%",
@@ -1465,7 +1465,7 @@
       "enabled": true,
       "id": "ri-00000q",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000002-000002",
       "redLines": []
     },
     {
@@ -1494,7 +1494,7 @@
       "enabled": true,
       "id": "ri-00000r",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000002-000002",
       "redLines": []
     },
     {
@@ -1521,7 +1521,7 @@
       "enabled": true,
       "id": "ri-00000s",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000002-000002",
       "redLines": []
     },
     {
@@ -1548,7 +1548,7 @@
       "enabled": true,
       "id": "ri-00000t",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000003",
+      "subcategoryId": "sub-000002-000003",
       "redLines": []
     },
     {
@@ -1575,7 +1575,7 @@
       "enabled": true,
       "id": "ri-00000u",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000002-000004",
       "redLines": []
     },
     {
@@ -1599,7 +1599,7 @@
       "enabled": true,
       "id": "ri-00000v",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000005",
+      "subcategoryId": "sub-000002-000005",
       "redLines": []
     },
     {
@@ -1633,7 +1633,7 @@
       "enabled": true,
       "id": "ri-00000w",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000006",
+      "subcategoryId": "sub-000002-000006",
       "redLines": [
         {
           "text": "要求的消防测试（如 UL 9540A 大规模燃烧）我方现有方案达不到",
@@ -1666,7 +1666,7 @@
       "enabled": true,
       "id": "ri-00000x",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-000002-000007",
       "redLines": []
     },
     {
@@ -1693,7 +1693,7 @@
       "enabled": true,
       "id": "ri-00000y",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-000002-000007",
       "redLines": []
     },
     {
@@ -1722,7 +1722,7 @@
       "enabled": true,
       "id": "ri-00000z",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-000002-000007",
       "redLines": []
     },
     {
@@ -1750,7 +1750,7 @@
       "enabled": true,
       "id": "ri-000010",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000008",
+      "subcategoryId": "sub-000002-000008",
       "redLines": []
     },
     {
@@ -1777,7 +1777,7 @@
       "enabled": true,
       "id": "ri-000011",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000008",
+      "subcategoryId": "sub-000002-000008",
       "redLines": []
     },
     {
@@ -1805,7 +1805,7 @@
       "enabled": true,
       "id": "ri-000012",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000009",
+      "subcategoryId": "sub-000002-000009",
       "redLines": []
     },
     {
@@ -1835,7 +1835,7 @@
       "enabled": true,
       "id": "ri-000013",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000009",
+      "subcategoryId": "sub-000002-000009",
       "redLines": [
         {
           "text": "接口或协议和我方标准产品不一致",
@@ -1872,7 +1872,7 @@
       "enabled": true,
       "id": "ri-000014",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-000009",
+      "subcategoryId": "sub-000002-000009",
       "redLines": []
     },
     {
@@ -1904,7 +1904,7 @@
       "enabled": true,
       "id": "ri-000015",
       "moduleId": "m-000002",
-      "subcategoryId": "sub-00000a",
+      "subcategoryId": "sub-000002-00000a",
       "redLines": [
         {
           "text": "我方与业主、EBOP 的并网责任分工没写清楚",
@@ -1937,7 +1937,7 @@
       "enabled": true,
       "id": "ri-000016",
       "moduleId": "m-000003",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000003-000001",
       "redLines": []
     },
     {
@@ -1962,7 +1962,7 @@
       "enabled": true,
       "id": "ri-000017",
       "moduleId": "m-000003",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000003-000002",
       "redLines": []
     },
     {
@@ -1993,7 +1993,7 @@
       "enabled": true,
       "id": "ri-000018",
       "moduleId": "m-000003",
-      "subcategoryId": "sub-000003",
+      "subcategoryId": "sub-000003-000003",
       "redLines": []
     },
     {
@@ -2019,7 +2019,7 @@
       "enabled": true,
       "id": "ri-000019",
       "moduleId": "m-000003",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000003-000004",
       "redLines": []
     },
     {
@@ -2044,7 +2044,7 @@
       "enabled": true,
       "id": "ri-00001a",
       "moduleId": "m-000003",
-      "subcategoryId": "sub-000005",
+      "subcategoryId": "sub-000003-000005",
       "redLines": []
     },
     {
@@ -2068,7 +2068,7 @@
       "enabled": true,
       "id": "ri-00001b",
       "moduleId": "m-000003",
-      "subcategoryId": "sub-000006",
+      "subcategoryId": "sub-000003-000006",
       "redLines": []
     },
     {
@@ -2097,7 +2097,7 @@
       "enabled": true,
       "id": "ri-00001c",
       "moduleId": "m-000003",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-000003-000007",
       "redLines": [
         {
           "text": "要求的防火间距我方现有方案达不到",
@@ -2131,7 +2131,7 @@
       "enabled": true,
       "id": "ri-00001d",
       "moduleId": "m-000003",
-      "subcategoryId": "sub-000008",
+      "subcategoryId": "sub-000003-000008",
       "redLines": []
     },
     {
@@ -2157,7 +2157,7 @@
       "enabled": true,
       "id": "ri-00001e",
       "moduleId": "m-000003",
-      "subcategoryId": "sub-000009",
+      "subcategoryId": "sub-000003-000009",
       "redLines": []
     },
     {
@@ -2183,7 +2183,7 @@
       "enabled": true,
       "id": "ri-00001f",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000004-000001",
       "redLines": []
     },
     {
@@ -2206,7 +2206,7 @@
       "enabled": true,
       "id": "ri-00001g",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000004-000001",
       "redLines": []
     },
     {
@@ -2230,7 +2230,7 @@
       "enabled": true,
       "id": "ri-00001h",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000004-000001",
       "redLines": [
         {
           "text": "验收标准不清楚或无法量化",
@@ -2260,7 +2260,7 @@
       "enabled": true,
       "id": "ri-00001i",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000004-000001",
       "redLines": []
     },
     {
@@ -2286,7 +2286,7 @@
       "enabled": true,
       "id": "ri-00001j",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000004-000001",
       "redLines": []
     },
     {
@@ -2312,7 +2312,7 @@
       "enabled": true,
       "id": "ri-00001k",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000004-000001",
       "redLines": []
     },
     {
@@ -2339,7 +2339,7 @@
       "enabled": true,
       "id": "ri-00001l",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000004-000001",
       "redLines": []
     },
     {
@@ -2365,7 +2365,7 @@
       "enabled": true,
       "id": "ri-00001m",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000004-000001",
       "redLines": []
     },
     {
@@ -2393,7 +2393,7 @@
       "enabled": true,
       "id": "ri-00001n",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000004-000002",
       "redLines": []
     },
     {
@@ -2419,7 +2419,7 @@
       "enabled": true,
       "id": "ri-00001o",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000004-000002",
       "redLines": []
     },
     {
@@ -2444,7 +2444,7 @@
       "enabled": true,
       "id": "ri-00001p",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000004-000002",
       "redLines": []
     },
     {
@@ -2470,7 +2470,7 @@
       "enabled": true,
       "id": "ri-00001q",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000003",
+      "subcategoryId": "sub-000004-000003",
       "redLines": []
     },
     {
@@ -2494,7 +2494,7 @@
       "enabled": true,
       "id": "ri-00001r",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000004-000004",
       "redLines": []
     },
     {
@@ -2518,7 +2518,7 @@
       "enabled": true,
       "id": "ri-00001s",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000004-000004",
       "redLines": []
     },
     {
@@ -2542,7 +2542,7 @@
       "enabled": true,
       "id": "ri-00001t",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000004-000004",
       "redLines": []
     },
     {
@@ -2566,7 +2566,7 @@
       "enabled": true,
       "id": "ri-00001u",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000004-000004",
       "redLines": []
     },
     {
@@ -2591,7 +2591,7 @@
       "enabled": true,
       "id": "ri-00001v",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000004-000004",
       "redLines": []
     },
     {
@@ -2618,7 +2618,7 @@
       "enabled": true,
       "id": "ri-00001w",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000005",
+      "subcategoryId": "sub-000004-000005",
       "redLines": []
     },
     {
@@ -2644,7 +2644,7 @@
       "enabled": true,
       "id": "ri-00001x",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000006",
+      "subcategoryId": "sub-000004-000006",
       "redLines": []
     },
     {
@@ -2672,7 +2672,7 @@
       "enabled": true,
       "id": "ri-00001y",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-000004-000007",
       "redLines": []
     },
     {
@@ -2696,7 +2696,7 @@
       "enabled": true,
       "id": "ri-00001z",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-000004-000007",
       "redLines": []
     },
     {
@@ -2723,7 +2723,7 @@
       "enabled": true,
       "id": "ri-000020",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000008",
+      "subcategoryId": "sub-000004-000008",
       "redLines": []
     },
     {
@@ -2752,7 +2752,7 @@
       "enabled": true,
       "id": "ri-000021",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000009",
+      "subcategoryId": "sub-000004-000009",
       "redLines": []
     },
     {
@@ -2780,7 +2780,7 @@
       "enabled": true,
       "id": "ri-000022",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000009",
+      "subcategoryId": "sub-000004-000009",
       "redLines": []
     },
     {
@@ -2807,7 +2807,7 @@
       "enabled": true,
       "id": "ri-000023",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000009",
+      "subcategoryId": "sub-000004-000009",
       "redLines": []
     },
     {
@@ -2837,7 +2837,7 @@
       "enabled": true,
       "id": "ri-000024",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-000009",
+      "subcategoryId": "sub-000004-000009",
       "redLines": []
     },
     {
@@ -2868,7 +2868,7 @@
       "enabled": true,
       "id": "ri-000025",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-00000a",
+      "subcategoryId": "sub-000004-00000a",
       "redLines": []
     },
     {
@@ -2894,7 +2894,7 @@
       "enabled": true,
       "id": "ri-000026",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-00000b",
+      "subcategoryId": "sub-000004-00000b",
       "redLines": []
     },
     {
@@ -2925,7 +2925,7 @@
       "enabled": true,
       "id": "ri-000027",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-00000c",
+      "subcategoryId": "sub-000004-00000c",
       "redLines": []
     },
     {
@@ -2955,7 +2955,7 @@
       "enabled": true,
       "id": "ri-000028",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-00000c",
+      "subcategoryId": "sub-000004-00000c",
       "redLines": []
     },
     {
@@ -2982,7 +2982,7 @@
       "enabled": true,
       "id": "ri-000029",
       "moduleId": "m-000004",
-      "subcategoryId": "sub-00000d",
+      "subcategoryId": "sub-000004-00000d",
       "redLines": [
         {
           "text": "测试不通过的重测费用全部由我方承担",
@@ -3014,7 +3014,7 @@
       "enabled": true,
       "id": "ri-00002a",
       "moduleId": "m-000005",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000005-000001",
       "redLines": []
     },
     {
@@ -3041,7 +3041,7 @@
       "enabled": true,
       "id": "ri-00002b",
       "moduleId": "m-000005",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000005-000001",
       "redLines": []
     },
     {
@@ -3068,7 +3068,7 @@
       "enabled": true,
       "id": "ri-00002c",
       "moduleId": "m-000005",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000005-000002",
       "redLines": []
     },
     {
@@ -3092,7 +3092,7 @@
       "enabled": true,
       "id": "ri-00002d",
       "moduleId": "m-000005",
-      "subcategoryId": "sub-000003",
+      "subcategoryId": "sub-000005-000003",
       "redLines": []
     },
     {
@@ -3116,7 +3116,7 @@
       "enabled": true,
       "id": "ri-00002e",
       "moduleId": "m-000005",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000005-000004",
       "redLines": []
     },
     {
@@ -3139,7 +3139,7 @@
       "enabled": true,
       "id": "ri-00002f",
       "moduleId": "m-000005",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000005-000004",
       "redLines": []
     },
     {
@@ -3170,7 +3170,7 @@
       "enabled": true,
       "id": "ri-00002g",
       "moduleId": "m-000005",
-      "subcategoryId": "sub-000005",
+      "subcategoryId": "sub-000005-000005",
       "redLines": []
     },
     {
@@ -3197,7 +3197,7 @@
       "enabled": true,
       "id": "ri-00002h",
       "moduleId": "m-000005",
-      "subcategoryId": "sub-000006",
+      "subcategoryId": "sub-000005-000006",
       "redLines": []
     },
     {
@@ -3229,7 +3229,7 @@
       "enabled": true,
       "id": "ri-00002i",
       "moduleId": "m-000005",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-000005-000007",
       "redLines": []
     },
     {
@@ -3256,7 +3256,7 @@
       "enabled": true,
       "id": "ri-00002j",
       "moduleId": "m-000005",
-      "subcategoryId": "sub-000008",
+      "subcategoryId": "sub-000005-000008",
       "redLines": []
     },
     {
@@ -3286,7 +3286,7 @@
       "enabled": true,
       "id": "ri-00002k",
       "moduleId": "m-000005",
-      "subcategoryId": "sub-000009",
+      "subcategoryId": "sub-000005-000009",
       "redLines": []
     },
     {
@@ -3314,7 +3314,7 @@
       "enabled": true,
       "id": "ri-00002l",
       "moduleId": "m-000005",
-      "subcategoryId": "sub-00000a",
+      "subcategoryId": "sub-000005-00000a",
       "redLines": []
     },
     {
@@ -3342,7 +3342,7 @@
       "enabled": true,
       "id": "ri-00002m",
       "moduleId": "m-000006",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000006-000001",
       "redLines": []
     },
     {
@@ -3366,7 +3366,7 @@
       "enabled": true,
       "id": "ri-00002n",
       "moduleId": "m-000006",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000006-000001",
       "redLines": []
     },
     {
@@ -3391,7 +3391,7 @@
       "enabled": true,
       "id": "ri-00002o",
       "moduleId": "m-000006",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000006-000002",
       "redLines": []
     },
     {
@@ -3417,7 +3417,7 @@
       "enabled": true,
       "id": "ri-00002p",
       "moduleId": "m-000006",
-      "subcategoryId": "sub-000003",
+      "subcategoryId": "sub-000006-000003",
       "redLines": []
     },
     {
@@ -3445,7 +3445,7 @@
       "enabled": true,
       "id": "ri-00002q",
       "moduleId": "m-000006",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000006-000004",
       "redLines": [
         {
           "text": "交货期短于 26 周或明显短于我方标准周期",
@@ -3482,7 +3482,7 @@
       "enabled": true,
       "id": "ri-00002r",
       "moduleId": "m-000006",
-      "subcategoryId": "sub-000005",
+      "subcategoryId": "sub-000006-000005",
       "redLines": []
     },
     {
@@ -3508,7 +3508,7 @@
       "enabled": true,
       "id": "ri-00002s",
       "moduleId": "m-000006",
-      "subcategoryId": "sub-000006",
+      "subcategoryId": "sub-000006-000006",
       "redLines": []
     },
     {
@@ -3538,7 +3538,7 @@
       "enabled": true,
       "id": "ri-00002t",
       "moduleId": "m-000006",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-000006-000007",
       "redLines": []
     },
     {
@@ -3565,7 +3565,7 @@
       "enabled": true,
       "id": "ri-00002u",
       "moduleId": "m-000006",
-      "subcategoryId": "sub-000008",
+      "subcategoryId": "sub-000006-000008",
       "redLines": []
     },
     {
@@ -3590,7 +3590,7 @@
       "enabled": true,
       "id": "ri-00002v",
       "moduleId": "m-000006",
-      "subcategoryId": "sub-000009",
+      "subcategoryId": "sub-000006-000009",
       "redLines": []
     },
     {
@@ -3618,7 +3618,7 @@
       "enabled": true,
       "id": "ri-00002w",
       "moduleId": "m-000006",
-      "subcategoryId": "sub-00000a",
+      "subcategoryId": "sub-000006-00000a",
       "redLines": []
     },
     {
@@ -3647,7 +3647,7 @@
       "enabled": true,
       "id": "ri-00002x",
       "moduleId": "m-000007",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000007-000001",
       "redLines": []
     },
     {
@@ -3675,7 +3675,7 @@
       "enabled": true,
       "id": "ri-00002y",
       "moduleId": "m-000007",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000007-000001",
       "redLines": []
     },
     {
@@ -3703,7 +3703,7 @@
       "enabled": true,
       "id": "ri-00002z",
       "moduleId": "m-000007",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000007-000002",
       "redLines": [
         {
           "text": "币种或汇率基准不清楚",
@@ -3739,7 +3739,7 @@
       "enabled": true,
       "id": "ri-000030",
       "moduleId": "m-000007",
-      "subcategoryId": "sub-000003",
+      "subcategoryId": "sub-000007-000003",
       "redLines": []
     },
     {
@@ -3765,7 +3765,7 @@
       "enabled": true,
       "id": "ri-000031",
       "moduleId": "m-000007",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000007-000004",
       "redLines": [
         {
           "text": "预付款比例低于合同价 10%",
@@ -3800,7 +3800,7 @@
       "enabled": true,
       "id": "ri-000032",
       "moduleId": "m-000007",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000007-000004",
       "redLines": [
         {
           "text": "背靠背付款，或验收后才支付大部分款项",
@@ -3834,7 +3834,7 @@
       "enabled": true,
       "id": "ri-000033",
       "moduleId": "m-000007",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000007-000004",
       "redLines": []
     },
     {
@@ -3860,7 +3860,7 @@
       "enabled": true,
       "id": "ri-000034",
       "moduleId": "m-000007",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000007-000004",
       "redLines": []
     },
     {
@@ -3888,7 +3888,7 @@
       "enabled": true,
       "id": "ri-000035",
       "moduleId": "m-000007",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000007-000004",
       "redLines": [
         {
           "text": "付款周期超过 60 天",
@@ -3923,7 +3923,7 @@
       "enabled": true,
       "id": "ri-000036",
       "moduleId": "m-000007",
-      "subcategoryId": "sub-000005",
+      "subcategoryId": "sub-000007-000005",
       "redLines": []
     },
     {
@@ -3951,7 +3951,7 @@
       "enabled": true,
       "id": "ri-000037",
       "moduleId": "m-000007",
-      "subcategoryId": "sub-000006",
+      "subcategoryId": "sub-000007-000006",
       "redLines": []
     },
     {
@@ -3980,7 +3980,7 @@
       "enabled": true,
       "id": "ri-000038",
       "moduleId": "m-000007",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-000007-000007",
       "redLines": []
     },
     {
@@ -4008,7 +4008,7 @@
       "enabled": true,
       "id": "ri-000039",
       "moduleId": "m-000007",
-      "subcategoryId": "sub-000008",
+      "subcategoryId": "sub-000007-000008",
       "redLines": []
     },
     {
@@ -4035,7 +4035,7 @@
       "enabled": true,
       "id": "ri-00003a",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000008-000001",
       "redLines": []
     },
     {
@@ -4061,7 +4061,7 @@
       "enabled": true,
       "id": "ri-00003b",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000008-000002",
       "redLines": []
     },
     {
@@ -4091,7 +4091,7 @@
       "enabled": true,
       "id": "ri-00003c",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-000003",
+      "subcategoryId": "sub-000008-000003",
       "redLines": []
     },
     {
@@ -4119,7 +4119,7 @@
       "enabled": true,
       "id": "ri-00003d",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000008-000004",
       "redLines": [
         {
           "text": "没有累计上限，或违约金可与其他索赔叠加",
@@ -4170,7 +4170,7 @@
       "enabled": true,
       "id": "ri-00003e",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000008-000004",
       "redLines": []
     },
     {
@@ -4201,7 +4201,7 @@
       "enabled": true,
       "id": "ri-00003f",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-000005",
+      "subcategoryId": "sub-000008-000005",
       "redLines": [
         {
           "text": "质保期可无限延长，或质保期超过 10 年",
@@ -4237,7 +4237,7 @@
       "enabled": true,
       "id": "ri-00003g",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-000005",
+      "subcategoryId": "sub-000008-000005",
       "redLines": []
     },
     {
@@ -4269,7 +4269,7 @@
       "enabled": true,
       "id": "ri-00003h",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-000006",
+      "subcategoryId": "sub-000008-000006",
       "redLines": [
         {
           "text": "保证年限过长（超过 15 年）或考核口径（POI / 直流侧）对我方不利",
@@ -4308,7 +4308,7 @@
       "enabled": true,
       "id": "ri-00003i",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-000008-000007",
       "redLines": [
         {
           "text": "没有责任上限，或上限超过合同价 100%",
@@ -4340,7 +4340,7 @@
       "enabled": true,
       "id": "ri-00003j",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-000008-000007",
       "redLines": [
         {
           "text": "间接损失未排除",
@@ -4374,7 +4374,7 @@
       "enabled": true,
       "id": "ri-00003k",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-000008",
+      "subcategoryId": "sub-000008-000008",
       "redLines": [
         {
           "text": "保函比例超过合同价 10%，或没有明确的退还时点",
@@ -4408,7 +4408,7 @@
       "enabled": true,
       "id": "ri-00003l",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-000009",
+      "subcategoryId": "sub-000008-000009",
       "redLines": []
     },
     {
@@ -4432,7 +4432,7 @@
       "enabled": true,
       "id": "ri-00003m",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-00000a",
+      "subcategoryId": "sub-000008-00000a",
       "redLines": []
     },
     {
@@ -4459,7 +4459,7 @@
       "enabled": true,
       "id": "ri-00003n",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-00000b",
+      "subcategoryId": "sub-000008-00000b",
       "redLines": [
         {
           "text": "便利终止不补偿已发生成本",
@@ -4491,7 +4491,7 @@
       "enabled": true,
       "id": "ri-00003o",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-00000c",
+      "subcategoryId": "sub-000008-00000c",
       "redLines": []
     },
     {
@@ -4517,7 +4517,7 @@
       "enabled": true,
       "id": "ri-00003p",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-00000d",
+      "subcategoryId": "sub-000008-00000d",
       "redLines": []
     },
     {
@@ -4545,7 +4545,7 @@
       "enabled": true,
       "id": "ri-00003q",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-00000e",
+      "subcategoryId": "sub-000008-00000e",
       "redLines": []
     },
     {
@@ -4571,7 +4571,7 @@
       "enabled": true,
       "id": "ri-00003r",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-00000f",
+      "subcategoryId": "sub-000008-00000f",
       "redLines": []
     },
     {
@@ -4594,7 +4594,7 @@
       "enabled": true,
       "id": "ri-00003s",
       "moduleId": "m-000009",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000009-000001",
       "redLines": []
     },
     {
@@ -4616,7 +4616,7 @@
       "enabled": true,
       "id": "ri-00003t",
       "moduleId": "m-000009",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-000009-000002",
       "redLines": []
     },
     {
@@ -4645,7 +4645,7 @@
       "enabled": true,
       "id": "ri-00003u",
       "moduleId": "m-000009",
-      "subcategoryId": "sub-000003",
+      "subcategoryId": "sub-000009-000003",
       "redLines": []
     },
     {
@@ -4672,7 +4672,7 @@
       "enabled": true,
       "id": "ri-00003v",
       "moduleId": "m-000009",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000009-000004",
       "redLines": []
     },
     {
@@ -4696,7 +4696,7 @@
       "enabled": true,
       "id": "ri-00003w",
       "moduleId": "m-000009",
-      "subcategoryId": "sub-000005",
+      "subcategoryId": "sub-000009-000005",
       "redLines": []
     },
     {
@@ -4720,7 +4720,7 @@
       "enabled": true,
       "id": "ri-00003x",
       "moduleId": "m-000009",
-      "subcategoryId": "sub-000006",
+      "subcategoryId": "sub-000009-000006",
       "redLines": []
     },
     {
@@ -4746,7 +4746,7 @@
       "enabled": true,
       "id": "ri-00003y",
       "moduleId": "m-000009",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-000009-000007",
       "redLines": []
     },
     {
@@ -4775,7 +4775,7 @@
       "enabled": true,
       "id": "ri-00003z",
       "moduleId": "m-00000a",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-00000a-000001",
       "redLines": []
     },
     {
@@ -4802,7 +4802,7 @@
       "enabled": true,
       "id": "ri-000040",
       "moduleId": "m-00000a",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-00000a-000002",
       "redLines": []
     },
     {
@@ -4830,7 +4830,7 @@
       "enabled": true,
       "id": "ri-000041",
       "moduleId": "m-00000a",
-      "subcategoryId": "sub-000003",
+      "subcategoryId": "sub-00000a-000003",
       "redLines": []
     },
     {
@@ -4854,7 +4854,7 @@
       "enabled": true,
       "id": "ri-000042",
       "moduleId": "m-00000a",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-00000a-000004",
       "redLines": []
     },
     {
@@ -4884,7 +4884,7 @@
       "enabled": true,
       "id": "ri-000043",
       "moduleId": "m-00000a",
-      "subcategoryId": "sub-000005",
+      "subcategoryId": "sub-00000a-000005",
       "redLines": []
     },
     {
@@ -4915,7 +4915,7 @@
       "enabled": true,
       "id": "ri-000044",
       "moduleId": "m-00000a",
-      "subcategoryId": "sub-000006",
+      "subcategoryId": "sub-00000a-000006",
       "redLines": []
     },
     {
@@ -4946,7 +4946,7 @@
       "enabled": true,
       "id": "ri-000045",
       "moduleId": "m-00000a",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-00000a-000007",
       "redLines": []
     },
     {
@@ -4972,7 +4972,7 @@
       "enabled": true,
       "id": "ri-000046",
       "moduleId": "m-00000b",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-00000b-000001",
       "redLines": []
     },
     {
@@ -5003,7 +5003,7 @@
       "enabled": true,
       "id": "ri-000047",
       "moduleId": "m-00000b",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-00000b-000002",
       "redLines": [
         {
           "text": "并网审批不通过的后果由我方承担",
@@ -5036,7 +5036,7 @@
       "enabled": true,
       "id": "ri-000048",
       "moduleId": "m-00000b",
-      "subcategoryId": "sub-000003",
+      "subcategoryId": "sub-00000b-000003",
       "redLines": [
         {
           "text": "明确写了不提交认证 / 测试报告即废标或不予评审",
@@ -5074,7 +5074,7 @@
       "enabled": true,
       "id": "ri-000049",
       "moduleId": "m-00000b",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-00000b-000004",
       "redLines": []
     },
     {
@@ -5100,7 +5100,7 @@
       "enabled": true,
       "id": "ri-00004a",
       "moduleId": "m-00000b",
-      "subcategoryId": "sub-000005",
+      "subcategoryId": "sub-00000b-000005",
       "redLines": []
     },
     {
@@ -5129,7 +5129,7 @@
       "enabled": true,
       "id": "ri-00004b",
       "moduleId": "m-00000b",
-      "subcategoryId": "sub-000006",
+      "subcategoryId": "sub-00000b-000006",
       "redLines": [
         {
           "text": "原产地或本地化比例要求我方达不到",
@@ -5166,7 +5166,7 @@
       "enabled": true,
       "id": "ri-00004c",
       "moduleId": "m-00000b",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-00000b-000007",
       "redLines": []
     },
     {
@@ -5196,7 +5196,7 @@
       "enabled": true,
       "id": "ri-00004d",
       "moduleId": "m-00000b",
-      "subcategoryId": "sub-000008",
+      "subcategoryId": "sub-00000b-000008",
       "redLines": []
     },
     {
@@ -5225,7 +5225,7 @@
       "enabled": true,
       "id": "ri-00004e",
       "moduleId": "m-00000c",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-00000c-000001",
       "redLines": []
     },
     {
@@ -5255,7 +5255,7 @@
       "enabled": true,
       "id": "ri-00004f",
       "moduleId": "m-00000c",
-      "subcategoryId": "sub-000002",
+      "subcategoryId": "sub-00000c-000002",
       "redLines": []
     },
     {
@@ -5284,7 +5284,7 @@
       "enabled": true,
       "id": "ri-00004g",
       "moduleId": "m-00000c",
-      "subcategoryId": "sub-000003",
+      "subcategoryId": "sub-00000c-000003",
       "redLines": []
     },
     {
@@ -5315,7 +5315,7 @@
       "enabled": true,
       "id": "ri-00004h",
       "moduleId": "m-00000c",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-00000c-000004",
       "redLines": []
     },
     {
@@ -5347,7 +5347,7 @@
       "enabled": true,
       "id": "ri-00004i",
       "moduleId": "m-00000c",
-      "subcategoryId": "sub-000005",
+      "subcategoryId": "sub-00000c-000005",
       "redLines": []
     },
     {
@@ -5373,7 +5373,7 @@
       "enabled": true,
       "id": "ri-00004j",
       "moduleId": "m-00000c",
-      "subcategoryId": "sub-000006",
+      "subcategoryId": "sub-00000c-000006",
       "redLines": []
     },
     {
@@ -5404,7 +5404,7 @@
       "enabled": true,
       "id": "ri-00004k",
       "moduleId": "m-00000c",
-      "subcategoryId": "sub-000007",
+      "subcategoryId": "sub-00000c-000007",
       "redLines": []
     },
     {
@@ -5429,7 +5429,7 @@
       "enabled": true,
       "id": "ri-00004l",
       "moduleId": "m-00000c",
-      "subcategoryId": "sub-000008",
+      "subcategoryId": "sub-00000c-000008",
       "redLines": []
     },
     {
@@ -5452,7 +5452,7 @@
       "enabled": true,
       "id": "ri-00004m",
       "moduleId": "m-00000c",
-      "subcategoryId": "sub-000009",
+      "subcategoryId": "sub-00000c-000009",
       "redLines": []
     },
     {
@@ -5477,7 +5477,7 @@
       "enabled": true,
       "id": "ri-00004n",
       "moduleId": "m-00000c",
-      "subcategoryId": "sub-00000a",
+      "subcategoryId": "sub-00000c-00000a",
       "redLines": []
     },
     {
@@ -5506,7 +5506,7 @@
       "enabled": true,
       "id": "ri-00004o",
       "moduleId": "m-00000c",
-      "subcategoryId": "sub-00000b",
+      "subcategoryId": "sub-00000c-00000b",
       "redLines": [
         {
           "text": "可用率考核扣款没有上限",
@@ -5542,7 +5542,7 @@
       "enabled": true,
       "id": "ri-00004p",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000004",
+      "subcategoryId": "sub-000001-000004",
       "redLines": []
     },
     {
@@ -5572,7 +5572,7 @@
       "enabled": true,
       "id": "ri-00004q",
       "moduleId": "m-000001",
-      "subcategoryId": "sub-000005",
+      "subcategoryId": "sub-000001-000005",
       "redLines": [
         {
           "text": "明确不接受任何偏差，或有偏差即废标",
@@ -5606,7 +5606,7 @@
       "enabled": true,
       "id": "ri-00004r",
       "moduleId": "m-000007",
-      "subcategoryId": "sub-000001",
+      "subcategoryId": "sub-000007-000001",
       "redLines": [
         {
           "text": "没有任何调价机制且报价有效期超过 120 天",
@@ -5643,7 +5643,7 @@
       "enabled": true,
       "id": "ri-00004s",
       "moduleId": "m-000008",
-      "subcategoryId": "sub-000006",
+      "subcategoryId": "sub-000008-000006",
       "redLines": []
     }
   ],

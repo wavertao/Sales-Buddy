@@ -39,6 +39,7 @@ Clause 4.1 stands modified as: 往返效率应不低于 85%。往返效率 85%`;
 
 test('TENDER-01 整包解析：角色、分类、强制项、风险、字段、修订引用、倒排截止', async () => {
   const r = await parsePackage(rules(), '测试包', [txt('招标文件正文.txt', RFP), txt('Amendment-01.txt', AMD)], 'upload');
+  assert.equal(r.timing?.groupMs, 0, '独立解析未归纳工作项，不记录归纳耗时');
   const roles = Object.fromEntries(r.files.map((f) => [f.name, f.role]));
   assert.equal(roles['招标文件正文.txt'], 'itb');
   assert.equal(roles['Amendment-01.txt'], 'amendment');
@@ -417,6 +418,19 @@ test('TENDER-15 工作项归纳：模型分组写回条目，漏分的兜底，�
   const still = now.items.find((x) => x.title === '编制消防与效率响应')!;
   assert.equal(Number(still.requirementCount), Number(wi.requirementCount) - 1);
   assert.equal(now.items.reduce((n, x) => n + Number(x.requirementCount), 0), now.result!.items.length);
+
+  const target = String(wi.tenderKey);
+  const change = { isRequirement: true, category: 'technical', strength: 'mandatory' as const };
+  assert.throws(() => S.reviewTenderClause(adminUser, bid.id, moved.clauseKey!, { ...change, workItemKey: 'missing' }), /这个工作项/);
+  const wrong = now.items.find((x) => (x.requirementIds as string[]).includes(moved.id))!;
+  assert.throws(() => S.reviewTenderClause(adminUser, bid.id, moved.clauseKey!, { ...change, workItemKey: String(wrong.tenderKey) }), /这个工作项/);
+  const assigned = S.reviewTenderClause(adminUser, bid.id, moved.clauseKey!, { ...change, workItemKey: target });
+  assert.equal(assigned.result!.items.find((x) => x.clauseKey === moved.clauseKey)!.workItemKey, target);
+  assert.ok((assigned.items.find((x) => x.tenderKey === target)!.requirementIds as string[]).includes(moved.id));
+  const replayed = await S.parseTenderForBid(adminUser, bid.id, { upload: { name: '新版', files } }, undefined, { grouper });
+  const replayedClause = replayed.result.items.find((x) => x.clauseKey === moved.clauseKey)!;
+  assert.equal(replayedClause.workItemKey, target);
+  assert.ok((replayed.items.find((x) => x.tenderKey === target)!.requirementIds as string[]).includes(replayedClause.id));
 });
 
 test('TENDER-06 强度分层：shall / 应当 只算一般要求，must / 必须 才算强制，废标 / rejected 算否决', () => {
@@ -688,4 +702,31 @@ test('同源需求按原文拆解，去重归属只合并相同需求，适用�
   const consolidated = await parse(true, 'EPC');
   assert.equal(consolidated.items.filter((item) => item.reviewItem === related.id).length, 0);
   assert.deepEqual(consolidated.items.find((item) => item.reviewItem === primary.id)?.alsoInvolved, [related.id]);
+});
+
+test('007 模块快照按解析版本读取，未匹配审查项不退回历史类别', async () => {
+  const { getRun } = await import('../apps/server/src/tender/service.ts');
+  const cfg = rules();
+  const moduleId = 'm-000008';
+  cfg.version = 1007;
+  cfg.modules = [{ ...cfg.modules[0], id: moduleId, name: '投标说明' }];
+  cfg.items = [];
+  const files = [txt('招标文件正文.txt', RFP)];
+  const onlyRules = await parsePackage(cfg, '模块快照', files, 'upload');
+  const expected = cfg.modules.map(({ id, name, order }) => ({ id, name, order }));
+  assert.deepEqual(onlyRules.modules, expected);
+  assert.ok(onlyRules.items.length > 0);
+  assert.ok(onlyRules.items.every((item) => item.category === 'unassigned'));
+
+  const judge = makeJudge(fakeModel((text) => ({
+    category: text.includes('UL9540A') ? moduleId : 'technical',
+  })), 'mock', 'test-007');
+  const judged = await parsePackage(cfg, '模块判断', files, 'upload', { judge });
+  assert.equal(judged.items.find((item) => item.text.includes('UL9540A'))?.category, moduleId);
+  assert.ok(judged.items.some((item) => item.category === 'unassigned'));
+  assert.ok(judged.items.every((item) => !item.reviewItem && item.category !== 'technical'));
+
+  putFixture('tender_rules_history', 'v' + cfg.version, cfg);
+  putFixture('tender_runs', onlyRules.id, { ...onlyRules, modules: undefined });
+  assert.deepEqual(getRun(onlyRules.id).modules, expected);
 });
