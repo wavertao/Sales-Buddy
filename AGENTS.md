@@ -21,3 +21,10 @@ Initial import exception: the first baseline commit may initialize an empty `mai
 - Inside the restricted DSH sandbox git cannot reach Windows credentials (`schannel: AcquireCredentialsHandle failed: SEC_E_NO_CREDENTIALS`). Run `push` / `fetch` / `ls-remote` **outside the sandbox** (`danger-full-access`); credentials come from Git Credential Manager, no re-login needed.
 - Self-check: `git -C . ls-remote --heads origin`. After pushing: `git fetch origin`, `git status -sb` shows no `ahead`, and `git log --oneline origin/<branch>..HEAD` is empty.
 - Remote: `https://github.com/wavertao/Sales-Buddy.git`. Details and the same commands also live in the workspace-level `D:\AICRM\AGENTS.md`.
+
+## Pushing from this machine (macOS + gh + DSH sandbox)
+
+- Authenticate with the GitHub CLI instead of a username/password prompt: install `gh`, then run `gh auth login --hostname github.com --git-protocol https --web` and enter the one-time code at https://github.com/login/device. The token is kept in the macOS keychain (`gh auth status` shows the active account and scopes).
+- The restricted DSH sandbox (`workspace-write`) cannot read the keychain or `~/.config/gh`, so `git push` fails with `could not read Username for 'https://github.com'`. Run `push`, `fetch`, `ls-remote` and `gh pr` commands with `danger-full-access`.
+- Self-check: `git ls-remote --heads origin`; after pushing run `git fetch origin` and confirm `git status -sb` shows no `ahead`.
+- Remote: `https://github.com/wavertao/Sales-Buddy.git`.
