@@ -241,3 +241,23 @@ test('DOR 工厂清单可全量往返，并阻止删除仍被引用的角色', a
     rules: { ...current, roles: current.roles.map((entry, index) => index ? entry : { ...entry, label: entry.label + '变更' }) } }), /只有管理员可以编辑角色字典/);
   assert.equal(getChecklistDraft().draftRev, state.draftRev);
 });
+
+test('合并和替换导入生成全局唯一的子类别编号', async () => {
+  const current = applyOps(seed, setup).next as TenderRuleSet;
+  const csv = Buffer.from([
+    '模块,子类别,审查项,要审什么,建议主责人,支持人,典型所需应答,红线,检索词,启用',
+    '售后,服务,质保,,,,,,,是',
+    '质量,服务,检验,,,,,,,是',
+  ].join('\n'));
+  for (const mode of ['merge', 'replace'] as const) {
+    const { draft } = await importChecklist('清单.csv', csv, current, null, mode);
+    const ids = draft.modules.flatMap((module) => module.subcategories.map((sub) => sub.id));
+    assert.equal(ids.length, 2);
+    assert.equal(new Set(ids).size, ids.length);
+    for (const item of draft.items) {
+      const module = draft.modules.find(({ id }) => id === item.moduleId);
+      assert.equal(item.subcategoryId, module?.subcategories[0].id);
+    }
+    assert.equal(draft.items.find((item) => item.name === '质保')?.subcategoryId, warranty.subcategoryId);
+  }
+});

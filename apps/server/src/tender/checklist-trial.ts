@@ -3,7 +3,7 @@ import { AppError, type User } from '../../../../packages/contracts/index.ts';
 import type { BidDoc } from '../../../../packages/contracts/p9.ts';
 import { keywordsPattern, type DecompItem, type ExcludedClause, type Outcome, type ReviewItem, type RiskLevel, type TenderParseResult, type TenderProgress, type TenderRuleSet, type TrialReport, type TrialRow } from '../../../../packages/contracts/tender.ts';
 import { canAccess } from '../crm.ts';
-import { allRecords, get, now, put, record, uid } from '../db.ts';
+import { allRecords, db, get, now, put, record, uid } from '../db.ts';
 import { modelStatus } from '../model.ts';
 import { loadBid } from '../p9/store.ts';
 import { missingChecks, programChecks } from './checks.ts';
@@ -23,15 +23,21 @@ type HistoricalClause = { source: DecompItem | ExcludedClause; gold: Outcome; ma
 type Pool = { bid: TrialBidRef; clauses: HistoricalClause[] };
 const answerId = (itemId: string, bidId: string, key: string) => `${itemId}:${bidId}:${key}`;
 
-export function listTrialBids(user: User): TrialBidRef[] {
+type EligibleTrialBid = TrialBidRef & { estimatedCandidates: number };
+
+export function listTrialBids(user: User): EligibleTrialBid[] {
   const bids = new Map(allRecords('bid').filter((b) => canAccess(user, b.customerId)).map((b) => [b.id, b]));
   const approved = (allRecords('bid_doc') as ApprovedDocument[])
     .filter((doc) => bids.has(doc.bidId) && doc.bsd?.status === 'approved' && doc.bsd.reviewedAt && doc.tenderRunId)
     .sort((a, b) => b.bsd!.reviewedAt!.localeCompare(a.bsd!.reviewedAt!));
-  const latest = new Map<string, TrialBidRef>();
+  const latest = new Map<string, EligibleTrialBid>();
   for (const doc of approved) {
-    if (latest.has(doc.bidId) || !get('tender_runs', doc.tenderRunId!)) continue;
-    latest.set(doc.bidId, { bidId: doc.bidId, name: bids.get(doc.bidId)!.name, approvedAt: doc.bsd!.reviewedAt!, runId: doc.tenderRunId! });
+    if (latest.has(doc.bidId)) continue;
+    const run = get<TenderParseResult>('tender_runs', doc.tenderRunId!);
+    if (!run) continue;
+    const estimatedCandidates = run.judge && run.judge.mode !== 'rule'
+      ? run.judge.candidates : (run.files ?? []).reduce((total, file) => total + file.clauses, 0) || run.items?.length || 0;
+    latest.set(doc.bidId, { bidId: doc.bidId, name: bids.get(doc.bidId)!.name, approvedAt: doc.bsd!.reviewedAt!, runId: doc.tenderRunId!, estimatedCandidates });
   }
   return [...latest.values()];
 }
@@ -44,18 +50,17 @@ export function classifyTrialRow(gold: Outcome, current: Outcome): TrialRow['kin
 }
 
 const riskOrder = ['high', 'medium', 'low'] as const;
-function riskOutcome(strength: DecompItem['strength'], risks: DecompItem['risks']): Outcome {
+export function riskOutcome(strength: DecompItem['strength'], risks: DecompItem['risks']): Outcome {
   return strength === 'prohibited' ? 'veto' : riskOrder.find((level) => risks.some((risk) => risk.severity === level)) || 'normal';
 }
 
-function poolOf(bid: TrialBidRef, itemId: string): Pool {
-  const run = get<TenderParseResult>('tender_runs', bid.runId)!;
+export function trialHistory(bid: TrialBidRef, run: TenderParseResult) {
   // 改判会直接写回当次解析。晚于审核的全局改判可能来自新版，不能覆盖已审核快照。
   const feedback = new Map(feedbackForBid(bid.bidId).filter((f) => f.at < bid.approvedAt).map((f) => [f.clauseKey, f]));
   const pieces = new Map<string, DecompItem | ExcludedClause>();
   for (const clause of [...excludedOf(run.id), ...run.items]) if (clause.clauseKey) pieces.set(clause.clauseKey, clause);
-  return { bid, clauses: [...pieces.entries()].map(([key, source]) => {
-    const answer = get<Answer>(answers, answerId(itemId, bid.bidId, key));
+  const resolve = (itemId: string, key: string, source: HistoricalClause['source'],
+    answer: Answer | undefined): HistoricalClause => {
     if (answer) return { source, gold: answer.correct ? answer.level || 'normal' : 'none', marked: true };
     // 快照已包含当时的人工结论，业务时钟相同时不能用全局记录覆盖它。
     const human = 'source' in source && source.source === 'human' ? undefined : feedback.get(key);
@@ -63,7 +68,34 @@ function poolOf(bid: TrialBidRef, itemId: string): Pool {
       return { source, gold: 'none', marked: false };
     }
     return { source, gold: riskOutcome(human ? human.strength : source.strength, source.risks), marked: false };
-  }) };
+  };
+  return { pieces, resolve };
+}
+
+export type TrialAnswersByItem = Map<string, Map<string, Answer>>;
+
+export function indexTrialAnswers(bidIds: string[]) {
+  const selected = new Set(bidIds);
+  const byBid = new Map<string, TrialAnswersByItem>();
+  const stored = db.prepare('SELECT id, data FROM documents WHERE collection=?').all(answers) as { id: string; data: string }[];
+  for (const { id, data } of stored) {
+    const answer = JSON.parse(data) as Answer;
+    if (!selected.has(answer.bidId)) continue;
+    const suffix = ':' + answer.bidId + ':' + answer.clauseKey;
+    if (!id.endsWith(suffix)) continue;
+    const itemId = id.slice(0, -suffix.length);
+    const byItem = byBid.get(answer.bidId) ?? new Map<string, Map<string, Answer>>();
+    const byClause = byItem.get(itemId) ?? new Map<string, Answer>();
+    byClause.set(answer.clauseKey, answer);
+    byItem.set(itemId, byClause);
+    byBid.set(answer.bidId, byItem);
+  }
+  return byBid;
+}
+
+function poolOf(bid: TrialBidRef, itemId: string): Pool {
+  const { pieces, resolve } = trialHistory(bid, get<TenderParseResult>('tender_runs', bid.runId)!);
+  return { bid, clauses: [...pieces].map(([key, source]) => resolve(itemId, key, source, get<Answer>(answers, answerId(itemId, bid.bidId, key)))) };
 }
 
 const differenceSchema = z.object({
@@ -71,7 +103,7 @@ const differenceSchema = z.object({
   suggestion: z.object({ text: z.string().trim().min(1).max(180), terms: z.array(z.string().trim().min(1).max(60)).min(1).max(16) }).optional(),
 });
 
-function reference(source: HistoricalClause['source']) {
+export function reference(source: HistoricalClause['source']) {
   const number = source.text.match(/^\s*(?:第\s*[\d一二三四五六七八九十]+\s*条|\d+(?:\.\d+)+[A-Za-z]?(?=[\s、：:]))/)?.[0]?.trim();
   if (number) return number.startsWith('第') ? number : `第 ${number} 条`;
   const chars = Array.from(source.fileName);
@@ -80,7 +112,7 @@ function reference(source: HistoricalClause['source']) {
 }
 
 const words = new Intl.Segmenter(undefined, { granularity: 'word' });
-function clauseExcerpt(source: HistoricalClause['source'], currentSummary?: string) {
+export function clauseExcerpt(source: HistoricalClause['source'], currentSummary?: string) {
   const history = 'summary' in source ? source.summary?.trim() : undefined;
   const summary = [history, currentSummary?.trim()].find((text) => text && /\p{Script=Han}/u.test(text));
   const text = (summary ?? source.text).replace(/\s+/g, ' ').trim();

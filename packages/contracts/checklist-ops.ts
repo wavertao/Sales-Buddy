@@ -78,7 +78,7 @@ function applyOne(draft: ChecklistDraft, op: ChecklistOp): string | null {
     const module = draft.modules.find((entry) => entry.id === op.moduleId);
     if (!module) return '找不到要加子类别的模块';
     if (module.subcategories.some((sub) => checklistNameKey(sub.name) === checklistNameKey(op.name))) return null;
-    module.subcategories.push({ id: nextChecklistId('sub', module.subcategories), name: op.name });
+    module.subcategories.push({ id: nextChecklistId('sub', draft.modules.flatMap((entry) => entry.subcategories)), name: op.name });
     return null;
   }
   if (op.op === 'addItem') {

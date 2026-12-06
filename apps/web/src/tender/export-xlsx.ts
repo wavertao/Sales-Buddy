@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import { TENDER_CATEGORIES } from '../../../../packages/contracts/tender';
 import type { DecompItem, ExcludedClause, TenderParseResult } from '../../../../packages/contracts/tender';
-import { CAT_LABEL, FIELD_STATUS, ROLE_LABEL, SEV_LABEL, STATUS_LABEL, STRENGTH_LABEL, coverage, fileNote, judgeLine } from './TenderResult';
+import { CAT_LABEL, FIELD_STATUS, ROLE_LABEL, SEV_LABEL, STATUS_LABEL, STRENGTH_LABEL, clauseTags, coverage, fileNote, judgeLine } from './TenderResult';
 import type { WorkItem } from './TenderBreakdown';
 
 /**
@@ -96,10 +96,10 @@ export function breakdownSheets(r: TenderParseResult, items: WorkItem[], exclude
   const reqRow = (it: DecompItem): Row => ({
     kind: 'req', level: 1,
     cells: [
-      it.id, it.summary || it.title, it.text, it.strength ? STRENGTH_LABEL[it.strength] : '一般',
+      it.id, it.summary || it.title, it.text, [it.strength ? STRENGTH_LABEL[it.strength] : '一般', ...clauseTags(it)].join(' · '),
       it.needsReview ? (it.reviewReasons?.join('；') || '待确认') : (it.source === 'human' ? '已复核' : ''),
       it.risks.map((x) => `${SEV_LABEL[x.severity]}·${x.label}`).join('；'), it.risks.map((x) => x.advice).join('；'),
-      sourceLabel(it), it.confidence ?? '', it.reason || '', it.fileName, it.section, it.page,
+      sourceLabel(it), it.confidence ?? '', [it.evidence, it.reason].filter(Boolean).join('；'), it.fileName, it.location || it.section, it.location ? '' : it.page,
       it.owner, it.reviewer, it.dueDate || '', '', it.amended ? '是' : '',
     ],
   });
@@ -165,7 +165,7 @@ export function breakdownSheets(r: TenderParseResult, items: WorkItem[], exclude
     { name: '解析概况', widths: [44, 70, 40, 12, 36, 30], rows: ov, wrap: [1, 2, 4, 5] },
     {
       name: '已排除', widths: [70, 36, 40, 24, 6], freeze: 1, filter: true, wrap: [0, 1],
-      rows: [{ kind: 'head', cells: ['原文', '排除原因', '文件', '章节', '页'] }, ...excluded.map((x) => ({ kind: 'plain' as const, cells: [x.text, x.reason, `${x.fileName}（${ROLE_LABEL[x.fileRole]}）`, x.section, x.page] }))],
+      rows: [{ kind: 'head', cells: ['原文', '排除原因', '文件', '章节', '页'] }, ...excluded.map((x) => ({ kind: 'plain' as const, cells: [x.text, x.reason, `${x.fileName}（${ROLE_LABEL[x.fileRole]}）`, x.location || x.section, x.location ? '' : x.page] }))],
     },
   ];
 }

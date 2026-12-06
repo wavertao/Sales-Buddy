@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { TENDER_PROJECT_TYPES } from '../../../../packages/contracts/tender.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
-import { addKeyword, getRules, resetRules, restoreRules, ruleHistory, ruleSetSchema, saveRules, getChecklistDraft, saveChecklistDraft, discardChecklistDraft, publishChecklistDraft, checklistTrialSummaries, reviewItemSchema, upgrade } from './rules.ts';
+import { addKeyword, getRules, resetRules, restoreRules, ruleHistory, ruleSetSchema, saveRules, getChecklistDraft, saveChecklistDraft, discardChecklistDraft, publishChecklistDraft, ChecklistTrialConflict, checklistTrialSummaries, checklistUnverifiedItems, reviewItemSchema, upgrade } from './rules.ts';
 import { previewText } from './pipeline.ts';
 import { getJob, getRun, listRuns, listSamples, parseSample, parseUpload } from './service.ts';
 import { generateSuggestions, library, publish, reject, replay, suggestions, versions } from './evolve.ts';
@@ -14,6 +14,7 @@ import { defaultModelCall } from './judge.ts';
 import { riskLevelSchema } from './checklist-redlines.ts';
 import { registerChecklistExchangeRoutes } from './checklist-exchange.ts';
 import { listTrialBids, startItemTrial, getItemTrial, saveItemAnswer } from './checklist-trial.ts';
+import { cancelFullTrial, getFullTrial, getLatestFullTrial, startFullTrial } from './checklist-full-trial.ts';
 
 /**
  * 标书解析接口（挂在 /api 下，沿用 index.ts 的 Bearer 鉴权）：
@@ -32,7 +33,11 @@ const editor = (res: express.Response) => {
 };
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 120 * 1024 * 1024, files: 60, fields: 4 } });
 
-r.get('/tender/rules', (_req, res) => res.json({ rules: getRules(), ...getChecklistDraft(), trials: checklistTrialSummaries(), canEdit: ['admin', 'manager'].includes(user(res).role), model: modelStatus().configured ? modelStatus().model : null, isAdmin: user(res).role === 'admin' }));
+r.get('/tender/rules', (_req, res) => {
+  const rules = getRules();
+  res.json({ rules, ...getChecklistDraft(), trials: checklistTrialSummaries(), unverified: checklistUnverifiedItems(rules),
+    canEdit: ['admin', 'manager'].includes(user(res).role), model: modelStatus().configured ? modelStatus().model : null, isAdmin: user(res).role === 'admin' });
+});
 /**
  * 审查项的检索词由 AI 生成：中英文同义说法、缩写、常见写法，保证相关条款一定送审。
  * 没配模型时退回用名称和「要审什么」里的词。只发审查项的名称和说明，不发标书内容。
@@ -63,9 +68,30 @@ r.delete('/tender/rules/draft', (req, res) => {
 });
 r.post('/tender/rules/publish', (req, res) => {
   const u = editor(res);
-  const body = z.object({ draftRev: draftRevSchema, note: z.string().trim().max(1000).optional(), override: z.object({ reason: z.string().trim().min(1).max(1000) }).optional() }).parse(req.body);
-  res.json(publishChecklistDraft(u, body));
+  const body = z.object({
+    draftRev: draftRevSchema, note: z.string().trim().max(1000).optional(),
+    override: z.object({ reason: z.string().trim().max(1000).default(''), acceptUntrialed: z.boolean().optional() }).optional(),
+  }).parse(req.body);
+  try { res.json(publishChecklistDraft(u, body)); }
+  catch (error) {
+    if (!(error instanceof ChecklistTrialConflict)) throw error;
+    res.status(error.http).json({ error: error.code, message: error.message, ...error.trials });
+  }
 });
+r.post('/tender/rules/trial/full', (req, res) => {
+  const u = editor(res);
+  const body = z.object({
+    draftRev: draftRevSchema, bidIds: z.array(z.string().min(1).max(100)).min(1).max(5), scope: z.enum(['needed', 'all']),
+  }).parse(req.body);
+  try { res.json(startFullTrial(u, body)); }
+  catch (error) {
+    if (!(error instanceof AppError) || !('jobId' in error) || typeof error.jobId !== 'string') throw error;
+    res.status(error.http).json({ error: error.code, message: error.message, jobId: error.jobId });
+  }
+});
+r.get('/tender/rules/trial/full/latest', (_req, res) => res.json(getLatestFullTrial(editor(res))));
+r.get('/tender/rules/trial/full/:jobId', (req, res) => res.json(getFullTrial(editor(res), req.params.jobId)));
+r.post('/tender/rules/trial/full/:jobId/cancel', (req, res) => res.json(cancelFullTrial(editor(res), req.params.jobId)));
 r.get('/tender/rules/trial/bids', (_req, res) => res.json(listTrialBids(user(res))));
 r.get('/tender/rules/items/:itemId/trial', (req, res) => res.json(getItemTrial(user(res), req.params.itemId)));
 r.post('/tender/rules/items/:itemId/trial', (req, res) => {

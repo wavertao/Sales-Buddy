@@ -4,11 +4,12 @@ import { db, get, list, now, put } from '../db.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
 import { checklistApplicabilitySchema, checklistDedupeSchema, checklistRoleEntrySchema, checklistRoleSchema, checklistRolesInUse } from '../../../../packages/contracts/checklist-ops.ts';
+import { DEFAULT_BIDDER_ALIASES } from '../../../../packages/contracts/tender.ts';
 import type { ChecklistModule, OwnerRule, ReviewItem, TenderRuleSet, TrialReport } from '../../../../packages/contracts/tender.ts';
 import { DEFAULT_RULES } from './default-rules.ts';
 import { DEFAULT_GUARDS, LEGACY_DEFAULT_ITEMS } from './default-checklist.ts';
 import { DEFAULT_LOCKED, type ModelCall } from './judge.ts';
-import { defaultModules, legacyCheckText, upgradeChecklist, type LegacyItem } from './checklist-migration.ts';
+import { defaultModules, legacyCheckText, upgradeChecklist, upgradeSubcategoryIds, type LegacyItem } from './checklist-migration.ts';
 import { checklistItemHash, compileChecklistItem, compiledRedLineSchema, riskLevelSchema } from './checklist-redlines.ts';
 
 /** 规则存储：documents 表 tender_rules/active 存当前版本，tender_rules_history/v{n} 留每次保存的快照。 */
@@ -42,6 +43,7 @@ export const reviewItemSchema = z.object({
 
 export const ruleSetSchema = z.object({
   roles: z.array(checklistRoleEntrySchema).max(200).optional(),
+  bidderAliases: z.array(z.string().trim().min(1).max(80)).max(50).optional(),
   version: z.number().int().min(0),
   fileRoles: z.array(z.object({
     id, label, enabled: z.boolean(), precedence: z.number().min(0).max(100), extractClauses: z.boolean(),
@@ -114,14 +116,15 @@ export function upgrade(rules: StoredRules): TenderRuleSet {
     if (!activeRoles.has(code)) activeRoles.set(code, { code, label: '' });
   }
   return {
-    ...rest, modules: checklistModules, items: checklistItems, roles: [...activeRoles.values()],
+    ...rest, ...upgradeSubcategoryIds({ modules: checklistModules, items: checklistItems }), roles: [...activeRoles.values()],
     judge: rules.judge ? { ...rules.judge, locked: rules.judge.locked || DEFAULT_LOCKED } : structuredClone(DEFAULT_RULES.judge),
     guards: rules.guards ?? structuredClone(DEFAULT_GUARDS),
+    bidderAliases: rules.bidderAliases ?? [...DEFAULT_BIDDER_ALIASES],
   };
 }
 
 function seedDefault(): TenderRuleSet {
-  return structuredClone({ ...DEFAULT_RULES, guards: DEFAULT_GUARDS, version: 1, updatedAt: now(), updatedBy: '系统默认' });
+  return structuredClone({ ...DEFAULT_RULES, guards: DEFAULT_GUARDS, bidderAliases: [...DEFAULT_BIDDER_ALIASES], version: 1, updatedAt: now(), updatedBy: '系统默认' });
 }
 
 const defaultChecks = new Map(LEGACY_DEFAULT_ITEMS.map((item) => [item.id, new Map(item.checks.map((check) => [check.id, legacyCheckText(check)]))]));
@@ -166,7 +169,28 @@ export function getChecklistDraft(): DraftState {
   return { ...state, draft: refreshDefaultRedLineText(draft, upgrade(active)) };
 }
 export function checklistTrialSummaries() {
-  return Object.fromEntries(list<TrialReport>('tender_item_trials').map(({ itemId, itemHash, passed, at }) => [itemId, { itemHash, passed, at }]));
+  return Object.fromEntries(list<TrialReport>('tender_item_trials').map(({ itemId, itemHash, passed, at, noSample }) => [itemId, { itemHash, passed, at, noSample }]));
+}
+
+export function checklistUnverifiedItems(active: TenderRuleSet): Record<string, number> {
+  const versions = [active, ...list<TenderRuleSet>('tender_rules_history')
+    .filter((version) => version.forced && version.version < active.version)
+    .sort((a, b) => b.version - a.version)];
+  const pending = new Map(active.items.filter((item) => item.enabled).map((item) => [item.id, checklistItemHash(item)]));
+  const result = new Map<string, number>();
+  for (const version of versions) {
+    if (!version.forced) continue;
+    const unverified = new Set([...version.forced.untrialed, ...version.forced.failed]);
+    for (const item of version.items) {
+      if (!unverified.has(item.id)) continue;
+      const hash = pending.get(item.id);
+      if (hash === undefined || hash !== checklistItemHash(item)) continue;
+      pending.delete(item.id);
+      const trial = get<TrialReport>('tender_item_trials', item.id);
+      if (trial?.itemHash !== hash || !trial.passed) result.set(item.id, version.version);
+    }
+  }
+  return Object.fromEntries(result);
 }
 
 const invalid = (message: string) => new AppError('INVALID_ARGUMENT', message, 400);
@@ -190,8 +214,8 @@ function validateRules(rules: TenderRuleSet, forPublish = false) {
   if (unknown) throw invalid(`角色「${unknown}」仍被审查项或模块引用，不能移除`);
   unique(rules.modules.map((m) => m.id), '模块编号重复，请检查后保存');
   unique(rules.items.map((i) => i.id), '审查项编号重复，请检查后保存');
+  unique(rules.modules.flatMap((m) => m.subcategories.map((s) => s.id)), '子类别编号重复，请检查后保存');
   for (const m of rules.modules) {
-    unique(m.subcategories.map((s) => s.id), `「${m.name}」里有重复的子类别编号`);
     unique(m.deliverables.map((d) => d.id), `「${m.name}」里有重复的交付物编号`);
     if (!forPublish) continue;
     if (m.deliverables.filter((d) => d.mode === 'carry').length !== 1) throw invalid(`「${m.name}」需要且只能有一个承接交付物`);
@@ -209,13 +233,22 @@ function validateRules(rules: TenderRuleSet, forPublish = false) {
   }
 }
 
+function requireAliasAdmin(user: User, current: TenderRuleSet, next: Pick<TenderRuleSet, 'bidderAliases'>) {
+  if (user.role !== 'admin' && !isDeepStrictEqual(current.bidderAliases ?? DEFAULT_BIDDER_ALIASES, next.bidderAliases ?? DEFAULT_BIDDER_ALIASES)) {
+    throw new AppError('FORBIDDEN', '只有管理员可以修改我方在招标文件中的叫法', 403);
+  }
+}
+
 export async function saveChecklistDraft(user: User, body: { baseVersion: number; draftRev: number; rules: unknown }, call?: ModelCall, importMode?: 'merge' | 'replace'): Promise<DraftState & { draft: TenderRuleSet }> {
   const state = requireDraftRev(body.draftRev);
   const cur = getRules();
   if (body.baseVersion !== cur.version) throw conflict('已发布的规则有更新，请刷新后再保存');
   const parsed = ruleSetSchema.parse(body.rules);
-  const priorRoles = (state.draft ?? cur).roles;
-  const draft: TenderRuleSet = { ...parsed, roles: parsed.roles ?? priorRoles, version: cur.version, updatedAt: now(), updatedBy: user.name };
+  const priorRules = state.draft ?? cur;
+  const priorRoles = priorRules.roles;
+  const bidderAliases = parsed.bidderAliases === undefined ? priorRules.bidderAliases : [...new Set(parsed.bidderAliases)];
+  requireAliasAdmin(user, priorRules, { bidderAliases });
+  const draft: TenderRuleSet = { ...parsed, roles: parsed.roles ?? priorRoles, bidderAliases, version: cur.version, updatedAt: now(), updatedBy: user.name };
   const additionsOnly = importMode && priorRoles.every((role) => draft.roles.some((next) => isDeepStrictEqual(role, next)));
   if (!isDeepStrictEqual(draft.roles, priorRoles) && user.role !== 'admin' && !additionsOnly)
     throw new AppError('FORBIDDEN', '只有管理员可以编辑角色字典', 403);
@@ -241,21 +274,30 @@ export function discardChecklistDraft(revision?: number) {
   return next;
 }
 
-function validateTrials(cur: TenderRuleSet, draft: TenderRuleSet, replacedItemIds: readonly string[], override?: { reason: string }) {
-  const before = new Map(cur.items.map((item) => [item.id, checklistItemHash(item)]));
+function validateItemRemoval(cur: TenderRuleSet, draft: TenderRuleSet, replacedItemIds: readonly string[]) {
   const nextIds = new Set(draft.items.map((item) => item.id));
   const removed = cur.items.filter((item) => !nextIds.has(item.id) && !replacedItemIds.includes(item.id));
   if (removed.length) throw invalid(`请停用审查项以保留历史记录：${removed.map((item) => item.name).join('、')}`);
-  const missing: string[] = [], failed: string[] = [];
+}
+
+function validateTrials(cur: TenderRuleSet, draft: TenderRuleSet) {
+  const before = new Map(cur.items.map((item) => [item.id, checklistItemHash(item)]));
+  const missing: string[] = [], failed: string[] = [], noSample: string[] = [];
   for (const item of draft.items) {
     const hash = checklistItemHash(item);
     if (before.get(item.id) === hash) continue;
     const trial = get<TrialReport>('tender_item_trials', item.id);
-    if (trial?.itemHash !== hash) missing.push(item.name);
-    else if (!trial.passed) failed.push(item.name);
+    if (trial?.itemHash !== hash) missing.push(item.id);
+    else if (!trial.passed) failed.push(item.id);
+    else if (trial.noSample) noSample.push(item.id);
   }
-  if (missing.length) throw conflict(`请先试跑这些审查项的当前草稿：${missing.join('、')}`);
-  if (failed.length && !override?.reason.trim()) throw conflict(`以下审查项的试跑未通过，请填写发布理由：${failed.join('、')}`);
+  return { missing, failed, noSample };
+}
+
+export class ChecklistTrialConflict extends AppError {
+  constructor(message: string, public readonly trials: ReturnType<typeof validateTrials>) {
+    super('CONFLICT', message, 409);
+  }
 }
 
 function writeVersion(next: TenderRuleSet, clearDraftRev?: number) {
@@ -271,16 +313,33 @@ function writeVersion(next: TenderRuleSet, clearDraftRev?: number) {
   }
 }
 
-export function publishChecklistDraft(user: User, body: { draftRev: number; note?: string; override?: { reason: string } }) {
+export function publishChecklistDraft(user: User, body: { draftRev: number; note?: string; override?: { reason: string; acceptUntrialed?: boolean } }) {
   const { draft, draftRev, replacedItemIds } = requireDraftRev(body.draftRev);
   if (!draft) throw conflict('当前没有草稿，请先暂存');
   const cur = getRules();
   if (draft.version !== cur.version) throw conflict('已发布的规则有更新，请刷新后再保存草稿');
+  requireAliasAdmin(user, cur, draft);
   if ((draft.judge.locked ?? '') !== (cur.judge.locked ?? '') && user.role !== 'admin') throw new AppError('FORBIDDEN', '安全约束、适用方、输出格式只有管理员能改', 403);
   validateRules(draft, true);
-  validateTrials(cur, draft, replacedItemIds ?? [], body.override);
-  const changeNote = [body.note?.trim(), body.override?.reason.trim() && `试跑未通过的发布理由：${body.override.reason.trim()}`].filter(Boolean).join('\n');
-  const next = { ...draft, version: cur.version + 1, updatedAt: now(), updatedBy: user.name, changeNote };
+  validateItemRemoval(cur, draft, replacedItemIds ?? []);
+  const trials = validateTrials(cur, draft);
+  const { missing, failed } = trials;
+  const reason = body.override?.reason.trim() ?? '';
+  if (missing.length) {
+    if (user.role !== 'admin' || body.override?.acceptUntrialed !== true) {
+      throw new ChecklistTrialConflict('请先试跑这些审查项的当前草稿，或由管理员确认强制发布', trials);
+    }
+    if (Array.from(reason).length < 10) throw new ChecklistTrialConflict('强制发布理由至少填写 10 个字', trials);
+  } else if (failed.length && !reason) {
+    throw new ChecklistTrialConflict('以下审查项的试跑未通过，请填写发布理由', trials);
+  }
+  const at = now();
+  const forced = missing.length || failed.length
+    ? { by: user.name, at, reason, untrialed: missing, failed }
+    : undefined;
+  const reasonLabel = missing.length ? '强制发布理由' : '试跑未通过的发布理由';
+  const changeNote = [body.note?.trim(), forced && `${reasonLabel}：${reason}`].filter(Boolean).join('\n');
+  const next: TenderRuleSet = { ...draft, version: cur.version + 1, updatedAt: at, updatedBy: user.name, changeNote, forced };
   writeVersion(next, draftRev + 1);
   return next;
 }
@@ -301,6 +360,7 @@ export function resetRules(user: User): TenderRuleSet {
   const cur = getRules();
   if (user.role !== 'admin' && cur.judge.locked !== DEFAULT_LOCKED) throw new AppError('FORBIDDEN', '当前安全约束由管理员修改过，请由管理员恢复默认', 403);
   const next = { ...seedDefault(), version: cur.version + 1, updatedBy: `${user.name}（恢复默认）` };
+  requireAliasAdmin(user, cur, next);
   if (user.role !== 'admin' && !isDeepStrictEqual(cur.roles, next.roles)) throw new AppError('FORBIDDEN', '只有管理员可以恢复含不同角色字典的版本', 403);
   writeVersion(next);
   return next;
@@ -310,6 +370,7 @@ export function resetRules(user: User): TenderRuleSet {
 export function publishRules(by: string, note: string, mutate: (r: TenderRuleSet) => TenderRuleSet): TenderRuleSet {
   const cur = getRules();
   const next = { ...mutate(structuredClone(cur)), version: cur.version + 1, updatedAt: now(), updatedBy: by, changeNote: note };
+  delete next.forced;
   if (JSON.stringify([cur.modules, cur.items, cur.roles]) !== JSON.stringify([next.modules, next.items, next.roles])) throw conflict('请将审查清单的改动暂存并试跑后发布');
   writeVersion(next);
   return next;
@@ -341,7 +402,7 @@ export function ruleSnapshot(version: number) {
 
 export function ruleHistory() {
   return list<TenderRuleSet>('tender_rules_history')
-    .map((r) => ({ version: r.version, updatedAt: r.updatedAt, updatedBy: r.updatedBy, changeNote: r.changeNote || '', policies: r.judge?.policies.length ?? 0, examples: r.judge?.examples.filter((e) => e.enabled).length ?? 0,
+    .map((r) => ({ version: r.version, updatedAt: r.updatedAt, updatedBy: r.updatedBy, changeNote: r.changeNote || '', forced: r.forced, policies: r.judge?.policies.length ?? 0, examples: r.judge?.examples.filter((e) => e.enabled).length ?? 0,
       // 版本对比用：口径原文和几项判断参数
       policyList: r.judge?.policies ?? [], batchSize: r.judge?.batchSize, concurrency: r.judge?.concurrency, minConfidence: r.judge?.minConfidence, rules: r.mandatory.length + r.categories.length + r.risks.length + r.fields.length + r.headings.length + r.fileRoles.length }))
     .sort((a, b) => b.version - a.version)
@@ -353,8 +414,9 @@ export function restoreRules(user: User, version: number): TenderRuleSet {
   if (!old) throw new AppError('NOT_FOUND', `没有 v${version} 的规则快照`, 404);
   const cur = getRules();
   if (user.role !== 'admin' && old.judge.locked !== cur.judge.locked) throw new AppError('FORBIDDEN', '只有管理员可以恢复含不同安全约束的版本', 403);
+  requireAliasAdmin(user, cur, old);
   if (user.role !== 'admin' && !isDeepStrictEqual(cur.roles, old.roles)) throw new AppError('FORBIDDEN', '只有管理员可以恢复含不同角色字典的版本', 403);
-  const next: TenderRuleSet = { ...structuredClone(old), version: cur.version + 1, updatedAt: now(), updatedBy: `${user.name}（回滚到 v${version}）` };
+  const next: TenderRuleSet = { ...structuredClone(old), forced: undefined, version: cur.version + 1, updatedAt: now(), updatedBy: `${user.name}（回滚到 v${version}）` };
   writeVersion(next);
   return next;
 }

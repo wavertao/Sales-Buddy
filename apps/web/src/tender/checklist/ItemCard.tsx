@@ -1,12 +1,13 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, ExternalLink, Layers, FlaskConical, Loader2, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
+import type { FullTrialScope } from '../../../../../packages/contracts/tender';
 import type { Applicability, ChecklistModule, ChecklistOp, CkItem, Dedupe, RiskLevel, Role, RoleDef, TrialBid, TrialBidOption, TrialReport, TrialRow } from './types';
 import { APPLICABILITY, DEFAULT_ROLES, KIND_LABEL, LEVEL_LABEL, LEVEL_OPTIONS, OUTCOME_LABEL, roleText } from './types';
 import { uid, type Source } from './data';
 import { openTenderFile } from '../open-file';
 import { MultiSelect, Select, type Option } from './Select';
 
-export type TrialState = { status: 'none' | 'stale' | 'passed' | 'failed'; at?: string };
+export type TrialState = { status: 'none' | 'stale' | 'passed' | 'failed'; at?: string; hash?: string; noSample?: boolean };
 
 // ---------- 小部件 ----------
 export function Switch({ on, onChange, disabled }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
@@ -124,17 +125,30 @@ function RedLines({ item, set, disabled }: { item: CkItem; set: (p: Partial<CkIt
 }
 
 // ---------- 试跑 ----------
-function TrialPicker({ source, onCancel, onStart }: { source: Source; onCancel: () => void; onStart: (ids: string[]) => void }) {
+export function TrialPicker({ source, onCancel, onStart, full }: {
+  source: Source; onCancel: () => void; onStart: (ids: string[], scope: FullTrialScope) => void | Promise<void>;
+  full?: { needed: number; all: number; batchSize: number; modelEnabled: boolean };
+}) {
   const [bids, setBids] = useState<TrialBidOption[] | null>(null);
   const [err, setErr] = useState('');
   const [pick, setPick] = useState<string[]>([]);
+  const [scope, setScope] = useState<FullTrialScope>('needed');
+  const [busy, setBusy] = useState(false);
+  const calls = full?.modelEnabled ? bids?.filter((b) => pick.includes(b.bidId))
+    .reduce((n, b) => n + Math.ceil((b.estimatedCandidates ?? full.batchSize) / full.batchSize), 0) ?? 0 : 0;
+  async function start() {
+    setErr(''); setBusy(true);
+    try { await onStart(pick, scope); }
+    catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
+  }
   useEffect(() => { source.trialBids().then((b) => { setBids(b); setPick(b.slice(0, 3).map((x) => x.bidId)); }).catch((e) => setErr(e.message)); }, []);
   const toggle = (id: string) => setPick((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length >= 5 ? p : [...p, id]));
   return (
-    <div className="cl-modal-mask" onClick={onCancel}>
+    <div className="cl-modal-mask" onClick={busy ? undefined : onCancel}>
       <div className="cl-modal" onClick={(e) => e.stopPropagation()}>
-        <header><b>选择用来试跑的历史投标</b><button className="rp-icon" onClick={onCancel}><X size={14} /></button></header>
-        <p className="rp-hint">只列出标书拆解已通过 BSPD 审核的投标，它们的拆解结果就是标准答案。最多选 5 个。</p>
+        <header><b>{full ? '全量试跑 · 选择历史投标' : '选择用来试跑的历史投标'}</b><button className="rp-icon" disabled={busy} onClick={onCancel}><X size={14} /></button></header>
+        <p className="rp-hint">只列出标书拆解已通过 BSPD 审核的投标，它们的拆解结果就是标准答案。最多选 5 个。{full && '建议选择 2 到 5 份。'}</p>
         {err && <p className="rp-msg is-red">{err}</p>}
         {!bids && !err && <p className="rp-hint">正在读取…</p>}
         {bids && !bids.length && <p className="rp-hint">还没有通过 BSPD 审核的投标，暂时没有标准答案可以对比。</p>}
@@ -146,7 +160,13 @@ function TrialPicker({ source, onCancel, onStart }: { source: Source; onCancel: 
             </label>
           ))}
         </div>
-        <footer><button className="rp-btn" onClick={onCancel}>取消</button><button className="rp-btn primary" disabled={!pick.length} onClick={() => onStart(pick)}><FlaskConical size={13} />开始试跑</button></footer>
+        {full && <fieldset className="cl-full-scope">
+          <legend>范围</legend>
+          <label><input type="radio" name="cl-full-scope" checked={scope === 'needed'} onChange={() => setScope('needed')} />只跑需要的（{full.needed} 条）</label>
+          <label><input type="radio" name="cl-full-scope" checked={scope === 'all'} onChange={() => setScope('all')} />全部启用的（{full.all} 条）</label>
+        </fieldset>}
+        {full && pick.length > 0 && <p className="rp-hint">将用当前草稿解析 {pick.length} 份标书，约 {calls} 次模型调用，预计 {Math.max(1, Math.ceil(calls / 6))} 分钟。</p>}
+        <footer><button className="rp-btn" onClick={onCancel} disabled={busy}>取消</button><button className="rp-btn primary" disabled={busy || !pick.length || (!!full && !full[scope])} onClick={() => void start()}>{busy ? <Loader2 className="spin" size={13} /> : <FlaskConical size={13} />}开始试跑</button></footer>
       </div>
     </div>
   );
@@ -247,7 +267,7 @@ function TrialResult({ report, onAdopt, onAnswer, preview }: { report: TrialRepo
 // ---------- 审查项卡片 ----------
 export function ItemCard(props: {
   item: CkItem; modules: ChecklistModule[]; open: boolean; toggle: () => void; onChange: (i: CkItem) => void; onRemove: () => void;
-  source: Source; canEdit: boolean; trial: TrialState; onTrialDone: (r: TrialReport) => void; onApplyOps: (ops: ChecklistOp[]) => void;
+  source: Source; canEdit: boolean; trial: TrialState; unverified?: string; focusTrial?: number; onTrialDone: (r: TrialReport) => void; onApplyOps: (ops: ChecklistOp[]) => void;
   /** 去重归属：本条的主条目 / 也涉及数量、可选的主条目、跳转 */
   dedupe: DedupeInfo; primaries: { id: string; label: string }[]; onJump: (id: string) => void;
 }) {
@@ -260,10 +280,21 @@ export function ItemCard(props: {
   const [report, setReport] = useState<TrialReport | null>(null);
   const [msg, setMsg] = useState('');
   const [regen, setRegen] = useState(false);
-  useEffect(() => { if (open && !report) source.lastTrial(item.id).then((r) => r && setReport(r)); }, [open]);
+  const resultRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    source.lastTrial(item.id).then((r) => { if (active) setReport(r); });
+    return () => { active = false; };
+  }, [source, open, item.id, trial.at, trial.hash]);
+  useEffect(() => {
+    if (props.focusTrial && open) resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [props.focusTrial, open, report]);
+  const unverified = props.unverified && <span className="rp-tag is-orange" title={props.unverified}>未验证</span>;
   const disabled = !canEdit;
 
-  const status = trial.status === 'passed' ? <span className="cl-status is-ok"><CheckCircle2 size={12} />已试跑 · {trial.at?.slice(5, 10)}</span>
+  const status = trial.noSample ? <span className="rp-tag is-gray" title="这次选的标书没覆盖到这一条">无样本</span>
+    : trial.status === 'passed' ? <span className="cl-status is-ok"><CheckCircle2 size={12} />已试跑 · {trial.at?.slice(5, 10)}</span>
     : trial.status === 'failed' ? <span className="cl-status is-bad"><CircleAlert size={12} />试跑没通过</span>
     : trial.status === 'stale' ? <span className="cl-status is-warn"><CircleAlert size={12} />有改动未试跑</span> : null;
 
@@ -283,11 +314,12 @@ export function ItemCard(props: {
       <div className="cl-item-head">
         <ChevronRight size={14} />
         <b>{item.name}</b>
+        {unverified}
         <DedupeTag d={item.dedupe} info={props.dedupe} onJump={props.onJump} />
         <span className="cl-sub">{item.ask}</span>
         <span className="rp-grow" />
-        {status}
-        <span className="rp-tag is-gray">红线 {item.redLines.length}</span>
+        {!trial.noSample && status}
+        {item.redLines.length > 0 && <span className="rp-tag is-gray">红线 {item.redLines.length}</span>}
         <span className="rp-tag is-dark">负责 {item.owner || mod?.defaults.owner}</span>
         <Switch on={item.enabled} disabled={disabled} onChange={(v) => set({ enabled: v })} />
       </div>
@@ -302,8 +334,9 @@ export function ItemCard(props: {
           ? <input autoFocus className="cl-input cl-name" value={item.name} onChange={(e) => set({ name: e.target.value })} onBlur={() => setEditName(false)} onKeyDown={(e) => e.key === 'Enter' && setEditName(false)} />
           : <b className="cl-name-text" onClick={() => setEditName(true)}>{item.name || '未命名审查项'}</b>}
         {!disabled && !editName && <button className="rp-icon cl-pen" title="改名" onClick={() => setEditName(true)}><Pencil size={12} /></button>}
+        {unverified}
         <DedupeTag d={item.dedupe} info={props.dedupe} onJump={props.onJump} />
-        <span className="rp-tag is-gray">红线 {item.redLines.length}</span>
+        {item.redLines.length > 0 && <span className="rp-tag is-gray">红线 {item.redLines.length}</span>}
         <span className="rp-grow" />
         {status}
         {!disabled && <button className="rp-icon" title="删除审查项" onClick={() => confirm(`删除审查项「${item.name}」？发布前都可以从历史版本恢复。`) && props.onRemove()}><Trash2 size={13} /></button>}
@@ -331,7 +364,7 @@ export function ItemCard(props: {
         <TagInput value={item.terms} editable disabled={disabled} addLabel="加词" onChange={(v) => set({ terms: v })} />
       </Section>
 
-      <Section n={3} title="试跑结果" hint={report ? `和历史拆解结果对比 · ${report.bids.length} 个已审核投标 · ${new Date(report.at).toLocaleString('zh-CN', { hour12: false }).slice(0, 16)}` : '用已审核的历史投标当标准答案，看这个审查项判得对不对'}
+      <div ref={resultRef}><Section n={3} title="试跑结果" hint={report ? `和历史拆解结果对比 · ${report.bids.length} 个已审核投标 · ${new Date(report.at).toLocaleString('zh-CN', { hour12: false }).slice(0, 16)}` : '用已审核的历史投标当标准答案，看这个审查项判得对不对'}
         action={canEdit && <button className="rp-btn cl-sm" disabled={!!running} onClick={() => setPicker(true)}>{running ? <Loader2 size={12} className="spin" /> : <FlaskConical size={12} />}试跑</button>}>
         {running && <p className="rp-hint"><Loader2 size={12} className="spin" /> {running}</p>}
         {msg && <p className="rp-msg is-red">{msg}</p>}
@@ -339,11 +372,12 @@ export function ItemCard(props: {
         {!running && report && (
           <>
             {trial.status === 'stale' && <p className="rp-msg cl-warn">这是改动前的试跑结果，审查项改过了，请重新试跑。</p>}
-            <TrialResult report={report} preview={source.mode === 'preview'} onAdopt={props.onApplyOps}
+            {report.noSample && <p className="rp-hint">无样本 · 这次选的标书没覆盖到这一条</p>}
+            <TrialResult key={report.at} report={report} preview={source.mode === 'preview'} onAdopt={props.onApplyOps}
               onAnswer={(bidId, row, ok) => void source.answer(item.id, bidId, row.clauseKey, ok).catch((e) => setMsg(e.message))} />
           </>
         )}
-      </Section>
+      </Section></div>
       {picker && <TrialPicker source={source} onCancel={() => setPicker(false)} onStart={(ids) => void start(ids)} />}
     </div>
   );

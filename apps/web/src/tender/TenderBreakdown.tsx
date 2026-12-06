@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useState, createContext, useContext } from 'react';
 import { Check, ChevronDown, ChevronRight, ChevronUp, Columns2, ExternalLink, List, ListFilter, Search, Users, X } from "lucide-react";
 import type { DecompItem, Strength, TenderCategory, TenderParseResult } from "../../../../packages/contracts/tender";
-import { TENDER_CATEGORIES } from "../../../../packages/contracts/tender";
-import { CAT_LABEL, STRENGTH_LABEL, type ReviewFn } from "./TenderResult";
+import { catLabel, categoryCatalog, categoryOptions, clauseLocation, clauseTags, learnCategoryLabel, LEGACY_HINT, STRENGTH_LABEL, type ReviewFn } from "./TenderResult";
 import "./tender-breakdown.css";
 
 /**
@@ -10,7 +9,7 @@ import "./tender-breakdown.css";
  * 列表下拉：工作项 → 要求 → 条款详情逐级展开；左右清单：左边要求清单，右边条款详情。复核都在条款详情里完成。
  */
 export type WorkItem = {
-  id: string; title: string; category: string; sourceClause: string; assigneeRole: string; reviewerRole?: string; end: string; status: string;
+  id: string; title: string; category: string; sourceClause: string; assigneeRole: string; ownerReason?: string; reviewerRole?: string; end: string; status: string;
   requirementIds?: string[]; requirementCount?: number; mandatoryCount?: number; riskCount?: number; reviewCount?: number;
   amended?: boolean; deliverable?: string; grouping?: 'model' | 'fallback'; tenderKey?: string;
 };
@@ -22,7 +21,7 @@ const STATUS: Record<string, string> = { pending: '待开始', in_progress: '进
 const PARTY: [string, string][] = [['bidder', '我方'], ['owner', '业主'], ['other', '其他承包商']];
 const strong = (s?: Strength) => s === 'mandatory' || s === 'prohibited';
 const sourceLabel = (it: DecompItem) => (it.source === 'human' ? '人工' : it.source === 'rule' ? '规则' : 'AI');
-const where = (it: DecompItem) => `${it.fileName.replace(/\.[^.]+$/, '').slice(0, 28)} · p${it.page}`;
+const where = (it: DecompItem) => `${it.fileName.replace(/\.[^.]+$/, '').slice(0, 28)} · ${it.location || 'p' + it.page}`;
 
 /** 表头：上面是列名，下面一行灰色小字说明这一列是什么 */
 const Th = ({ label, hint, w }: { label: string; hint: string; w?: number }) => (
@@ -90,11 +89,11 @@ export function ClauseDetail({ it, workItems, current, onReview, onDone, layout 
     workItemKey: wi && wi !== current?.tenderKey ? wi : undefined,
   });
   const ro = !onReview;
-  const sameCat = workItems.filter((w) => w.category === CAT_LABEL[category] || w.tenderKey === current?.tenderKey);
+  const sameCat = workItems.filter((w) => w.category === catLabel(null, category) || w.tenderKey === current?.tenderKey);
   const fields = (
     <div className="tb-fields">
-      <label><span>类别{it.ruleCategory && it.source !== 'rule' && <em>规则：{CAT_LABEL[it.ruleCategory]}</em>}</span>
-        <select disabled={ro} value={category} onChange={(e) => setCategory(e.target.value as TenderCategory)}>{TENDER_CATEGORIES.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</select></label>
+      <label><span>类别{it.ruleCategory && it.source !== 'rule' && <em>规则：{catLabel(null, it.ruleCategory)}</em>}</span>
+        <select disabled={ro} value={category} onChange={(e) => setCategory(e.target.value as TenderCategory)}>{categoryOptions(null, category).map((c) => <option key={c.key} value={c.key}>{c.label}{c.legacy ? '（旧类别）' : ''}</option>)}</select></label>
       <label><span>强度{it.source !== 'rule' && <em>规则：{it.ruleStrength ? STRENGTH_LABEL[it.ruleStrength] : '无'}</em>}</span>
         <select disabled={ro} value={strength} onChange={(e) => setStrength(e.target.value as Strength | '')}><option value="">无强度</option>{Object.entries(STRENGTH_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
       <label><span>适用方</span>
@@ -112,6 +111,8 @@ export function ClauseDetail({ it, workItems, current, onReview, onDone, layout 
     </div>
   );
   const why = it.needsReview && it.reviewReasons?.length ? <div className="tb-why"><Dot label={it.reviewReasons.join('；')} /></div> : null;
+  const tags = clauseTags(it).map((tag) => <span className="tb-src-tag is-purple" key={tag}>{tag}</span>);
+  const evidence = it.evidence && <p className="tb-reason"><span>依据</span>{it.evidence}</p>;
   const reason = it.reason && <p className="tb-reason"><span>{it.source === 'human' ? '复核说明' : '模型理由'}</span>{it.reason}</p>;
   // 审查项和程序校验：和 AI 结论并排，标明来源
   const itemName = it.reviewItem ? reviewItemName(it.reviewItem) : '';
@@ -126,20 +127,20 @@ export function ClauseDetail({ it, workItems, current, onReview, onDone, layout 
     return (
       <div className="tb-inline">
         <div className="tb-inline-src">
-          <div className="tb-meta">{it.fileName} · 第 {it.page} 页 · {it.section}</div>
+          <div className="tb-meta">{it.fileName} · {clauseLocation(it)}</div>
           <Source it={it} />
           {it.summary && <p className="tb-zh"><span>中文要点</span>{it.summary}</p>}
         </div>
-        <div className="tb-inline-judge">{why}{checks}{fields}{reason}{actions}</div>
+        <div className="tb-inline-judge">{tags}{why}{evidence}{checks}{fields}{reason}{actions}</div>
       </div>
     );
   }
   return (
     <>
       <div className="tb-panel-body">
-        <section><h5>原文<span className="tb-meta">{it.fileName} · 第 {it.page} 页 · {it.section}</span></h5><Source it={it} /></section>
+        <section><h5>原文<span className="tb-meta">{it.fileName} · {clauseLocation(it)}</span></h5><Source it={it} /></section>
         {it.summary && <section><h5>中文要点</h5><p className="tb-zh-p">{it.summary}</p></section>}
-        <section><h5>判断<span className="tb-meta">{sourceLabel(it)}{it.confidence !== undefined ? ` · 置信度 ${it.confidence}` : ''}</span></h5>{why}{checks}{fields}{reason}</section>
+        <section><h5>判断<span className="tb-meta">{sourceLabel(it)}{it.confidence !== undefined ? ` · 置信度 ${it.confidence}` : ''}</span></h5>{tags}{why}{evidence}{checks}{fields}{reason}</section>
       </div>
       {actions && <div className="tb-panel-foot">{actions}<span className="tb-hint">改了字段再确认即为改判，会记入改进库</span></div>}
     </>
@@ -148,6 +149,9 @@ export function ClauseDetail({ it, workItems, current, onReview, onDone, layout 
 
 export function TenderBreakdown(props: { result: TenderParseResult; items: WorkItem[]; onReview?: ReviewFn; excludedCount: number; onAddWord?: AddWordFn }) {
   ITEM_NAMES = new Map((props.result.reviewItems || []).map((i) => [i.id, i.name]));
+  // 工作项上记的是模块名称，解析结果里记的是模块编号：用 tenderKey 对上，记下编号 → 名称
+  const byKey = new Map(props.items.filter((w) => w.tenderKey).map((w) => [w.tenderKey!, w.category]));
+  for (const w of props.result.workItems || []) { const label = byKey.get(w.key); if (label) learnCategoryLabel(w.category, label); }
   return <AddWord.Provider value={props.onAddWord}><Breakdown {...props} /></AddWord.Provider>;
 }
 function Breakdown({ result, items, onReview, excludedCount }: {
@@ -167,11 +171,17 @@ function Breakdown({ result, items, onReview, excludedCount }: {
   const pass = (it: DecompItem, w: WorkItem) => (!flags.review || it.needsReview) && (!flags.strong || strong(it.strength)) && (!flags.risk || it.risks.length > 0)
     && (!q || (w.title + it.text + (it.summary || '') + it.title).toLowerCase().includes(q.toLowerCase()));
   const filtering = flags.review || flags.strong || flags.risk || !!q;
-  const groups = useMemo(() => TENDER_CATEGORIES.map((c) => ({
-    label: c.label,
+  // 分组顺序：12 个模块按编号在前，没对上审查项、按旧类别兜底的放最后；目录里没有的名称也照样成组
+  const cats = useMemo(() => {
+    const known = categoryCatalog(result).map((c) => ({ label: c.label, legacy: c.legacy }));
+    for (const w of items) if (!known.some((c) => c.label === w.category)) known.push({ label: w.category, legacy: false });
+    return known;
+  }, [result, items]);
+  const groups = useMemo(() => cats.map((c) => ({
+    label: c.label, legacy: c.legacy,
     rows: items.filter((w) => w.category === c.label && (cat === 'all' || cat === c.label)).sort((a, b) => tailOf(a) - tailOf(b)).map((w) => ({ w, reqs: (w.requirementIds || []).map((id) => byId.get(id)).filter((x): x is DecompItem => !!x).filter((it) => pass(it, w)) }))
       .filter((r) => !filtering || r.reqs.length),
-  })).filter((g) => g.rows.length), [items, byId, cat, flags, q]);
+  })).filter((g) => g.rows.length), [cats, items, byId, cat, flags, q]);
   const visible = groups.flatMap((g) => g.rows.flatMap((r) => r.reqs));
   const all = result.items;
   const counts = { review: all.filter((i) => i.needsReview).length, strong: all.filter((i) => strong(i.strength)).length, risk: all.filter((i) => i.risks.length).length };
@@ -196,7 +206,7 @@ function Breakdown({ result, items, onReview, excludedCount }: {
         <span className="tb-vr" />
         <div className="tb-cats">
           <button type="button" className={cat === 'all' ? 'on' : ''} onClick={() => setCat('all')}>全部 <span>{items.length}</span></button>
-          {TENDER_CATEGORIES.map((c) => { const n = items.filter((w) => w.category === c.label).length; return n ? <button type="button" key={c.key} className={cat === c.label ? 'on' : ''} onClick={() => setCat(c.label)}>{c.label} <span>{n}</span></button> : null; })}
+          {cats.map((c) => { const n = items.filter((w) => w.category === c.label).length; return n ? <button type="button" key={c.label} className={(cat === c.label ? 'on' : '') + (c.legacy ? ' is-legacy' : '')} title={c.legacy ? LEGACY_HINT : undefined} onClick={() => setCat(c.label)}>{c.label}{c.legacy ? '（未归类）' : ''} <span>{n}</span></button> : null; })}
         </div>
         <span className="tb-grow" />
         <span className="tb-filter-label"><ListFilter size={12} />筛选</span>
@@ -229,7 +239,7 @@ function Breakdown({ result, items, onReview, excludedCount }: {
           </div>
           {groups.map((g) => (
             <React.Fragment key={g.label}>
-              <div className="tb-group"><b>{g.label}</b><span>{g.rows.length} 个工作项 · {g.rows.reduce((n, r) => n + r.reqs.length, 0)} 条要求</span></div>
+              <div className={'tb-group' + (g.legacy ? ' is-legacy' : '')}><b>{g.label}{g.legacy ? '（未归类）' : ''}</b><span>{g.rows.length} 个工作项 · {g.rows.reduce((n, r) => n + r.reqs.length, 0)} 条要求{g.legacy ? ` · ${LEGACY_HINT}` : ''}</span></div>
               {g.rows.map(({ w, reqs }) => (
                 <React.Fragment key={w.id}>
                   <button type="button" className="tb-tr tb-wi" onClick={() => toggle(w.id)}>
@@ -237,7 +247,7 @@ function Breakdown({ result, items, onReview, excludedCount }: {
                     <span className="tb-td tb-wi-main"><b>{w.title}{w.amended && <em className="tb-tag">含修订</em>}</b><small>{w.deliverable ? `交付：${w.deliverable}` : w.sourceClause}</small></span>
                     <span className="tb-td" style={{ width: 110 }}>{w.requirementCount} 条 · 强制 {w.mandatoryCount}</span>
                     <span className="tb-td" style={{ width: 70 }}>{w.reviewCount ? <Dot label={String(w.reviewCount)} /> : <span className="tb-muted">—</span>}</span>
-                    <span className="tb-td" style={{ width: 100 }}>{w.assigneeRole}{w.reviewerRole ? ' / ' + w.reviewerRole : ''}</span>
+                    <span className="tb-td" style={{ width: 100 }} title={w.ownerReason}>{w.assigneeRole}{w.reviewerRole ? ' / ' + w.reviewerRole : ''}</span>
                     <span className="tb-td tb-muted" style={{ width: 64 }}>{w.end?.slice(5)}</span>
                     <span className="tb-td tb-muted" style={{ width: 64 }}>{STATUS[w.status] || w.status}</span>
                   </button>
@@ -287,7 +297,7 @@ function Breakdown({ result, items, onReview, excludedCount }: {
         <div className="tb-list">
           {groups.map((g) => (
             <React.Fragment key={g.label}>
-              <div className="tb-list-cat">{g.label}</div>
+              <div className={"tb-list-cat" + (g.legacy ? " is-legacy" : "")} title={g.legacy ? LEGACY_HINT : undefined}>{g.label}{g.legacy ? "（未归类）" : ""}</div>
               {g.rows.map(({ w, reqs }) => {
                 const o = isOpen(w.id) || reqs.some((r) => r.id === selected?.id);
                 return (
@@ -313,13 +323,13 @@ function Breakdown({ result, items, onReview, excludedCount }: {
           {selected ? (
             <>
               <div className="tb-panel-head">
-                <div className="tb-crumb"><span>{CAT_LABEL[selected.category]}  /  {cur?.title || '—'}  /  {selected.id}</span>
+                <div className="tb-crumb"><span>{catLabel(result, selected.category)}  /  {cur?.title || '—'}  /  {selected.id}</span>
                   <span className="tb-nav"><span>{pos + 1} / {visible.length}</span>
                     <button type="button" aria-label="上一条" disabled={pos <= 0} onClick={() => setSel(visible[pos - 1]?.id || null)}><ChevronUp size={15} /></button>
                     <button type="button" aria-label="下一条" disabled={pos >= visible.length - 1} onClick={() => setSel(visible[pos + 1]?.id || null)}><ChevronDown size={15} /></button></span></div>
                 <h4>{selected.summary || selected.title}</h4>
                 <div className="tb-panel-state">{selected.needsReview ? <Dot label={`待确认${selected.confidence !== undefined ? ` · 模型置信度 ${selected.confidence}` : ''}`} /> : selected.source === 'human' ? <span className="is-green">已复核</span> : <span className="tb-muted">无需确认</span>}
-                  {cur && <span className="tb-muted">负责 {cur.assigneeRole}</span>}{cur?.end && <span className="tb-muted">截止 {cur.end.slice(5)}</span>}
+                  {cur && <span className="tb-muted" title={cur.ownerReason}>负责 {cur.assigneeRole}</span>}{cur?.end && <span className="tb-muted">截止 {cur.end.slice(5)}</span>}
                   <a className="tb-link" title={selected.fileName}><ExternalLink size={11} />{selected.fileName.slice(0, 32)}</a></div>
               </div>
               <ClauseDetail it={selected} workItems={items} current={cur} onReview={onReview} onDone={next} layout="panel" />

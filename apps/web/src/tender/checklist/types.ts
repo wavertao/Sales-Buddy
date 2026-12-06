@@ -74,7 +74,7 @@ export interface CkItem {
 }
 export interface StandardEntry { id: string; code: string; status: 'have' | 'missing' | 'version'; expires?: string; note?: string }
 /** 页面编辑的那部分规则；其余字段（系统设置里的）原样带回，不在这里改 */
-export interface Checklist { modules: ChecklistModule[]; items: CkItem[]; standards: StandardEntry[]; roles: RoleDef[] }
+export interface Checklist { modules: ChecklistModule[]; items: CkItem[]; standards: StandardEntry[]; roles: RoleDef[]; bidderAliases?: string[] }
 
 // ---------- 试跑 ----------
 export type Outcome = 'none' | 'normal' | RiskLevel;
@@ -87,9 +87,9 @@ export interface TrialSuggestion { id: string; text: string; ops: ChecklistOp[] 
 export interface TrialReport {
   itemId: string; itemHash: string; at: string; durationMs: number;
   mode: 'compare' | 'label'; bids: TrialBid[]; suggestions: TrialSuggestion[];
-  passed: boolean; blockers: string[];
+  passed: boolean; noSample?: boolean; blockers: string[];
 }
-export interface TrialBidOption { bidId: string; name: string; approvedAt: string; runId: string }
+export interface TrialBidOption { bidId: string; name: string; approvedAt: string; runId: string; estimatedCandidates?: number }
 
 // ---------- 改动指令（规则助理、导入、试跑建议共用） ----------
 export type ChecklistOp =

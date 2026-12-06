@@ -8,11 +8,15 @@
 export const BUILTIN_MODULES = ['technical', 'delivery', 'price', 'commercial', 'quality', 'aftersales'] as const;
 export type TenderCategory = string;
 const MODULE_LABELS = ['技术', '交付', '价格', '商务', '质量', '售后'];
-export const TENDER_CATEGORIES = BUILTIN_MODULES.map((key, index) => ({ key, label: MODULE_LABELS[index] }));
+export const TENDER_CATEGORIES: { key: TenderCategory; label: string }[] = [
+  ...BUILTIN_MODULES.map((key, index) => ({ key, label: MODULE_LABELS[index] })),
+  { key: 'deviation', label: '偏差' },
+  { key: 'unassigned', label: '未归类' },
+];
 export function tenderCategoryLabel(id: string, modules: ChecklistModule[] = []): string {
   return modules.find((module) => module.id === id)?.name
     ?? TENDER_CATEGORIES.find((module) => module.key === id)?.label
-    ?? (id === 'deviation' ? '偏差' : id);
+    ?? id;
 }
 
 /** 文件角色：决定文件在包内的效力顺序（澄清 > 修订 > 正文）以及是否参与条款抽取。 */
@@ -164,6 +168,29 @@ export interface TrialReport {
   itemId: string; itemHash: string; at: string; durationMs: number;
   mode: 'compare' | 'label'; bids: TrialBid[]; suggestions: TrialSuggestion[];
   passed: boolean; blockers: string[];
+  noSample?: boolean;
+}
+
+export type FullTrialScope = 'needed' | 'all';
+export interface FullTrialSummary {
+  draftRev: number; at: string; by: string; bids: { id: string; name: string }[];
+  totals: { items: number; passed: number; failed: number; noSample: number };
+  byModule: { moduleId: string; name: string; passed: number; failed: number; noSample: number }[];
+  issues: { itemId: string; name: string; moduleId: string; extra: number; missing: number; wrong: number }[];
+  incompleteBids?: string[];
+}
+export interface FullTrialJob {
+  id: string;
+  status: 'running' | 'done' | 'failed' | 'cancelled';
+  progress: { bidsDone: number; bidsTotal: number; message: string };
+  summary?: FullTrialSummary;
+  error?: string;
+  actualCalls?: number;
+  durationMs?: number;
+}
+
+export interface ForcedChecklistPublication {
+  by: string; at: string; reason: string; untrialed: string[]; failed: string[];
 }
 
 /** 必查词：出现即必须送审，并至少标到指定档位 */
@@ -183,7 +210,10 @@ export function checklistTrialInput(item: Pick<ReviewItem, 'moduleId' | 'name' |
 export interface StandardEntry { id: string; code: string; status: 'have' | 'missing' | 'version'; expires?: string; note?: string }
 export interface Guards { mustWords: MustWord[]; standards: StandardEntry[] }
 
+export const DEFAULT_BIDDER_ALIASES = ['BESS Supplier', 'BESS Contractor', 'BESS OEM', 'Supplier', 'Contractor（BESS）', 'Respondent', 'Tenderer'] as const;
+
 export interface TenderRuleSet {
+  bidderAliases?: string[];
   roles: ChecklistRole[];
   modules: ChecklistModule[];
   items: ReviewItem[];
@@ -192,6 +222,7 @@ export interface TenderRuleSet {
   version: number; updatedAt: string; updatedBy: string;
   /** 这一版改了什么（采纳改进建议、回滚时写入；手工保存为空） */
   changeNote?: string;
+  forced?: ForcedChecklistPublication;
   fileRoles: FileRoleRule[];
   headings: HeadingRule[];
   categories: CategoryRule[];
@@ -227,7 +258,17 @@ export interface OverrideLink {
   /** 被修订的原条款（能定位到时） */
   target?: { fileName: string; section: string; page: number };
 }
-export interface DecompItem {
+export const TENDER_REQUIREMENT_TYPE_LABEL = { confirmation: '要求确认', fill: '填报', attachment: '附件' } as const;
+
+interface ClauseTableDetails {
+  location?: string;
+  evidence?: string;
+  tags?: string[];
+  party?: 'bidder' | 'owner' | 'other';
+}
+
+export interface DecompItem extends ClauseTableDetails {
+  requirementType?: keyof typeof TENDER_REQUIREMENT_TYPE_LABEL;
   applicable?: boolean;
   alsoInvolved?: string[];
   supporters?: TeamRole[];
@@ -257,6 +298,7 @@ export type JudgeSource = 'model' | 'rule' | 'mock' | 'human';
 /** 工作项：一组服务于同一交付物的要求。model = 模型归纳，fallback = 按「类别 + 文件」兜底分组 */
 export interface TenderWorkItem {
   key: string; category: TenderCategory; title: string; deliverable: string; owner?: TeamRole;
+  suggestedOwner?: TeamRole; ownerReason?: string;
   /** 包含的要求，按 clauseKey 记，改判、重排编号后仍能对上 */
   requirementKeys: string[]; source: 'model' | 'fallback';
 }
@@ -281,7 +323,7 @@ export interface JudgeSummary {
   cached: number; unverified: number; excluded: number; needsReview: number; note?: string;
 }
 /** 没进分解表的条款（模型判定不是要求、规则没选中、人工排除），留着供核对和捞回。 */
-export interface ExcludedClause {
+export interface ExcludedClause extends ClauseTableDetails {
   clauseKey: string; text: string; fileId: string; fileName: string; fileRole: FileRole; section: string; page: number; reason: string;
   score: number; amended: boolean; ruleCategory?: TenderCategory; ruleStrength?: Strength;
 }
@@ -292,7 +334,24 @@ export interface TenderJob {
   id: string; status: 'running' | 'done' | 'failed'; bidId?: string; by: string; packageName: string;
   progress: TenderProgress; runId?: string; error?: string; createdAt: string;
 }
+export interface TenderParseTiming {
+  extractMs: number; splitMs: number; judgeMs: number; groupMs: number; otherMs: number;
+}
+
+export interface TenderModelUsage {
+  calls: number; retries: number; failedCalls: number;
+  inputTokens: number | null; outputTokens: number | null; cachedInputTokens?: number | null;
+  usageCoveredCalls?: number; missingUsageCalls?: number; missingCachedInputCalls?: number;
+  reasoningTokens?: number | null; missingReasoningCalls?: number;
+  reasoningContentCalls?: number; noThinkingRequestedCalls?: number;
+  latencyMs: { p50: number; p95: number; max: number };
+  promptChars: { avg: number; max: number };
+}
+
 export interface TenderParseResult {
+  modules?: { id: string; name: string; order: number }[];
+  timing?: TenderParseTiming;
+  modelUsage?: TenderModelUsage;
   id: string; packageName: string; source: 'sample' | 'upload'; createdAt: string; durationMs: number;
   ruleVersion: number;
   files: ParsedFile[];

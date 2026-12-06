@@ -2,11 +2,14 @@ import { createHash } from 'node:crypto';
 import JSZip from 'jszip';
 import mammoth from 'mammoth';
 import { XMLParser } from 'fast-xml-parser';
+import { responsibilityTable, worksheetTables, type TableRow, type StructuredRow, type WorksheetRow } from './structured-tables.ts';
 import type { ExtractStatus } from '../../../../packages/contracts/tender.ts';
 
 /** 第一步：把整包里每个文件抽成按页的纯文本。只做抽取，不做判断。 */
 export type SourceFile = { name: string; path: string; bytes: Uint8Array };
-export type ExtractedPage = { page: number; text: string };
+export type ExtractedPage = {
+  page: number; text: string; worksheet?: string; rows?: WorksheetRow[]; structuredRows?: StructuredRow[];
+};
 export type Extracted = {
   name: string; path: string; ext: string; size: number;
   status: ExtractStatus; note?: string; pages: ExtractedPage[]; totalPages: number;
@@ -51,7 +54,6 @@ async function pdfPages(bytes: Uint8Array, maxPages: number): Promise<{ pages: E
   } finally { await loading.destroy(); }
 }
 
-const xml = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '', textNodeName: '#text' });
 const tableXml = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '', textNodeName: '#text', parseTagValue: false, trimValues: false, htmlEntities: true });
 const arr = <T>(v: T | T[] | undefined): T[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
 function textOf(node: unknown): string {
@@ -60,9 +62,8 @@ function textOf(node: unknown): string {
   if (Array.isArray(node)) return node.map(textOf).join('');
   if (typeof node === 'object') {
     const o = node as Record<string, unknown>;
+    if ('t' in o || 'r' in o) return textOf(o.t) + arr(o.r).map(textOf).join('');
     if ('#text' in o) return String(o['#text']);
-    if ('t' in o) return textOf(o.t);
-    if ('r' in o) return arr(o.r as unknown[]).map(textOf).join('');
   }
   return '';
 }
@@ -92,52 +93,96 @@ const SHEET_XML_CAP = 1_000_000;
 /** 一行里没有任何字母或汉字，就是纯数据行，不可能是条款 */
 const HAS_WORDS = /[A-Za-z一-龥]/;
 
-/** xlsx：每张表一页，每行「A | B | C」。共享字符串与内联字符串都处理；纯数字行跳过，超大表只读开头。 */
+function docxPages(html: string): ExtractedPage[] {
+  let index = 0;
+  const tables = new Map<string, StructuredRow[]>();
+  const genericHtml = html.replace(/<table\b[^>]*>([\s\S]*?)<\/table>/gi, (whole, table: string) => {
+    index++;
+    const rows = [...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map(([, row], i) => {
+      const cells: string[] = [];
+      for (const [, attributes, cell] of row.matchAll(/<t[dh]\b([^>]*)>([\s\S]*?)<\/t[dh]>/gi)) {
+        const span = Math.min(256, Number(attributes.match(/\bcolspan="(\d+)"/i)?.[1]) || 1);
+        cells.push(docxText(cell).trim(), ...Array<string>(span - 1).fill(''));
+      }
+      return { row: i + 1, cells };
+    });
+    const extracted = responsibilityTable(rows, (row) => `表 ${index} · 第 ${row} 行`);
+    if (!extracted?.structured.length) return whole;
+    const token = `\u0002TABLE${index}\u0002`;
+    tables.set(token, extracted.structured);
+    return `<p>${token}</p>`;
+  });
+  return pseudoPages(docxText(genericHtml)).map((page) => {
+    const structuredRows: StructuredRow[] = [];
+    const text = page.text.replace(/\u0002TABLE\d+\u0002/g, (token) => {
+      structuredRows.push(...(tables.get(token) ?? []));
+      return '';
+    });
+    return { ...page, text, ...(structuredRows.length ? { structuredRows } : {}) };
+  });
+}
+
+function columnIndex(address: string) {
+  const letters = address.match(/^([A-Z]+)\d+$/)?.[1];
+  return letters ? Array.from(letters).reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1 : undefined;
+}
+
+/** xlsx 通过工作簿关系定位页签文件，保留原始行号及空单元格的列位置。 */
 async function xlsxPages(bytes: Uint8Array, notes: string[] = [], tables?: string[][][]): Promise<ExtractedPage[]> {
-  const parser = tables ? tableXml : xml;
   const zip = await JSZip.loadAsync(bytes);
   const sstXml = await zip.file('xl/sharedStrings.xml')?.async('string');
-  const sst = sstXml ? arr((parser.parse(sstXml).sst?.si) as unknown[]).map(textOf) : [];
+  const sst = sstXml ? arr(tableXml.parse(sstXml).sst?.si as unknown[]).map(textOf) : [];
   const wbXml = await zip.file('xl/workbook.xml')?.async('string');
-  const sheetNames = wbXml ? arr(xml.parse(wbXml).workbook?.sheets?.sheet as { name: string }[]).map((s) => s.name) : [];
+  const relXml = await zip.file('xl/_rels/workbook.xml.rels')?.async('string');
+  const sheets = wbXml ? arr(tableXml.parse(wbXml).workbook?.sheets?.sheet as { name: string; 'r:id': string }[]) : [];
+  const relationships = new Map(relXml ? arr(tableXml.parse(relXml).Relationships?.Relationship as { Id: string; Target: string }[])
+    .map(({ Id, Target }) => [Id, Target.startsWith('/') ? Target.slice(1) : `xl/${Target}`]) : []);
   const sheetFiles = Object.keys(zip.files).filter((f) => /^xl\/worksheets\/sheet\d+\.xml$/.test(f))
     .sort((a, b) => Number(a.match(/(\d+)\.xml$/)![1]) - Number(b.match(/(\d+)\.xml$/)![1]));
+  const entries = (sheets.length ? sheets.map((sheet, i) => ({
+    name: sheet.name, path: relationships.get(sheet['r:id']) ?? sheetFiles[i],
+  })) : sheetFiles.map((path, i) => ({ name: `Sheet${i + 1}`, path })));
   const pages: ExtractedPage[] = [];
   let numericRows = 0;
-  for (const [i, f] of sheetFiles.entries()) {
-    const name = sheetNames[i] || `Sheet${i + 1}`;
-    let raw = await zip.file(f)!.async('string');
+  for (const [i, { name, path }] of entries.entries()) {
+    const file = path && zip.file(path);
+    if (!file) continue;
+    let raw = await file.async('string');
     if (raw.length > SHEET_XML_CAP) {
       const cut = raw.lastIndexOf('</row>', SHEET_XML_CAP);
       if (cut > 0) { raw = raw.slice(0, cut + 6) + '</sheetData></worksheet>'; notes.push(`工作表「${name}」过大（多为原始数据），只读了开头部分`); }
     }
-    const doc = parser.parse(raw);
-    const rows = arr(doc.worksheet?.sheetData?.row as Record<string, unknown>[]);
+    const worksheet = tableXml.parse(raw).worksheet;
+    const mergedHeadings = new Set<number>();
+    for (const { ref } of arr(worksheet?.mergeCells?.mergeCell as { ref: string }[])) {
+      const match = ref.match(/^([A-Z]+)(\d+):([A-Z]+)\2$/);
+      if (match && match[1] !== match[3]) mergedHeadings.add(Number(match[2]));
+    }
     const readCell = (c: Record<string, unknown>) => {
       if (c.t === 's') return sst[Number(textOf(c.v))] ?? '';
       if (c.t === 'inlineStr') return textOf(c.is);
       return textOf(c.v);
     };
-    if (tables) {
-      tables.push(rows.map((row) => {
-        const cells: string[] = [];
-        for (const cell of arr(row.c as Record<string, unknown>[])) {
-          const letters = String(cell.r ?? '').match(/^([A-Z]+)\d+$/)?.[1];
-          const index = letters ? Array.from(letters).reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1 : cells.length;
-          if (index < 16384) cells[index] = readCell(cell);
-        }
-        return cells;
-      }));
-      continue;
+    const rows: TableRow[] = [];
+    let lastRow = 0;
+    for (const row of arr(worksheet?.sheetData?.row as Record<string, unknown>[])) {
+      const cells: string[] = [];
+      for (const cell of arr(row.c as Record<string, unknown>[])) {
+        const index = columnIndex(String(cell.r ?? '')) ?? cells.length;
+        if (index < 16384) cells[index] = readCell(cell);
+      }
+      lastRow = Number(row.r) || lastRow + 1;
+      rows.push({ row: lastRow, cells, heading: mergedHeadings.has(lastRow) });
     }
-    const lines: string[] = [`【${name}】`];
+    if (tables) { tables.push(rows.map(({ cells }) => cells)); continue; }
     for (const row of rows) {
-      const cells = arr(row.c as Record<string, unknown>[]).map(readCell).map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
-      if (!cells.length) continue;
-      const line = cells.join(' | ');
-      if (HAS_WORDS.test(line)) lines.push(line); else numericRows++;
+      row.cells = row.cells.map((cell) => cell.replace(/\s+/g, ' ').trim());
+      const text = row.cells.join('');
+      if (text && !HAS_WORDS.test(text)) numericRows++;
     }
-    pages.push({ page: i + 1, text: lines.join('\n') });
+    const { generic, structured } = worksheetTables(rows, name);
+    pages.push({ page: i + 1, worksheet: name, rows: generic,
+      text: [`【${name}】`, ...generic.map(({ text }) => text)].join('\n'), structuredRows: structured });
   }
   if (numericRows > 200) notes.push(`跳过 ${numericRows} 行纯数字数据`);
   return pages;
@@ -189,7 +234,7 @@ export async function extractFile(f: SourceFile, maxPages: number, minChars: num
       const r = await pdfPages(f.bytes, maxPages); pages = r.pages; total = r.total;
       if (total > maxPages) note = `共 ${total} 页，按规则只读前 ${maxPages} 页`;
     } else if (ext === 'docx') {
-      pages = pseudoPages(docxText((await mammoth.convertToHtml({ buffer: Buffer.from(f.bytes) })).value)); total = pages.length;
+      pages = docxPages((await mammoth.convertToHtml({ buffer: Buffer.from(f.bytes) })).value); total = pages.length;
     } else if (ext === 'xlsx' || ext === 'xlsm') {
       const notes: string[] = [];
       pages = await xlsxPages(f.bytes, notes); total = pages.length;
@@ -206,7 +251,7 @@ export async function extractFile(f: SourceFile, maxPages: number, minChars: num
     const textPages = pages.filter((p) => p.text.replace(/\s/g, '').length >= minChars).length;
     let status: ExtractStatus = 'ok';
     // 只有 PDF 才有「扫描件」一说；表格 / 文本文件内容少只是内容少
-    if (ext !== 'pdf') { if (!pages.some((p) => p.text.trim())) note = '文件里没有文字内容'; }
+    if (ext !== 'pdf') { if (!pages.some((p) => p.text.trim() || p.structuredRows?.length)) note = '文件里没有文字内容'; }
     else if (pages.length && textPages === 0) { status = 'scanned'; note = '没有文字层（扫描件），需 OCR 后再解析'; }
     else if (pages.length && textPages < pages.length * 0.6) { status = 'partial_scanned'; note = `${pages.length - textPages} 页没有文字层（图纸或扫描页）`; }
     return [{ ...base, status, note, pages, totalPages: total }];

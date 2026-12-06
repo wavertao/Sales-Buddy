@@ -110,7 +110,7 @@ test('试跑选已审核版本，晚于审核的新版改判不改历史答案�
   put('tender_feedback', `${bid.bidId}:old`, {
     bidId: bid.bidId, clauseKey: 'old', isRequirement: false, at: '2026-11-05', runId: bid.runId,
   });
-  assert.deepEqual(listTrialBids(admin), [bid]);
+  assert.deepEqual(listTrialBids(admin), [{ ...bid, estimatedCandidates: 1 }]);
   const run = async () => {
     const initial = startItemTrial(admin, item.id, [bid.bidId], { ...item, enabled: false });
     for (let i = 0; i < 20 && getJob(initial.id).status === 'running'; i++) {
