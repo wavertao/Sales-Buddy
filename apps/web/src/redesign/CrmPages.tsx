@@ -1,10 +1,10 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {ArrowRight,ArrowUp,Building2,Calendar,CalendarDays,Check,ChevronLeft,ChevronRight,ChevronsLeft,ChevronsRight,Ellipsis,Globe,List,MapPin,Mic,Plus,Search,Sparkles,SquarePen,Users,UsersRound,Zap,MessageSquare} from 'lucide-react';
+import {ArrowRight,ArrowUp,Building2,Calendar,CalendarDays,Check,ChevronRight,ChevronsLeft,ChevronsRight,Ellipsis,Globe,List,MapPin,Mic,Plus,Search,Sparkles,SquarePen,Users,UsersRound,Zap,MessageSquare} from 'lucide-react';
 import type {Any} from './types';
 import {avatarColor,dueLabel,initials,relTime,stamp,todayKey,typeLabel,useQuery} from './shared';
 import {CueAvatar,CustomerRow,MonthBars,ReportSummary,ReportTable} from './blocks';
 import {useCueActions,type Ctx} from './context';
-import {MobileHeader} from './chrome';
+import {MobileHeader,PcPageHeader} from './chrome';
 
 const TABS = [['report', '日报'], ['customer', '客户'], ['lead', '线索'], ['opportunity', '商机'], ['activity', '活动']];
 
@@ -277,16 +277,7 @@ export function PcCrm({ctx, onNewChat}: {ctx: Ctx; onNewChat: () => void}) {
   const customerMap = useMemo(() => { const map: Any = {}; (customers.data?.records || []).forEach((c: Any) => { map[c.id] = c; }); return map; }, [customers.data]);
   const onAsk = (text: string) => void startChat(ctx, text);
   return <>
-    <div className="sb-pcheader sb-pc-crm-header">
-      <div className="l">
-        <button className="sb-icon-btn" aria-label="返回" onClick={() => ctx.setPage('home')}><ChevronLeft size={18}/></button>
-        <h1>客户经营</h1>
-        <span className="desc">客户 / 线索 / 商机 / 活动的推进情况</span>
-      </div>
-      <div className="r">
-        <button className="sb-icon-btn" aria-label="更多" onClick={ctx.openMenu}><Ellipsis size={18}/></button>
-      </div>
-    </div>
+    <PcPageHeader ctx={ctx} title="客户经营" description="客户 / 线索 / 商机 / 活动的推进情况" className="sb-pc-crm-header"/>
     <div className="sb-pc-tabs">
       <div className="sb-seg" role="tablist">
         {TABS.map(([id, label]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => ctx.setCrmTab(id)}>{label}</button>)}

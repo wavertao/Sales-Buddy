@@ -1,17 +1,58 @@
 import {stages} from '../../../packages/contracts';
 import React,{useEffect,useState} from 'react';
-import {FolderKanban,Blocks,ClipboardList,ScanSearch,BookOpen,Brain,Building2,CalendarDays,ChevronRight,FolderOpen,Layers2,ListTodo,MessagesSquare,Presentation,Search,Sparkles,Users} from 'lucide-react';
+import {ArchiveRestore,FolderKanban,Blocks,ClipboardList,ScanSearch,BookOpen,Brain,Building2,CalendarDays,ChevronRight,FolderOpen,Layers2,ListTodo,MessagesSquare,Presentation,Search,Sparkles,Users} from 'lucide-react';
 import cueImage from '../../../designs/assets/xiao-cue/xiao-cue-v1.png';
 type Any=any;
 export function WorkspaceNavigation({page,onNavigate,mobile=false}:Any){
  const active=page==='spaces'?'spaces':['crmList','crmData','crm'].includes(page)?'crm':page==='home'?'home':'toolbox';
  return <nav className={mobile?'mobile-bottom-nav':'workspace-primary-nav'} aria-label={mobile?'移动端主导航':'主导航'}>{[['home','小Cue',null],['spaces','项目空间',FolderKanban],['crm','客户空间',Building2],['toolbox','工具箱',Blocks]].map(([id,label,Icon]:Any)=><button key={id} aria-current={active===id?'page':undefined} className={active===id?'selected':''} onClick={()=>onNavigate(id)}>{Icon?<Icon size={mobile?21:19}/>:<img src={cueImage} alt=""/>}<span>{label}</span></button>)}</nav>;
 }
-export function ConversationHub({api,onOpen,onStart,onNew}:Any){
+export function ConversationHub({api,onOpen,onStart,onNew,historyVersion,onArchiveChange}:Any){
  const [rows,setRows]=useState<Any[]>([]),[objects,setObjects]=useState<Any[]>([]),[query,setQuery]=useState(''),[error,setError]=useState('');
- useEffect(()=>{let active=true;void api('/conversations').then((r:Any[])=>{if(active)setRows(r);}).catch((e:Error)=>{if(active)setError(e.message);});return()=>{active=false;};},[]);
+ const [archived,setArchived]=useState(false),[loading,setLoading]=useState(true),[restoring,setRestoring]=useState(false);
+ useEffect(()=>{
+  let active=true;
+  setLoading(true);
+  setError('');
+  void api(archived?'/conversations?archived=true':'/conversations')
+   .then((r:Any[])=>{if(active)setRows(r);})
+   .catch((e:Error)=>{if(active){setRows([]);setError(e.message);}})
+   .finally(()=>{if(active)setLoading(false);});
+  return()=>{active=false;};
+ },[archived,historyVersion]);
  useEffect(()=>{let active=true;const t=setTimeout(()=>void api('/objects/search?q='+encodeURIComponent(query)).then((r:Any[])=>{if(active)setObjects(r);}).catch((e:Error)=>{if(active)setError(e.message);}),200);return()=>{active=false;clearTimeout(t);};},[query]);
- return <div className="workspace-hub"><div className="cue-page-heading"><h1>对话</h1><button className="cue-soft" onClick={onNew}>新对话</button></div><p className="hub-subtitle">普通对话自由交流，赢单领航员聚焦具体商机。</p>{error&&<p role="alert">{error}</p>}<label className="hub-search"><Search size={18}/><input aria-label="搜索对话关联项目" placeholder="搜索客户、线索或商机" value={query} onChange={e=>setQuery(e.target.value)}/></label>{query&&<section aria-label="匹配项目">{objects.map(o=><button className="hub-list-row" key={o.id} onClick={()=>onStart(o)}><span><b>{o.name}</b><small>{o.type==='customer'?'客户':o.type==='lead'?'线索':'商机'} · {o.id}</small></span><ChevronRight size={16}/></button>)}</section>}<h2>最近会话</h2>{rows.length?rows.map(c=><button className="hub-list-row" key={c.id} onClick={()=>onOpen(c)}><MessagesSquare size={19}/><span><b>{c.title||'新的对话'}</b><small>{c.kind==='navigator'&&<span className="navigator-conversation-badge">赢单领航员</span>}{c.scope?.objectId||'普通对话'} · {new Date(c.lastMessageAt||c.createdAt).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'})}</small>{c.kind==='navigator'&&c.navigatorContext&&<span className="hub-navigator-context"><span>商机：{c.navigatorContext.opportunityName} <i>{c.navigatorContext.opportunityId}</i></span><span>客户：{c.navigatorContext.customerName} <i>{c.navigatorContext.customerId}</i></span></span>}</span><ChevronRight size={16}/></button>):<p className="hub-empty">还没有会话，点击“新对话”开始交流。</p>}{!query&&!rows.length&&objects.slice(0,4).map(o=><button key={o.id} className="hub-list-row" onClick={()=>onStart(o)}><span>{o.name}</span><ChevronRight size={16}/></button>)}</div>;
+
+ async function restore(c:Any){
+  setRestoring(true);
+  try{
+   const updated=await api('/conversations/'+encodeURIComponent(c.id)+'/archive',{method:'PATCH',body:{archived:false}});
+   setRows(items=>items.filter(item=>item.id!==c.id));
+   onArchiveChange?.({...c,archivedAt:updated.archivedAt});
+  }catch(e){setError(e instanceof Error?e.message:'无法取消归档');}
+  finally{setRestoring(false);}
+ }
+
+ return <div className="workspace-hub">
+  <div className="cue-page-heading"><h1>对话</h1><button className="cue-soft" onClick={onNew}>新对话</button></div>
+  <p className="hub-subtitle">普通对话自由交流，赢单领航员聚焦具体商机。</p>
+  {error&&<p role="alert">{error}</p>}
+  <label className="hub-search"><Search size={18}/><input aria-label="搜索对话关联项目" placeholder="搜索客户、线索或商机" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+  {query&&<section aria-label="匹配项目">{objects.map(o=><button className="hub-list-row" key={o.id} onClick={()=>onStart(o)}><span><b>{o.name}</b><small>{o.type==='customer'?'客户':o.type==='lead'?'线索':'商机'} · {o.id}</small></span><ChevronRight size={16}/></button>)}</section>}
+  <div className="hub-history-heading">
+   <h2>最近会话</h2>
+   <select aria-label="会话状态" value={archived?'archived':'active'} disabled={restoring} onChange={e=>{setLoading(true);setArchived(e.target.value==='archived');}}>
+    <option value="active">未归档</option><option value="archived">已归档</option>
+   </select>
+  </div>
+  {loading?<p className="hub-empty" role="status">正在读取会话…</p>:rows.length?rows.map(c=>{
+   const title=c.title||'新的对话';
+   return <div className="hub-history-row" key={c.id}>
+    <button className="hub-list-row" onClick={()=>onOpen(c)}><MessagesSquare size={19}/><span><b>{title}</b><small>{c.kind==='navigator'&&<span className="navigator-conversation-badge">赢单领航员</span>}{c.scope?.objectId||'普通对话'} · {new Date(c.lastMessageAt||c.createdAt).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'})}</small>{c.kind==='navigator'&&c.navigatorContext&&<span className="hub-navigator-context"><span>商机：{c.navigatorContext.opportunityName} <i>{c.navigatorContext.opportunityId}</i></span><span>客户：{c.navigatorContext.customerName} <i>{c.navigatorContext.customerId}</i></span></span>}</span><ChevronRight size={16}/></button>
+    {archived&&<button className="cue-soft" disabled={restoring} aria-label={'取消归档：'+title} onClick={()=>void restore(c)}><ArchiveRestore size={16}/>取消归档</button>}
+   </div>;
+  }):!error&&<p className="hub-empty">{archived?'还没有已归档的会话。':'还没有会话，点击“新对话”开始交流。'}</p>}
+  {!loading&&!archived&&!query&&!rows.length&&objects.slice(0,4).map(o=><button key={o.id} className="hub-list-row" onClick={()=>onStart(o)}><span>{o.name}</span><ChevronRight size={16}/></button>)}
+ </div>;
 }
 const customerMenus=[['customer','客户',Building2],['lead','线索',Search],['opportunity','商机',Layers2],['activity','商务活动',CalendarDays]] as const;
 export function CustomerOperations({onList,onNavigator}:Any){return <div className="workspace-hub customer-operations"><NavigatorFloatingButton onClick={onNavigator}/><h1>客户空间</h1><p className="hub-subtitle">从客户关系到项目推进，查看你的业务记录。</p><div className="workspace-tools customer-operation-menu">{customerMenus.map(([type,label,Icon])=><button key={type} onClick={()=>onList(type)}><Icon size={23}/><span>{label}</span><ChevronRight size={16}/></button>)}</div></div>;}

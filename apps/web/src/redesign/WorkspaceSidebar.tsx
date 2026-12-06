@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {Activity, Archive, ArchiveRestore, X, BookOpen, ChevronDown, ChevronRight, Compass, LayoutGrid, ListTodo, MessageCircle, PanelLeft, Plus, ScanSearch, Settings, Shield, ShieldCheck, SlidersHorizontal} from 'lucide-react';
+import {Activity, Archive, X, BookOpen, ChevronDown, ChevronRight, Compass, LayoutGrid, ListTodo, MessageCircle, PanelLeft, Plus, ScanSearch, Settings, Shield, ShieldCheck, SlidersHorizontal} from 'lucide-react';
 import {CueAvatar} from './blocks';
 import {initials, useQuery} from './shared';
 import {TOOLS} from './ToolboxPage';
@@ -46,11 +46,9 @@ export function WorkspaceSidebar({api, user, page, chatId, historyVersion, onNav
   const [showAdmin, setShowAdmin] = useState(true);
   const [showHistory, setShowHistory] = useState(true);
   const convs = useQuery<Any[]>(() => api('/conversations'), [user.id, page, chatId, historyVersion]);
-  const [showArchived, setShowArchived] = useState(false);
   const [archiveNotice, setArchiveNotice] = useState<Any>(null);
   const [archiveError, setArchiveError] = useState('');
   const [archiveBusy, setArchiveBusy] = useState(false);
-  const archived = useQuery<Any[]>(() => showArchived ? api('/conversations?archived=true') : Promise.resolve([]), [user.id, showArchived]);
   const inChat = ['conversations', 'generalChat', 'chats', 'chat'].includes(page);
   const toolboxActive = page === 'toolbox' || tools.some(tool => tool.id === page);
   const adminActive = adminLinks.some(link => link.id === page);
@@ -72,11 +70,7 @@ export function WorkspaceSidebar({api, user, page, chatId, historyVersion, onNav
       convs.setData((items: Any[] | null) => archive
         ? (items || []).filter(item => item.id !== row.id)
         : [...(items || []).filter(item => item.id !== row.id), row].sort((a, b) => Date.parse(b.lastMessageAt || b.createdAt) - Date.parse(a.lastMessageAt || a.createdAt)));
-      archived.setData((items: Any[] | null) => archive
-        ? [row, ...(items || []).filter(item => item.id !== row.id)]
-        : (items || []).filter(item => item.id !== row.id));
       convs.reload();
-      archived.reload();
       onArchiveChange?.(row);
       setArchiveNotice(archive ? row : null);
     } catch (error) {
@@ -86,15 +80,15 @@ export function WorkspaceSidebar({api, user, page, chatId, historyVersion, onNav
     }
   }
 
-  function historyRow(conversation: Any, isArchived: boolean) {
+  function historyRow(conversation: Any) {
     const title = conversation.title || '新的对话';
-    const action = isArchived ? '取消归档' : '归档会话';
+    const action = '归档会话';
     return <div key={conversation.id} className={'sb-history-row' + (conversation.id === chatId ? ' on' : '')}>
       <button className="sb-history-open" onClick={() => onOpenChat(conversation)}>
         <span>{title}</span><time>{new Date(conversation.lastMessageAt || conversation.createdAt).toLocaleDateString('zh-CN', {month: 'numeric', day: 'numeric'})}</time>
       </button>
-      <button className="sb-history-archive" aria-label={action + '：' + title} title={action} disabled={archiveBusy} onClick={() => void changeArchive(conversation, !isArchived)}>
-        {isArchived ? <ArchiveRestore size={14}/> : <Archive size={14}/>}
+      <button className="sb-history-archive" aria-label={action + '：' + title} title={action} disabled={archiveBusy} onClick={() => void changeArchive(conversation, true)}>
+        <Archive size={14}/>
       </button>
     </div>;
   }
@@ -159,16 +153,9 @@ export function WorkspaceSidebar({api, user, page, chatId, historyVersion, onNav
             <div className="divider"><i/></div>
             <div className="grouplabel">旁聊</div>
             <div className="list">
-              {(convs.data || []).slice(0, 12).map((c: Any) => historyRow(c, false))}
+              {(convs.data || []).slice(0, 12).map(historyRow)}
               {!convs.data?.length && <p className="sb-history-state">{convs.error ? '无法读取聊天记录' : convs.loading ? '正在读取聊天记录…' : '还没有会话'}</p>}
             </div>
-            <button className="main sb-archive-toggle" aria-expanded={showArchived} onClick={() => setShowArchived(!showArchived)}>
-              <Archive size={14}/>归档{showArchived ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
-            </button>
-            {showArchived && <div className="list sb-archived-list">
-              {(archived.data || []).map((c: Any) => historyRow(c, true))}
-              {!archived.data?.length && <p className="sb-history-state">{archived.error ? '无法读取归档' : archived.loading ? '正在读取归档…' : '还没有归档会话'}</p>}
-            </div>}
           </>}
         </div>
         {extras}
@@ -181,7 +168,7 @@ export function WorkspaceSidebar({api, user, page, chatId, historyVersion, onNav
     {archiveError && <p role="alert" className="sb-archive-notice">{archiveError}<button aria-label="关闭提示" onClick={() => setArchiveError('')}><X size={15}/></button></p>}
     {archiveNotice && !archiveError && <div className="sb-archive-notice">
       <Archive size={18}/>
-      <div role="status"><strong>已归档「{archiveNotice.title || '新的对话'}」</strong><small>已从会话列表移入「归档」，可随时找回</small></div>
+      <div role="status"><strong>已归档「{archiveNotice.title || '新的对话'}」</strong><small>可在聊天记录中筛选「已归档」找回</small></div>
       <button disabled={archiveBusy} onClick={() => void changeArchive(archiveNotice, false)}>取消归档</button>
       <button aria-label="关闭提示" onClick={() => setArchiveNotice(null)}><X size={15}/></button>
     </div>}

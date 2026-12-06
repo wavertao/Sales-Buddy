@@ -3,7 +3,7 @@ import {Bell,ChevronRight} from 'lucide-react';
 import type {Any} from './types';
 import {relTime,useQuery} from './shared';
 import {type Ctx,useIsMobile} from './context';
-import {MobileHeader} from './chrome';
+import {MobileHeader,PcPageHeader} from './chrome';
 import {MobileInputBar} from './CrmPages';
 
 async function openCue(ctx: Ctx, cue: Any) {
@@ -24,7 +24,7 @@ export function NotifyPage({ctx}: {ctx: Ctx}) {
     {!cues.length && <p className="sb-empty">{home.loading ? '正在读取通知…' : '没有新的通知。'}</p>}
   </div>;
   if (!mobile) return <>
-    <div className="sb-pcheader"><div className="l"><h1>通知</h1><span className="desc">来自 CRM 与 AI 的提醒</span></div></div>
+    <PcPageHeader ctx={ctx} title="通知" description="来自 CRM 与 AI 的提醒"/>
     <div style={{padding: '0 20px 20px', maxWidth: 900}}>{list}</div>
   </>;
   return <div className="sb-mcontent no-nav">
@@ -77,7 +77,7 @@ export function SettingsPage({ctx}: {ctx: Ctx}) {
     </section>
   </>;
   if (!mobile) return <>
-    <div className="sb-pcheader"><div className="l"><h1>设置</h1><span className="desc">语言、助手偏好与通知</span></div></div>
+    <PcPageHeader ctx={ctx} title="设置" description="语言、助手偏好与通知"/>
     <div style={{padding: '0 20px 20px', maxWidth: 620, display: 'flex', flexDirection: 'column', gap: 16}}>{body}</div>
   </>;
   return <div className="sb-mcontent no-nav">

@@ -24,8 +24,18 @@ test('桌面旁聊可归档、撤销、刷新后从归档打开', async ({ page 
   await row.getByRole('button', { name: '归档会话：' + title }).click();
 
   await page.reload();
-  await sidebar.getByRole('button', { name: '归档', exact: true }).click();
-  await sidebar.getByRole('button', { name: title, exact: false }).filter({ hasText: title }).click();
+  await expect(sidebar.getByRole('button', { name: '归档', exact: true })).toHaveCount(0);
+  await page.goto('/conversations');
+  const filter = page.getByLabel('会话状态');
+  await filter.selectOption('archived');
+  await page.locator('.hub-list-row').filter({ hasText: title }).click();
   await expect(page).toHaveURL(current);
   await expect(page.locator('.general-message.user')).toContainText(title);
+
+  await page.goto('/conversations');
+  await filter.selectOption('archived');
+  await page.getByRole('button', { name: '取消归档：' + title }).click();
+  await expect(page.locator('.hub-list-row').filter({ hasText: title })).toHaveCount(0);
+  await filter.selectOption('active');
+  await expect(page.locator('.hub-list-row').filter({ hasText: title })).toBeVisible();
 });

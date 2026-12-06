@@ -28,24 +28,35 @@ export function RedesignApp({api, user, token, initialPage, onLegacy, onRecord, 
   const [menu, setMenu] = useState(false);
   const [toastText, setToastText] = useState('');
   const toastTimer = useRef<any>(null);
+  const desktopTrail = useRef<string[]>([]);
 
   function toast(t: string) {
     setToastText(t);
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToastText(''), 2200);
   }
+  function selectPage(target: string, remember = true) {
+    if (!mobile && remember && target !== page) desktopTrail.current.push(page);
+    if (['home', 'crm', 'goals', 'toolbox'].includes(target)) history.replaceState(null, '', '/' + target);
+    setPage(target);
+    setDrawer(false);
+    setMenu(false);
+  }
+
+  function goBack() {
+    selectPage(desktopTrail.current.pop() || (page === 'chat' ? 'chats' : 'home'), false);
+  }
+
   function openChat(id: string, title = '', q: Any = null) {
     setChatId(id || null);
     setChatTitle(title);
     setQuote(q);
-    setPage('chat');
-    setDrawer(false);
-    setMenu(false);
+    selectPage('chat');
   }
   function closeChat() { setChatId(null); setPage('chats'); }
 
   const ctx: Ctx = {
-    api, user, token, page, setPage: (p) => { if (['home', 'crm', 'goals', 'toolbox'].includes(p)) history.replaceState(null, '', '/'+p); setPage(p); setDrawer(false); setMenu(false); },
+    api, user, token, page, setPage: selectPage, goBack,
     crmTab, setCrmTab, goalTab, setGoalTab,
     openChat, openLegacy: onLegacy, openRecord: onRecord,
     openDrawer: () => setDrawer(true), openMenu: () => setMenu(!menu),
@@ -68,9 +79,9 @@ export function RedesignApp({api, user, token, initialPage, onLegacy, onRecord, 
     {drawer && <MobileDrawer ctx={ctx} nav={nav} sidebar={sidebar}/>}
     {menu && <>
       <div className="sb-overlay" onClick={() => setMenu(false)}/>
-      <div className="sb-menu">
+      <div className={mobile ? "sb-menu" : "sb-menu sb-desktop-menu"}>
         <button onClick={() => { setMenu(false); onLegacy('knowledge'); }}><Search size={15}/>搜索知识库</button>
-        <button onClick={() => { setMenu(false); setPage('settings'); }}><Settings size={15}/>设置</button>
+        <button onClick={() => { selectPage('settings'); }}><Settings size={15}/>设置</button>
         <button className="danger" onClick={() => { setMenu(false); onLegacy('logout'); }}><LogOut size={15}/>退出纵横</button>
       </div>
     </>}

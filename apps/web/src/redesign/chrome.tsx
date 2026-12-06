@@ -3,6 +3,35 @@ import {Bell,ChevronLeft,ChevronRight,LogOut,Menu,MoreHorizontal} from 'lucide-r
 import {CueAvatar} from './blocks';
 import type {Ctx} from './context';
 
+type PcSubpageHeaderProps = {
+  title: string;
+  description?: React.ReactNode;
+  actions?: React.ReactNode;
+  className?: string;
+  onBack: () => void;
+  onNotifications: () => void;
+  onMore: () => void;
+};
+
+export function PcSubpageHeader({title, description, actions, className, onBack, onNotifications, onMore}: PcSubpageHeaderProps) {
+  return <header className={['sb-pcheader', 'sb-pc-subheader', className].filter(Boolean).join(' ')}>
+    <div className="l">
+      <button type="button" className="sb-icon-btn" aria-label="返回" onClick={onBack}><ChevronLeft size={18}/></button>
+      <h1>{title}</h1>
+      {description && <span className="desc">{description}</span>}
+    </div>
+    <div className="r">
+      {actions}
+      <button type="button" className="sb-icon-btn" aria-label="通知" onClick={onNotifications}><Bell size={18}/></button>
+      <button type="button" className="sb-icon-btn" aria-label="更多" onClick={onMore}><MoreHorizontal size={18}/></button>
+    </div>
+  </header>;
+}
+
+export function PcPageHeader({ctx, ...props}: Omit<PcSubpageHeaderProps, 'onBack' | 'onNotifications' | 'onMore'> & {ctx: Ctx}) {
+  return <PcSubpageHeader {...props} onBack={ctx.goBack} onNotifications={() => ctx.setPage('notify')} onMore={ctx.openMenu}/>;
+}
+
 export function MobileStatusBar() {
   const [now, setNow] = useState(new Date());
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 30000); return () => clearInterval(t); }, []);

@@ -4,7 +4,7 @@ import type {Any} from './types';
 import {clock,todayKey,useQuery,weekdayCN} from './shared';
 import {TodoRow} from './blocks';
 import {type Ctx} from './context';
-import {MobileHeader} from './chrome';
+import {MobileHeader,PcPageHeader} from './chrome';
 import {MobileInputBar} from './CrmPages';
 
 const GROUP_COLOR: Record<string, string> = {overdue: 'var(--sb-danger)', today: 'var(--sb-primary)', week: 'var(--sb-text-2)', later: 'var(--sb-text-2)', completed: 'var(--sb-success)'};
@@ -84,10 +84,7 @@ export function PcGoals({ctx}: {ctx: Ctx}) {
   }
   const events: Any[] = schedule.data?.records || [];
   return <>
-    <div className="sb-pcheader">
-      <div className="l"><h1>待办</h1><span className="desc">今日到期、逾期与本周安排</span></div>
-      <div className="r"><button className="sb-icon-btn" aria-label="通知" onClick={() => ctx.setPage('notify')}><Sparkles size={18}/></button></div>
-    </div>
+    <PcPageHeader ctx={ctx} title="待办" description="今日到期、逾期与本周安排"/>
     <div className="sb-pc-tabs">
       <div className="sb-seg" role="tablist">
         {[['todos', '待办'], ['schedule', '日程']].map(([id, label]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => ctx.setGoalTab(id)}>{label}</button>)}

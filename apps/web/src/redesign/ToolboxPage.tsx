@@ -1,9 +1,9 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {BookOpen,Brain,ChevronLeft,ChevronRight,ClipboardList,Database,Ellipsis,FolderKanban,FolderOpen,Layers,MessagesSquare,Presentation,ScanSearch,Search,Sparkles} from 'lucide-react';
+import {BookOpen,Brain,ChevronRight,ClipboardList,Database,FolderKanban,FolderOpen,Layers,MessagesSquare,Presentation,ScanSearch,Search,Sparkles} from 'lucide-react';
 import {type Ctx} from './context';
 import {useIsMobile} from './context';
 import {ToolCard} from './blocks';
-import {MobileHeader} from './chrome';
+import {MobileHeader,PcPageHeader} from './chrome';
 import './toolbox.css';
 
 export const TOOLS = [
@@ -93,14 +93,7 @@ function PcToolbox({ctx, tools}: {ctx: Ctx; tools: Tool[]}) {
   }, []);
 
   return <>
-    <div className="sb-pcheader sb-toolbox-header">
-      <div className="l">
-        <button type="button" className="sb-icon-btn" aria-label="返回" onClick={() => ctx.setPage('home')}><ChevronLeft size={18}/></button>
-        <h1>工具箱</h1>
-        <span className="desc">销售工作所需的全部能力 · {tools.length} 个工具</span>
-      </div>
-      <button type="button" className="sb-icon-btn" aria-label="更多" onClick={ctx.openMenu}><Ellipsis size={18}/></button>
-    </div>
+    <PcPageHeader ctx={ctx} title="工具箱" description={`销售工作所需的全部能力 · ${tools.length} 个工具`} className="sb-toolbox-header"/>
     <div className="sb-toolbox-workspace">
       <div className="sb-toolbox-toolbar">
         <label className="sb-toolbox-search">

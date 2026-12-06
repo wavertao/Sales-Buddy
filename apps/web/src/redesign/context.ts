@@ -3,7 +3,7 @@ import type {Any} from './types';
 
 export type Ctx = {
   api: Any; user: Any; token: string;
-  page: string; setPage: (p: string) => void;
+  page: string; setPage: (p: string) => void; goBack: () => void;
   crmTab: string; setCrmTab: (t: string) => void;
   goalTab: string; setGoalTab: (t: string) => void;
   openChat: (id: string, title?: string, quote?: Any) => void;

@@ -1,10 +1,10 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {ArrowUp,ChevronRight,Copy,MessageCircle,Plus,Share2,Sparkles,ThumbsDown,ThumbsUp} from 'lucide-react';
+import {ArrowUp,ChevronRight,Copy,MessageCircle,Plus,Sparkles,ThumbsDown,ThumbsUp} from 'lucide-react';
 import type {Any} from './types';
 import {relTime,useQuery} from './shared';
 import {ChatBubble} from './blocks';
 import {useIsMobile,type Ctx} from './context';
-import {MobileHeader} from './chrome';
+import {MobileHeader,PcPageHeader} from './chrome';
 import {AnswerContent} from '../AnswerContent';
 
 function useChatSession(ctx: Ctx) {
@@ -126,10 +126,7 @@ export function ChatListPage({ctx}: {ctx: Ctx}) {
     {!rows.length && <p className="sb-empty">{convs.loading ? '正在读取会话…' : '还没有会话，点「新对话」开始。'}</p>}
   </div>;
   if (!mobile) return <>
-    <div className="sb-pcheader">
-      <div className="l"><h1>对话</h1><span className="desc">所有会话与旁聊</span></div>
-      <div className="r"><button className="sb-icon-btn" aria-label="新对话" onClick={() => void newChat()}><Plus size={18}/></button></div>
-    </div>
+    <PcPageHeader ctx={ctx} title="对话" description="所有会话与旁聊" actions={<button type="button" className="sb-icon-btn" aria-label="新对话" onClick={() => void newChat()}><Plus size={18}/></button>}/>
     <div style={{padding: '0 20px 20px', maxWidth: 900, display: 'flex', flexDirection: 'column', gap: 12}}>{search}{list}</div>
   </>;
   return <div className="sb-mcontent">
@@ -148,13 +145,8 @@ export function ChatPage({ctx}: {ctx: Ctx}) {
   const quote = ctx.quote?.title || ctx.quote?.name;
   if (!mobile) {
     return <div className="sb-chatmain">
-      <div className="sb-chatheader">
-        <span className="t">{s.title || '对话'}<ChevronRight size={16}/></span>
-        <span className="r">
-          <button className="sb-icon-btn" aria-label="分享"><Share2 size={17}/></button>
-          <button className="sb-icon-btn" aria-label="更多"><ThumbsUp size={17}/></button>
-        </span>
-      </div>
+      <PcPageHeader ctx={ctx} title={s.title || '对话'} className="sb-chatheader"
+        actions={<button type="button" className="sb-icon-btn" aria-label="查看历史对话" onClick={() => ctx.setPage('chats')}><MessageCircle size={18}/></button>}/>
       <div className="sb-chatscroll" ref={s.messageList}>
         <div className="sb-chatcol">
           {s.messages.map((m: Any) => m.role === 'user'
