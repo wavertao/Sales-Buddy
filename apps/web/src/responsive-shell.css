@@ -26,3 +26,7 @@
 .hub-history-row { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid #e6edf5; }
 .hub-history-row .hub-list-row { border-bottom: 0; min-width: 0; }
 .hub-history-row > .cue-soft { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+.app > main > .conversation-topbar { display: none; }
+.workspace-hub > .hub-subheader { padding-inline: 0; }
+.general-chat > .general-subheader { padding-inline: 0; flex: none; }

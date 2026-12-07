@@ -1,10 +1,11 @@
-import React,{useEffect,useState} from 'react';
-import {ArrowUp,Bell,ChevronRight,Plus,Mic} from 'lucide-react';
+import React,{useEffect,useRef,useState} from 'react';
+import {ArrowUp,Bell,CalendarDays,Check,ChevronRight,Circle,ListTodo,Plus,Mic,Sparkles} from 'lucide-react';
 import type {Any} from './types';
-import {clock,todayKey,useQuery} from './shared';
+import {clock,dueLabel,relTime,todayKey,useQuery} from './shared';
 import {CueAvatar,FeedCard,SummaryCard,TodoRow} from './blocks';
 import {useCueActions,type Ctx} from './context';
 import {MobileHomeHeader} from './chrome';
+import {HomeSchedule} from './CalendarPage';
 
 function useHomeWorkbench(ctx: Ctx) {
   const home = useQuery(() => ctx.api('/home-workbench'), [ctx.user.id]);
@@ -33,6 +34,8 @@ export function MobileHome({ctx}: {ctx: Ctx}) {
   const cues = home.data?.cues?.records || [];
   const acts = useCueActions(api, home.reload, (id, title, quote) => ctx.openChat(id, title || '小Cue · 今日重点', quote), ctx.toast);
   const total = home.data?.cues?.total ?? cues.length;
+  const tasks: Any[] = home.data?.tasks || [];
+  const schedule: Any[] = home.data?.schedule || [];
   return <div className="sb-mcontent">
     <MobileHomeHeader ctx={ctx}/>
     <SummaryCard briefing={home.data?.briefing} count={total} loading={!home.issue && (home.generating || (home.loading && !home.data))} onChat={() => void newConversation(ctx)}/>
@@ -44,7 +47,55 @@ export function MobileHome({ctx}: {ctx: Ctx}) {
         onDiscuss={(c: Any) => acts.discuss(c)}/>)}
       <FeedStatus home={home} count={cues.length}/>
     </div>
+    {!cues.length && (tasks.length > 0 || schedule.length > 0) && <div className="sb-feed">
+      {tasks.map((t: Any) => {
+        const done = t.status === 'completed';
+        return <article key={t.id} className={'sb-feed-card' + (done ? ' is-done' : '')}>
+          <div className="row">
+            <span className="ico"><ListTodo size={16}/></span>
+            <div className="col">
+              <h4>{t.name || t.title}</h4>
+              <p>{t.description || t.content || ''}</p>
+            </div>
+          </div>
+          <div className="act">
+            <div className="left"/>
+            <div className="right">
+              <button className={'done' + (done ? ' on' : '')} onClick={() => void toggleHomeTask(ctx, t, home.reload)} aria-pressed={done}>
+                {done ? <Check size={11}/> : <Circle size={11}/>}
+                {done ? '已完成' : '完成'}
+              </button>
+              <span className="time">{relTime(t.dueAt)}</span>
+            </div>
+          </div>
+        </article>;
+      })}
+      {schedule.map((e: Any) => <article key={e.id} className="sb-feed-card">
+        <div className="row">
+          <span className="ico"><CalendarDays size={16}/></span>
+          <div className="col">
+            <h4>{e.name}</h4>
+            <p>{e.description || e.content || e.customerName || ''}</p>
+          </div>
+        </div>
+        <div className="act">
+          <div className="left"/>
+          <div className="right"><span className="time">{clock(e.scheduledAt)}</span></div>
+        </div>
+      </article>)}
+    </div>}
   </div>;
+}
+
+async function toggleHomeTask(ctx: Ctx, task: Any, reload: () => void) {
+  const done = task.status === 'completed';
+  try {
+    await ctx.api('/my-tasks/' + encodeURIComponent(task.id) + '/status', {method: 'PATCH', body: {status: done ? 'pending' : 'completed'}});
+    reload();
+    ctx.toast(done ? '待办已恢复' : '待办已完成，已同步今日日报');
+  } catch (error: Any) {
+    ctx.toast(error.message || '操作失败，请重试');
+  }
 }
 
 async function newConversation(ctx: Ctx) {
@@ -83,32 +134,43 @@ function PcComposer({ctx}: {ctx: Ctx}) {
   </div>;
 }
 
-export function PcHome({ctx}: {ctx: Ctx}) {
+export function PcHome({ctx, scheduleDay, onScheduleDay, onOpenSchedule}: {
+  ctx: Ctx; scheduleDay: string; onScheduleDay: (day: string) => void; onOpenSchedule: (today: string, day: string) => void;
+}) {
   const {api} = ctx;
   const home = useHomeWorkbench(ctx);
-  const goals = useQuery(() => api('/my-goals/tasks?group=today'), [ctx.user.id]);
   const report = useQuery(() => api('/my-daily-report'), [ctx.user.id]);
-  const cues = home.data?.cues?.records || [];
-  const count = home.data?.cues?.total ?? cues.length;
-  const acts = useCueActions(api, home.reload, (id, title, quote) => ctx.openChat(id, title || '小Cue · 今日重点', quote), ctx.toast);
-  const todayTasks = (goals.data?.groups?.[0]?.records || []).slice(0, 5);
-  const events = home.data?.schedule || [];
-  const day = home.data?.day || todayKey();
-  const reportEntries = (report.data?.entries || []).filter((entry: Any) => entry.status === 'completed');
-  const [taskBusy, setTaskBusy] = useState(false);
+  const goals = useQuery(() => api('/my-goals/tasks?group=today'), [ctx.user.id]);
+  const taskBusy = useRef(false);
+  const todayTasks: Any[] = (goals.data?.groups || []).flatMap((group: Any) => group.records || []).slice(0, 5);
   async function completeTask(task: Any) {
-    if (taskBusy) return;
-    setTaskBusy(true);
+    if (taskBusy.current) return;
+    taskBusy.current = true;
     try {
       const result = await api('/my-tasks/' + task.id + '/status', {method: 'PATCH', body: {status: 'completed'}});
+      goals.setData((current: Any) => current && {...current, groups: current.groups.map((group: Any) => ({
+        ...group, records: group.records.filter((row: Any) => row.id !== task.id),
+      }))});
       goals.reload();
       report.reload();
       home.reload();
       ctx.toast(result.reportSync === 'pending' ? '待办已完成，日报同步待重试' : '待办已完成，已同步今日日报');
     } catch (error: Any) {
       ctx.toast(error.message || '操作失败，请重试');
-    } finally { setTaskBusy(false); }
+    } finally { taskBusy.current = false; }
   }
+  const cues = home.data?.cues?.records || [];
+  const count = home.data?.cues?.total ?? cues.length;
+  const acts = useCueActions(api, home.reload, (id, title, quote) => ctx.openChat(id, title || '小Cue · 今日重点', quote), ctx.toast);
+  const day = home.data?.day || todayKey();
+  const reportEntries = (report.data?.entries || []).filter((entry: Any) => entry.status === 'completed');
+  const customers = useQuery(() => api('/crm/customer?cursor=0'), [ctx.user.id]);
+  const opps = useQuery(() => api('/crm/opportunity?cursor=0'), [ctx.user.id]);
+  const customerTotal = customers.data?.total ?? (customers.data?.records || []).length;
+  const oppTotal = opps.data?.total ?? (opps.data?.records || []).length;
+  const daySchedule = home.data?.schedule || [];
+  const counts = goals.data?.counts || {};
+  const reportAt = clock(new Date().toISOString());
   return <>
     <div className="sb-pcheader">
       <div className="l">
@@ -140,65 +202,32 @@ export function PcHome({ctx}: {ctx: Ctx}) {
         <PcComposer ctx={ctx}/>
       </div>
       <div className="sb-col-side">
-        <section className="sb-sidecard">
+        <section className="sb-sidecard sb-home-todos" aria-label="今日待办">
           <div className="head">
             <h3>今日待办</h3>
-            <span style={{display: 'flex', alignItems: 'center', gap: 10}}>
-              <button className="sb-add" onClick={() => ctx.setPage('goals')}><Plus size={11}/>添加待办</button>
-              <button className="more" onClick={() => ctx.setPage('goals')}>全部待办 <ChevronRight size={12}/></button>
-            </span>
+            <button type="button" className="more" onClick={() => ctx.setPage('todos')}>查看更多 <ChevronRight size={12}/></button>
           </div>
-          {todayTasks.map((t: Any) => <TodoRow pc key={t.id} task={t} onToggle={completeTask}/>)}
-          {!todayTasks.length && <p className="sb-empty">{goals.error || (goals.loading ? '正在读取待办…' : '今天没有到期待办。')}</p>}
+          {todayTasks.map(task => <TodoRow pc compact key={task.id} task={task} onToggle={completeTask}/>)}
+          {!todayTasks.length && <p className="sb-empty" role="status">{goals.error || (goals.loading ? '正在读取待办…' : '今天没有到期待办。')}</p>}
         </section>
+        <HomeSchedule ctx={ctx} today={day} selected={scheduleDay || day} onSelect={onScheduleDay}
+          onOpen={() => onOpenSchedule(day, scheduleDay || day)}/>
         <section className="sb-sidecard">
           <div className="head">
-            <h3>日程</h3>
-            <div className="sb-viewseg">
-              {['今天', '日', '周', '月'].map((v, i) => <button key={v} className={i === 2 ? 'on' : ''}>{v}</button>)}
-            </div>
+            <h3 style={{display:'flex',alignItems:'center',gap:6}}><Sparkles size={14} color="var(--sb-ai)"/>日报概要 <small className="sb-report-tag">（AI 生成）</small></h3>
+            <button type="button" className="more" onClick={() => { ctx.setCrmTab('report'); ctx.setPage('crm'); }}>数据截止 {reportAt} · 完整日报 <ChevronRight size={12}/></button>
           </div>
-          <div style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, fontWeight: 600}}>
-            <span style={{display: 'flex', alignItems: 'center', gap: 6}}><ChevronRight size={14} style={{transform: 'rotate(180deg)'}}/>{day.slice(5)} 本周<ChevronRight size={14}/></span>
-            <button style={{color: 'var(--sb-primary)', fontSize: 11, fontWeight: 600}}>今天</button>
+          <ul className="sb-report-lines">
+            <li>今日完成待办 {reportEntries.length} 项{reportEntries.length ? '' : '，暂无记录'}</li>
+            <li>逾期待办 {counts.overdue || 0} 项，今天到期 {counts.today || 0} 项</li>
+            <li>今日日程 {daySchedule.length} 场，{customerTotal} 位客户最近有更新</li>
+          </ul>
+          <div className="sb-report-stats">
+            {[['客户', customerTotal], ['商机', oppTotal], ['活动', daySchedule.length], ['进展', reportEntries.length], ['任务', counts.today || 0]].map(([label, value]: Any) =>
+              <div key={label}><b>{report.data || home.data ? value : '—'}</b><span>{label}</span></div>)}
           </div>
-          <WeekStrip day={day} hasEvents={events.length > 0}/>
-          <div className="sb-agenda">
-            {events.map((e: Any, i: number) => <div key={e.id} className={'ev' + (i === 0 ? ' on' : '')}><time>{clock(e.scheduledAt)}</time><i/><span>{e.name}</span></div>)}
-            {!events.length && <p className="sb-empty">{home.error || (home.loading ? '正在读取日程…' : '今天没有安排。')}</p>}
-          </div>
-        </section>
-        <section className="sb-sidecard">
-          <div className="head">
-            <h3>今日日报</h3>
-            <button className="more" onClick={() => { ctx.setCrmTab('report'); ctx.setPage('crm'); }}>查看日报 <ChevronRight size={12}/></button>
-          </div>
-          <div style={{display: 'flex', gap: 8}}>
-            {[['已完成', reportEntries.length], ['更正', report.data?.corrections?.length || 0], ['洞察', report.data?.insights?.length || 0], ['待同步', report.data?.pending || 0]].map(([label, v]: Any) =>
-              <div key={label} style={{display: 'flex', flexDirection: 'column', gap: 2}}>
-                <b style={{fontSize: 20, fontWeight: 700}}>{report.data ? v : '—'}</b><span style={{fontSize: 10.5, color: 'var(--sb-text-2)'}}>{label}</span>
-              </div>)}
-          </div>
-          <p style={{margin: 0, fontSize: 11, color: 'var(--sb-text-2)'}}>
-            {report.error || (report.loading && !report.data ? '正在读取今日日报…' : reportEntries.length ? `今日有 ${reportEntries.length} 项完成记录已同步日报。` : '今日暂无完成的待办记录。')}
-          </p>
         </section>
       </div>
     </div>
   </>;
-}
-
-function WeekStrip({day, hasEvents}: {day: string; hasEvents: boolean}) {
-  const now = new Date(day + 'T12:00:00');
-  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
-  const todayIndex = (now.getDay() + 6) % 7;
-  return <div className="sb-week">
-    {[0, 1, 2, 3, 4, 5, 6].map(i => {
-      const d = new Date(monday.getTime() + i * 86400000);
-      return <div key={i} className={'d' + (i === todayIndex ? ' on' : '')}>
-        <b>{d.getDate()}</b>
-        <span className="dots">{i === todayIndex && hasEvents && <i/>}</span>
-      </div>;
-    })}
-  </div>;
 }

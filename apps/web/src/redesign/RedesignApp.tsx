@@ -4,10 +4,11 @@ import {adminLinks, WorkspaceSidebar, type WorkspaceSidebarActions} from './Work
 import type {Any} from './types';
 import {useQuery} from './shared';
 import {CueAvatar} from './blocks';
-import {MobileStatusBar} from './chrome';
+
 import {useIsMobile,type Ctx} from './context';
 import './redesign.css';
 import {MobileHome,PcHome} from './HomePages';
+import {CalendarPage} from './CalendarPage';
 import {MobileCrm,PcCrm} from './CrmPages';
 import {MobileGoals,PcGoals} from './GoalPages';
 import {ToolboxPage} from './ToolboxPage';
@@ -16,7 +17,7 @@ import {NotifyPage,SettingsPage} from './SidePages';
 
 export type {Ctx} from './context';
 
-export function RedesignApp({api, user, token, initialPage, onLegacy, onRecord, sidebar}: {initialPage: string; api: Any; user: Any; token: string; onLegacy: (p: string) => void; onRecord: (r: Any) => void; sidebar: WorkspaceSidebarActions}) {
+export function RedesignApp({api, user, token, initialPage, onBack, onLegacy, onRecord, sidebar}: {initialPage: string; onBack: () => void; api: Any; user: Any; token: string; onLegacy: (p: string) => void; onRecord: (r: Any) => void; sidebar: WorkspaceSidebarActions}) {
   const mobile = useIsMobile();
   const [page, setPage] = useState(initialPage);
   const [crmTab, setCrmTab] = useState('customer');
@@ -44,7 +45,9 @@ export function RedesignApp({api, user, token, initialPage, onLegacy, onRecord, 
   }
 
   function goBack() {
-    selectPage(desktopTrail.current.pop() || (page === 'chat' ? 'chats' : 'home'), false);
+    const previous = desktopTrail.current.pop();
+    if (previous || page === 'chat') selectPage(previous || 'chats', false);
+    else onBack();
   }
 
   function openChat(id: string, title = '', q: Any = null) {
@@ -90,11 +93,10 @@ export function RedesignApp({api, user, token, initialPage, onLegacy, onRecord, 
 }
 
 function MobileShell({ctx, nav, onNewChat}: {ctx: Ctx; nav: Any[]; onNewChat: () => void}) {
-  const active = ctx.page === 'chat' ? 'chats' : ctx.page;
-  const showNav = ['home', 'chats', 'chat', 'crm', 'goals', 'toolbox'].includes(ctx.page);
+  const active = ctx.page === 'chat' ? 'chats' : ['calendar', 'todos'].includes(ctx.page) ? 'home' : ctx.page;
+  const showNav = ['home', 'calendar', 'todos', 'chats', 'chat', 'crm', 'goals', 'toolbox'].includes(ctx.page);
   return <>
-    <MobileStatusBar/>
-    {ctx.page === 'home' && <MobileHome ctx={ctx}/>}
+    {['home', 'calendar', 'todos'].includes(ctx.page) && <MobileHome ctx={ctx}/>}
     {ctx.page === 'chats' && <ChatListPage ctx={ctx}/>}
     {ctx.page === 'chat' && <ChatPage ctx={ctx}/>}
     {ctx.page === 'crm' && <MobileCrm ctx={ctx}/>}
@@ -150,14 +152,25 @@ function MobileDrawer({ctx, nav, sidebar}: {ctx: Ctx; nav: Any[]; sidebar: Works
 }
 
 function PcShell({ctx, sidebar}: {ctx: Ctx; sidebar: WorkspaceSidebarActions}) {
+  const [scheduleDay, setScheduleDay] = useState('');
+  const [calendar, setCalendar] = useState({today: '', day: ''});
+  function openSchedule(today: string, day: string) {
+    setCalendar({today, day});
+    ctx.setPage('calendar');
+  }
   return <div className="sb-pc">
-    <WorkspaceSidebar api={ctx.api} user={ctx.user} page={ctx.page} {...sidebar}/>
+    <WorkspaceSidebar api={ctx.api} user={ctx.user} page={['calendar', 'todos'].includes(ctx.page) ? 'home' : ctx.page} {...sidebar} onNavigate={page => {
+      if (['calendar', 'todos'].includes(ctx.page) && page === 'home') ctx.goBack();
+      else sidebar.onNavigate(page);
+    }}/>
     <div className="sb-main">
-      {ctx.page === 'home' && <PcHome ctx={ctx}/>}
+      {ctx.page === 'home' && <PcHome ctx={ctx} scheduleDay={scheduleDay} onScheduleDay={setScheduleDay} onOpenSchedule={openSchedule}/>}
+      {ctx.page === 'calendar' && <CalendarPage ctx={ctx} today={calendar.today} initialDay={calendar.day}/>}
       {ctx.page === 'chat' && <ChatPage ctx={ctx}/>}
       {ctx.page === 'chats' && <ChatListPage ctx={ctx}/>}
       {ctx.page === 'crm' && <PcCrm ctx={ctx} onNewChat={sidebar.onNewChat}/>}
       {ctx.page === 'goals' && <PcGoals ctx={ctx}/>}
+      {ctx.page === 'todos' && <PcGoals ctx={ctx} fromHome/>}
       {ctx.page === 'toolbox' && <ToolboxPage ctx={ctx}/>}
       {ctx.page === 'notify' && <NotifyPage ctx={ctx}/>}
       {ctx.page === 'settings' && <SettingsPage ctx={ctx}/>}

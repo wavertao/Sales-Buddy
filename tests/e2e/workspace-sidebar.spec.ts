@@ -76,3 +76,33 @@ test('销售账号保留业务入口且无法直接访问管理设置', async ({
   await expect(assistant.getByRole('button', { name: '收起小Cue' })).toBeFocused();
   await expect(question).toHaveValue('整理商机进展');
 });
+
+test('C17 桌面子页页头统一，通知能返回上一页', async ({ page }) => {
+  await page.goto('/home');
+  await page.getByRole('button', { name: /张小小/ }).click();
+  const header = page.locator('.sb-pc-subheader');
+  const sidebar = page.getByRole('complementary', { name: '侧边栏' });
+  await expect(header).toHaveCount(0);
+
+  for (const label of ['客户经营', '待办', '工具箱']) {
+    await sidebar.getByRole('button', { name: label, exact: true }).click();
+    for (const action of ['返回', '通知', '更多']) {
+      await expect(header.getByRole('button', { name: action, exact: true })).toBeVisible();
+    }
+  }
+
+  await header.getByRole('button', { name: '通知', exact: true }).click();
+  await expect(header.getByRole('heading', { name: '通知' })).toBeVisible();
+  await header.getByRole('button', { name: '返回', exact: true }).click();
+  await expect(header.getByRole('heading', { name: '工具箱' })).toBeVisible();
+
+  await sidebar.getByRole('button', { name: '新建普通对话' }).click();
+  await expect(page.getByLabel('普通对话输入')).toBeVisible();
+  const chatUrl = page.url();
+  await header.getByRole('button', { name: '通知', exact: true }).click();
+  await expect(header.getByRole('heading', { name: '通知' })).toBeVisible();
+  await header.getByRole('button', { name: '返回', exact: true }).click();
+  await expect(page).toHaveURL(chatUrl);
+  await header.getByRole('button', { name: '更多', exact: true }).click();
+  await expect(page.getByRole('button', { name: '搜索知识库', exact: true })).toBeVisible();
+});

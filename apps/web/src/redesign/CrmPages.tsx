@@ -1,3 +1,4 @@
+import {VoiceComposer} from './VoiceInput';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowRight,ArrowUp,Building2,Calendar,CalendarDays,Check,ChevronRight,ChevronsLeft,ChevronsRight,Ellipsis,Globe,List,MapPin,Mic,Plus,Search,Sparkles,SquarePen,Users,UsersRound,Zap,MessageSquare} from 'lucide-react';
 import type {Any} from './types';
@@ -206,12 +207,7 @@ export function MobileCrm({ctx}: {ctx: Ctx}) {
 }
 
 export function MobileInputBar({placeholder = '说一句，或问点什么…', onSend, noNav}: {placeholder?: string; onSend: (t: string) => void; noNav?: boolean}) {
-  const [text, setText] = useState('');
-  return <form className={'sb-minput' + (noNav ? ' no-nav' : '')} onSubmit={e => { e.preventDefault(); if (!text.trim()) return; onSend(text.trim()); setText(''); }}>
-    <button type="button" aria-label="更多"><Plus size={18}/></button>
-    <input aria-label="输入内容" placeholder={placeholder} value={text} onChange={e => setText(e.target.value)}/>
-    {text.trim() ? <button className="send" type="submit" aria-label="发送"><ArrowRight size={16}/></button> : <button type="button" aria-label="语音输入"><MicIcon/></button>}
-  </form>;
+  return <div className={'sb-minput-host' + (noNav ? ' no-nav' : '')}><VoiceComposer placeholder={placeholder} onSend={onSend}/></div>;
 }
 
 function MicIcon() {

@@ -29,6 +29,7 @@ import {AnswerContent} from './AnswerContent';
 import {ApiSettings} from './ApiSettings';
 import {RedesignApp} from './redesign/RedesignApp';
 import {WorkspaceSidebar} from './redesign/WorkspaceSidebar';
+import {PcWorkspaceMenu} from './redesign/chrome';
 import {recordToolUsage} from './redesign/ToolboxPage';
 import {useIsMobile} from './redesign/context';
 type Any=any;
@@ -37,9 +38,9 @@ async function api(path:string,options:Any={}){const r=await fetch('/api'+path,{
 const typeNames:Any={external_web:'外部网页',customer:'客户',lead:'线索',opportunity:'商机',organization:'组织架构',contact:'联系人',lead_progress:'线索进展',opportunity_progress:'商机进展',activity:'商务活动',task:'待办',news:'客户资讯',meeting:'会议记录',evidence:'证据资料',project_contact:'项目联系人',knowledge:'知识',memory:'记忆'};
 const workspacePages = [
  'home','crm','goals','toolbox','spaces','conversations','meetings','materials','advisor','crmData',
- 'knowledge','stages','memory','logs','p9','tender','preferences','navigatorKnowledge','settings','runs','scenarios','evaluations',
+ 'knowledge','stages','memory','logs','p9','tender','preferences','notify','navigatorKnowledge','settings','runs','scenarios','evaluations',
 ];
-const redesignPages = ['home','crm','goals','toolbox','preferences'];
+const redesignPages = ['home','crm','goals','toolbox','preferences','notify'];
 const adminPages = ['navigatorKnowledge','settings','runs','scenarios','evaluations'];
 function pageAt(path:string){
  const slug=path.replace(/^\/+|\/+$/g,'');
@@ -50,6 +51,7 @@ function pageAt(path:string){
 }
 function App(){
  const mobile=useIsMobile(820);
+ const [showConversationMenu,setShowConversationMenu]=useState(false);
  const [user,setUser]=useState<Any>(null),[users,setUsers]=useState<Any[]>([]),[health,setHealth]=useState<Any>({model:{configured:false}}),[page,setPage]=useState(()=>pageAt(location.pathname));
  const navigationTrail=useRef<Any[]>([]),navigationCurrent=useRef<Any>(null),restoringNavigation=useRef(false);const [navigationVersion,setNavigationVersion]=useState(0);
  function rememberNavigation(){if(restoringNavigation.current)return;const current=navigationCurrent.current;if(!current)return;const path=location.pathname;const entry=redesignPages.includes(current.page)?{...current,page:pageAt(path),path}:current;const last=navigationTrail.current.at(-1);if(last?.path!==entry.path){navigationTrail.current.push(entry);if(navigationTrail.current.length>40)navigationTrail.current.shift();setNavigationVersion(v=>v+1);}}
@@ -112,6 +114,11 @@ function App(){
  const filteredSources=(sources||[]).filter(s=>(sourceFilter==='all'||s.entityType===sourceFilter)&&JSON.stringify(s).toLowerCase().includes(sourceQ.toLowerCase()));
  const portraitScope=scope?.objectType!=='customer'?scope:currentAnswer?.projectInterview?.targetScope;
  if(!user)return <div className="login"><div className="login-card"><div className="brand big"><span className="logo"><Sparkles/></span>Sales Buddy</div><h1>让每次沟通，都接得上。</h1><p>海外储能赢单领航员 · 本地能力验证系统</p><div className="notice">虚构CRM数据 · 真实MCP链路 · 在线模型可配置</div>{users.map(u=><button className="login-user" key={u.id} onClick={()=>guard(()=>login(u.id))}><span className="avatar">{u.name[0]}</span><span><b>{u.name}</b><small>{u.role==='admin'?'记忆、知识、日志与场景管理':u.role==='manager'?'销售经理 · 团队A':'销售 · '+u.teamId}</small></span><ArrowUpRight size={18}/></button>)}</div></div>;
+ const conversationHeader={
+   onBack:()=>guard(mobileBack),
+   onNotifications:()=>guard(()=>switchPage('notify')),
+   onMore:()=>setShowConversationMenu(true),
+ };
  const sidebarActions={
    onNavigate:(target:string)=>guard(()=>switchPage(target)),
    onNewChat:()=>guard(newGeneral),
@@ -138,13 +145,14 @@ function App(){
 <div className="sidebar-bottom"><div className="notice mini">本地 Mock · {health.seedVersion}</div><label className="identity"><span className="avatar">{user.name[0]}</span><select aria-label="切换Mock用户" value={user.id} onChange={e=>guard(()=>login(e.target.value))}>{users.map(u=><option key={u.id} value={u.id}>{u.name} · {u.role}</option>)}</select></label></div>
    </div>,
  };
- if(redesignPages.includes(page))return <RedesignApp key={user.id+':'+page} sidebar={sidebarActions} initialPage={page==='preferences'?'settings':page} api={api} user={user} token={token} onRecord={(r:Any)=>setDetail(r)} onLegacy={(target:string)=>{if(target==='logout'){localStorage.removeItem('sb-token');token='';location.reload();return;}guard(()=>switchPage(target));}}/>;
+ if(redesignPages.includes(page))return <RedesignApp key={user.id+':'+page} sidebar={sidebarActions} initialPage={page==='preferences'?'settings':page} onBack={()=>guard(mobileBack)} api={api} user={user} token={token} onRecord={(r:Any)=>setDetail(r)} onLegacy={(target:string)=>{if(target==='logout'){localStorage.removeItem('sb-token');token='';location.reload();return;}guard(()=>switchPage(target));}}/>;
  return <div className="app">
+ {!mobile&&showConversationMenu&&<PcWorkspaceMenu onClose={()=>setShowConversationMenu(false)} onKnowledge={()=>guard(()=>switchPage('knowledge'))} onSettings={()=>guard(()=>switchPage('preferences'))} onLogout={()=>{localStorage.removeItem('sb-token');token='';location.reload();}}/>}
  {!mobile&&<WorkspaceSidebar key={user.id} api={api} user={user} page={page} historyVersion={historyVersion} chatId={page==='chat'?conv?.id:page==='generalChat'?generalId:undefined} {...sidebarActions}/>}
- <main className={page==='p9'?'p9-workspace-main':page==='spaces'?'space-main':page==='generalChat'?'general-main':page==='chat'?'chat-main':['home','goals'].includes(page)?'home-main':''}><div className="mobile-page-toolbar" data-navigation-version={navigationVersion}><button aria-label="返回上一页面" disabled={page==='home'&&!navigationTrail.current.length} onClick={()=>guard(mobileBack)}><ArrowLeft size={20}/><span>返回</span></button>{page==='chat'&&<button className="conversation-history-bubble" aria-label="查看历史对话" title="查看历史对话" onClick={()=>guard(()=>switchPage('conversations'))}><MessageSquare size={22}/></button>}</div><header className="topbar"><div className="breadcrumb">工作空间 <ChevronRight size={14}/><b>{({generalChat:'对话',home:'小Cue',goals:'目标',conversations:'对话',toolbox:'工具箱',meetings:'关键会晤赋能',materials:'个人素材库',advisor:'赢单领航员',objectOverview:scope?.objectType==='customer'?'赢单领航员 · 客户概览':'赢单领航员 · 项目概览',navigatorKnowledge:'赢单领航员知识库',chat:scope?.objectType==='customer'?'客户经营对话':'赢单领航员 · 项目对话',crm:'客户空间',crmData:'CRM数据回查',crmList:'客户经营 · 数据列表',knowledge:'储能知识库',logs:'我的对话日志',settings:'管理员设置',memory:'记忆管理',runs:'执行与MCP日志',stages:'阶段作战手册',scenarios:'场景控制台',evaluations:'验收用例',p9:'投标全流程',tender:'标书解析规则',spaces:'项目空间'} as Any)[page]}</b></div><div className="top-actions">{page==='chat'&&scope?.objectType==='customer'&&portraitScope&&<button className="soft compact" onClick={()=>setPortraitOpen(true)}>项目画像</button>}<span className="pill green">在线模型</span><span className={'dot '+(health.model?.configured?'online':'')}/><small>{health.model?.configured?'模型已配置':'模型未配置'}</small></div></header>
+ <main className={page==='p9'?'p9-workspace-main':page==='spaces'?'space-main':page==='generalChat'?'general-main':page==='chat'?'chat-main':['home','goals'].includes(page)?'home-main':''}><div className="mobile-page-toolbar" data-navigation-version={navigationVersion}><button aria-label="返回上一页面" disabled={page==='home'&&!navigationTrail.current.length} onClick={()=>guard(mobileBack)}><ArrowLeft size={20}/><span>返回</span></button>{page==='chat'&&<button className="conversation-history-bubble" aria-label="查看历史对话" title="查看历史对话" onClick={()=>guard(()=>switchPage('conversations'))}><MessageSquare size={22}/></button>}</div><header className={page==='conversations'||page==='generalChat'?'topbar conversation-topbar':'topbar'}><div className="breadcrumb">工作空间 <ChevronRight size={14}/><b>{({generalChat:'对话',home:'小Cue',goals:'目标',conversations:'对话',toolbox:'工具箱',meetings:'关键会晤赋能',materials:'个人素材库',advisor:'赢单领航员',objectOverview:scope?.objectType==='customer'?'赢单领航员 · 客户概览':'赢单领航员 · 项目概览',navigatorKnowledge:'赢单领航员知识库',chat:scope?.objectType==='customer'?'客户经营对话':'赢单领航员 · 项目对话',crm:'客户空间',crmData:'CRM数据回查',crmList:'客户经营 · 数据列表',knowledge:'储能知识库',logs:'我的对话日志',settings:'管理员设置',memory:'记忆管理',runs:'执行与MCP日志',stages:'阶段作战手册',scenarios:'场景控制台',evaluations:'验收用例',p9:'投标全流程',tender:'标书解析规则',spaces:'项目空间'} as Any)[page]}</b></div><div className="top-actions">{page==='chat'&&scope?.objectType==='customer'&&portraitScope&&<button className="soft compact" onClick={()=>setPortraitOpen(true)}>项目画像</button>}<span className="pill green">在线模型</span><span className={'dot '+(health.model?.configured?'online':'')}/><small>{health.model?.configured?'模型已配置':'模型未配置'}</small></div></header>
  {error&&<div className="errorbar"><AlertCircle size={16}/>{error}<button onClick={()=>setError('')}><X size={16}/></button></div>}{toast&&<div role="status" className="toast"><CheckCircle2 size={17}/>{toast}</div>}
- {page==='conversations'&&<ConversationHub api={api} onNew={()=>guard(newGeneral)} onStart={(o:Any)=>o.type==='opportunity'?guard(()=>openNavigator(o.id)):setDetail(o)} onOpen={(c:Any)=>c.scope?guard(async()=>{await openObject(await api('/records/'+c.scope.objectId));await openConversation(c,c.scope);}):openGeneral(c)}/>}
- {page==='generalChat'&&<GeneralConversation key={user.id+generalId} id={generalId} api={api} token={token} onHistoryChange={refreshConversationHistory} onNew={newGeneral} onBack={()=>guard(()=>switchPage('conversations'))} onNavigator={(id:string)=>guard(()=>openNavigator(id))}/>}
+ {page==='conversations'&&<ConversationHub api={api} historyVersion={historyVersion} onArchiveChange={sidebarActions.onArchiveChange} {...conversationHeader} onNew={()=>guard(newGeneral)} onStart={(o:Any)=>o.type==='opportunity'?guard(()=>openNavigator(o.id)):setDetail(o)} onOpen={sidebarActions.onOpenChat}/>}
+ {page==='generalChat'&&<GeneralConversation key={user.id+generalId} id={generalId} api={api} token={token} onHistoryChange={refreshConversationHistory} onNew={newGeneral} onBack={()=>guard(()=>switchPage('conversations'))} onPageBack={conversationHeader.onBack} onNotifications={conversationHeader.onNotifications} onMore={conversationHeader.onMore} onNavigator={(id:string)=>guard(()=>openNavigator(id))}/>}
  {page==='toolbox'&&<WorkspaceTools onNavigate={(id:string)=>guard(()=>switchPage(id))}/>}
  {page==='tender'&&<ChecklistPage api={api}/>}
  {page==='spaces'&&<ProjectSpaces key={user.id} api={api} user={user} launch={spaceLaunch}/>}
