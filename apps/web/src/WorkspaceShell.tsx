@@ -2,12 +2,15 @@ import {stages} from '../../../packages/contracts';
 import React,{useEffect,useState} from 'react';
 import {ArchiveRestore,FolderKanban,Blocks,ClipboardList,ScanSearch,BookOpen,Brain,Building2,CalendarDays,ChevronRight,FolderOpen,Layers2,ListTodo,MessagesSquare,Presentation,Search,Sparkles,Users} from 'lucide-react';
 import cueImage from '../../../designs/assets/xiao-cue/xiao-cue-v1.png';
+import {PcSubpageHeader} from './redesign/chrome';
+import {useIsMobile} from './redesign/context';
 type Any=any;
 export function WorkspaceNavigation({page,onNavigate,mobile=false}:Any){
  const active=page==='spaces'?'spaces':['crmList','crmData','crm'].includes(page)?'crm':page==='home'?'home':'toolbox';
  return <nav className={mobile?'mobile-bottom-nav':'workspace-primary-nav'} aria-label={mobile?'移动端主导航':'主导航'}>{[['home','小Cue',null],['spaces','项目空间',FolderKanban],['crm','客户空间',Building2],['toolbox','工具箱',Blocks]].map(([id,label,Icon]:Any)=><button key={id} aria-current={active===id?'page':undefined} className={active===id?'selected':''} onClick={()=>onNavigate(id)}>{Icon?<Icon size={mobile?21:19}/>:<img src={cueImage} alt=""/>}<span>{label}</span></button>)}</nav>;
 }
-export function ConversationHub({api,onOpen,onStart,onNew,historyVersion,onArchiveChange}:Any){
+export function ConversationHub({api,onOpen,onStart,onNew,historyVersion,onArchiveChange,onBack,onNotifications,onMore}:Any){
+ const mobile=useIsMobile();
  const [rows,setRows]=useState<Any[]>([]),[objects,setObjects]=useState<Any[]>([]),[query,setQuery]=useState(''),[error,setError]=useState('');
  const [archived,setArchived]=useState(false),[loading,setLoading]=useState(true),[restoring,setRestoring]=useState(false);
  useEffect(()=>{
@@ -33,7 +36,10 @@ export function ConversationHub({api,onOpen,onStart,onNew,historyVersion,onArchi
  }
 
  return <div className="workspace-hub">
-  <div className="cue-page-heading"><h1>对话</h1><button className="cue-soft" onClick={onNew}>新对话</button></div>
+  {mobile
+    ? <div className="cue-page-heading"><h1>对话</h1><button className="cue-soft" onClick={onNew}>新对话</button></div>
+    : <PcSubpageHeader title="对话" className="hub-subheader" onBack={onBack} onNotifications={onNotifications} onMore={onMore}
+        actions={<button className="cue-soft" onClick={onNew}>新对话</button>}/>}
   <p className="hub-subtitle">普通对话自由交流，赢单领航员聚焦具体商机。</p>
   {error&&<p role="alert">{error}</p>}
   <label className="hub-search"><Search size={18}/><input aria-label="搜索对话关联项目" placeholder="搜索客户、线索或商机" value={query} onChange={e=>setQuery(e.target.value)}/></label>

@@ -5,7 +5,7 @@ import {startGeneralRun,visibleNavigatorLinks} from './general-conversation.ts';
 import {knowledgePillars,strategyTopics,strategyResearchSources} from './strategic-knowledge.ts';
 import {initNavigatorKnowledge} from './navigator-knowledge.ts';
 import {navigatorRoutes} from './navigator-routes.ts';
-import {workbenchRoutes} from './workbench-routes.ts';
+import {workbenchRoutes} from './workbench-routes.ts';import {polishRoutes} from './polish-routes.ts';
 import {startWorkbenchWorker} from './home-workbench.ts';
 import {deploymentAccess} from './deployment-access.ts';
 import {portraitList,getPortrait,readPortrait,changePortrait,portraitVersions} from './project-portrait.ts';
@@ -64,7 +64,7 @@ app.post('/mcp',async(req,res)=>{
 app.get('/mcp',(_,res)=>res.status(405).json({error:'Use MCP POST transport'}));
 app.use('/api',meetingRoutes);
 app.use('/api',navigatorRoutes);app.use('/api',profileRoutes);let profileRetryBusy=false;setInterval(async()=>{if(profileRetryBusy)return;profileRetryBusy=true;try{retryStructuredProjections();await retryProfileCaptureJobs();}finally{profileRetryBusy=false;}},30000).unref();
-app.use('/api',workbenchRoutes);
+app.use('/api',workbenchRoutes);app.use('/api',polishRoutes);
 app.use('/api',p9Routes);
 app.use('/api',tenderRoutes);
 app.use('/api',projectSpaceRoutes);

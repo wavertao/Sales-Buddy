@@ -90,18 +90,18 @@ export function CustomerRow({record, onClick}: Any) {
   </button>;
 }
 
-export function TodoRow({task, onToggle, pc = false}: Any) {
+export function TodoRow({task, onToggle, pc = false, compact = false}: Any) {
   const done = task.status === 'completed';
   const prio = task.priority || 'P3';
   return <button className={'sb-taskrow' + (done ? ' done' : '')} onClick={() => onToggle(task)} aria-pressed={done} style={pc ? undefined : {padding: 12, borderRadius: 12, background: 'var(--sb-card)', alignItems: 'flex-start'}}>
     <span className="box" style={pc ? undefined : {width: 18, height: 18, borderRadius: 5, marginTop: 1}}>{done && <Check size={12}/>}</span>
     <span className="t" style={pc ? undefined : {gap: 6}}>
       <span style={{display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap'}}>
-        <b>{task.name}</b>
+        <b>{task.name || task.title}</b>
         <span className={'sb-pill ' + (prio === 'P0' ? 'danger' : prio === 'P1' ? 'primary' : '')} style={{padding: '2px 7px', fontSize: 9}}>{prio}</span>
       </span>
-      <p style={{margin: 0, fontSize: pc ? undefined : 11, color: 'var(--sb-text-2)', lineHeight: 1.4}}>{task.description || task.content || '暂无描述'}</p>
-      <small className={prio === 'P0' && pc ? 'p0' : ''} style={{fontSize: pc ? undefined : 10}}>预计完成日期：{dueLabel(task.dueAt)}，发起人：{task.creatorName || '我'}</small>
+      {!compact && <p style={{margin: 0, fontSize: pc ? undefined : 11, color: 'var(--sb-text-2)', lineHeight: 1.4}}>{task.description || task.content || '暂无描述'}</p>}
+      <small className={prio === 'P0' && pc ? 'p0' : ''} style={{fontSize: pc ? undefined : 10}}>{compact ? '截止 ' : '预计完成日期：'}{dueLabel(task.dueAt)}{!compact && `，发起人：${task.creatorName || '我'}`}</small>
     </span>
   </button>;
 }

@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {Bell,ChevronLeft,ChevronRight,LogOut,Menu,MoreHorizontal} from 'lucide-react';
+import {Bell,ChevronLeft,ChevronRight,LogOut,Menu,MoreHorizontal,Search,Settings} from 'lucide-react';
 import {CueAvatar} from './blocks';
 import type {Ctx} from './context';
 
@@ -30,6 +30,27 @@ export function PcSubpageHeader({title, description, actions, className, onBack,
 
 export function PcPageHeader({ctx, ...props}: Omit<PcSubpageHeaderProps, 'onBack' | 'onNotifications' | 'onMore'> & {ctx: Ctx}) {
   return <PcSubpageHeader {...props} onBack={ctx.goBack} onNotifications={() => ctx.setPage('notify')} onMore={ctx.openMenu}/>;
+}
+
+export function PcWorkspaceMenu({onClose, onKnowledge, onSettings, onLogout}: {
+  onClose: () => void;
+  onKnowledge: () => void;
+  onSettings: () => void;
+  onLogout: () => void;
+}) {
+  useEffect(() => {
+    const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', dismiss);
+    return () => window.removeEventListener('keydown', dismiss);
+  }, [onClose]);
+  return <>
+    <div className="sb-overlay" onClick={onClose}/>
+    <div className="sb-menu sb-desktop-menu" role="group" aria-label="更多操作">
+      <button onClick={() => { onClose(); onKnowledge(); }}><Search size={15}/>搜索知识库</button>
+      <button onClick={() => { onClose(); onSettings(); }}><Settings size={15}/>设置</button>
+      <button className="danger" onClick={() => { onClose(); onLogout(); }}><LogOut size={15}/>退出纵横</button>
+    </div>
+  </>;
 }
 
 export function MobileStatusBar() {
