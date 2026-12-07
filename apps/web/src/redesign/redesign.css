@@ -701,3 +701,5 @@
 .sb-longbox { bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
 .sb-longbox .text, .sb-longbox .text:focus { border: 0; outline: none; box-shadow: none; background: transparent; resize: none; -webkit-appearance: none; appearance: none; }
 
+
+.sb-longbox .polish.done { background: var(--sb-primary-light); color: var(--sb-primary); }

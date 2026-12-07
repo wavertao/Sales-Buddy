@@ -232,6 +232,7 @@ export function VoiceComposer({onSend, placeholder = '说一句，或问点什�
     voice.consume();
     if (!raw) return;
     setPending({raw, minutes: seconds});
+    setPolishedSource('');
     setText(prev => {
       const base = prev.trimEnd();
       if (!base) return raw;
@@ -249,6 +250,7 @@ export function VoiceComposer({onSend, placeholder = '说一句，或问点什�
     if (pending) setPending(null);
     onSend(content);
     setText('');
+    setPolishedSource('');
     setExpanded(false);
   }
 
@@ -267,7 +269,7 @@ export function VoiceComposer({onSend, placeholder = '说一句，或问点什�
       const result = await polishText(source);
       setText(result.text);
       setPolishedSource(result.text);
-      if (result.source === 'local') setPolishNote('模型未配置，已使用本地规则润色' + (result.error ? '：' + result.error : ''));
+      setPolishNote(result.source === 'model' ? '已用模型润色，可再次润色或继续编辑' : '模型润色失败，已使用本地规则（' + (result.error || '') + '），可重试');
     } finally { setPolishing(false); }
   }
   useEffect(() => { if (text.length >= LONG_TEXT_THRESHOLD) setExpanded(true); }, [text.length]);
@@ -292,8 +294,10 @@ export function VoiceComposer({onSend, placeholder = '说一句，或问点什�
         onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }}/>
       <div className="tools">
         <button type="button" className="plus" aria-label="更多"><Plus size={18}/></button>
-        <button type="button" className={'polish' + (polishing ? ' busy' : '') + (polished ? ' done' : '')} disabled={polishing} onClick={() => void runPolish()}>
-          {polishing ? <LoaderCircle size={12} className="spin"/> : <Sparkles size={12}/>}{polishing ? '润色中…' : polished ? '已润色' : '润色'}
+        <button type="button" className={'polish' + (polishing ? ' busy' : '') + (polished ? ' done' : '')}
+          disabled={polishing || !hasText} onClick={() => void runPolish()}
+          title={polished ? '再润色一次' : '润色当前文本'} aria-label={polished ? '再润色一次' : '润色'}>
+          {polishing ? <LoaderCircle size={12} className="spin"/> : <Sparkles size={12}/>}{polishing ? '润色中…' : polished ? '再润色' : '润色'}
         </button>
         <span className="spacer"/>
         <button type="button" className="mic" aria-label="继续录音" title="按住继续说话，识别结果会追加到末尾"
