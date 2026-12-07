@@ -8,7 +8,7 @@
 
 ## 仓库与协作
 
-GitHub：[YunhaoPeter/Sales-Buddy](https://github.com/YunhaoPeter/Sales-Buddy)。`main` 为稳定基线，`develop` 为集成分支，后续每次迭代从 `develop` 新建 `codex/<任务名>` 分支，通过PR集成。详见[分支管理与发布流程](docs/分支管理与发布流程.md)及[助手协作约定](AGENTS.md)。
+GitHub：[wavertao/Sales-Buddy](https://github.com/wavertao/Sales-Buddy)。`main` 为稳定基线，`develop` 为集成分支，后续每次迭代从 `develop` 新建 `codex/<任务名>` 分支，通过PR集成。详见[分支管理与发布流程](docs/分支管理与发布流程.md)及[助手协作约定](AGENTS.md)。
 
 原始Pencil及HTML设计参考位于[designs/](designs/)，完整建设方案和模块规划位于[docs/](docs/)，预制PPT位于[assets/presentations/library/](assets/presentations/library/)。运行数据库、API密钥、用户上传、对话记忆和自动生成报告不上传。
 
