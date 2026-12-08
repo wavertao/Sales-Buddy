@@ -253,7 +253,7 @@ export class PublishTrialConflict extends Error {
 export function makeSource(api: Api) {
   let mode: 'live' | 'preview' = 'live';
   let raw: Any = null;
-  /** 后端是否已升级到角色字典（同批上线的还有导入方式、适用项目类型、去重归属） */
+  /** 后端是否已升级到角色字典（同批上线的还有导入方式、适用项目类型） */
   const roleDict = () => Array.isArray(raw?.roles);
 
   async function load(): Promise<Loaded> {
@@ -385,13 +385,12 @@ function download(blob: Blob, name: string) {
 function checklistCsv(cl: Checklist) {
   const q = (v: string) => `"${v.replace(/"/g, '""')}"`;
   const lv: Record<RiskLevel, string> = { veto: '否决', high: '高风险', medium: '中风险', low: '低风险' };
-  const rows = [['模块', '子类别', '审查项', '要审什么', '红线', '检索词', '建议主责人', '支持人', '典型所需应答', '启用', '适用项目类型', '去重归属']];
+  const rows = [['模块', '子类别', '审查项', '要审什么', '红线', '检索词', '建议主责人', '支持人', '典型所需应答', '启用', '适用项目类型']];
   const ref = (id?: string) => { const t = cl.items.find((x) => x.id === id); const m = cl.modules.find((x) => x.id === t?.moduleId); return t ? `${m?.name.slice(0, 2) || ''} ${t.name}` : ''; };
   for (const m of cl.modules) for (const i of cl.items.filter((x) => x.moduleId === m.id)) rows.push([
     m.name, m.subcategories.find((s) => s.id === i.subcategoryId)?.name || '', i.name, i.ask,
     i.redLines.map((r) => `${r.text}｜${lv[r.level]}`).join('\n'), i.terms.join('、'), i.owner || '', i.supporters.join('、'), i.typicalResponses.join('、'), i.enabled ? '是' : '否',
     (i.applicability || ['全部']).join('、'),
-    !i.dedupe ? '' : i.dedupe.role === 'primary' ? `主条目（${i.dedupe.topic || ''}）` : `也涉及 → ${ref(i.dedupe.primaryItemId)}`,
   ]);
   return rows.map((r) => r.map(q).join(',')).join('\r\n');
 }

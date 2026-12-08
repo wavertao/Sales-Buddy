@@ -35,7 +35,8 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 120
 
 r.get('/tender/rules', (_req, res) => {
   const rules = getRules();
-  res.json({ rules, ...getChecklistDraft(), trials: checklistTrialSummaries(), unverified: checklistUnverifiedItems(rules),
+  const draftState = getChecklistDraft();
+  res.json({ rules, ...draftState, trials: checklistTrialSummaries((draftState.draft ?? rules).items), unverified: checklistUnverifiedItems(rules),
     canEdit: ['admin', 'manager'].includes(user(res).role), model: modelStatus().configured ? modelStatus().model : null, isAdmin: user(res).role === 'admin' });
 });
 /**

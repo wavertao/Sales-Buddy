@@ -216,7 +216,7 @@ select.cl-input { cursor: pointer; }
 .cl-menu { --rp-ink: #1A1A2E; --rp-sub: #8E8EA0; --rp-line: #E8E8F0; --rp-bg: #F5F6FA; --rp-blue: #4F6CF7; --rp-blue-bg: #EEF1FF; --rp-orange: #FF9500; --rp-orange-bg: #FFF4E5; --rp-red: #FF3B30; --rp-red-bg: #FFECEC; --rp-green: #34C759; --rp-green-bg: #EAF8EE; --rp-purple: #8B5CF6; --rp-purple-bg: #F3EEFF; }
 .cl-menu-item.on .rp-tag { font-weight: 700; }
 
-/* ---------- 角色字典 / 导入方式 / 去重归属 ---------- */
+/* ---------- 角色字典 / 导入方式 ---------- */
 .cl-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .cl-roles { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
 .cl-roles .rp-table td { vertical-align: middle; }
@@ -224,10 +224,6 @@ select.cl-input { cursor: pointer; }
 .cl-choice button { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 12px; border: 1px solid var(--rp-line); border-radius: 10px; background: #fff; cursor: pointer; font: inherit; color: inherit; }
 .cl-choice button:hover { border-color: var(--rp-blue); background: var(--rp-blue-bg); }
 .cl-choice small { color: var(--rp-sub); line-height: 1.5; }
-.rp-tag.cl-dedupe { display: inline-flex; align-items: center; gap: 3px; background: var(--rp-purple-bg); color: var(--rp-purple); border: 0; font: inherit; font-size: 11px; white-space: nowrap; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
-.rp-tag.cl-dedupe.is-link { cursor: pointer; }
-.rp-tag.cl-dedupe.is-link:hover { text-decoration: underline; }
-.cl-dedupe-field { display: flex; flex-direction: column; gap: 6px; }
 
 .cl-full-scope { display: grid; gap: 8px; border: 0; padding: 8px 0; margin: 0; }
 .cl-full-scope label { display: flex; gap: 8px; align-items: center; }

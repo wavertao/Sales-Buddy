@@ -30,8 +30,6 @@ export const roleText = (code: string, roles: RoleDef[]) => { const r = roles.fi
 /** 适用项目类型：拆解时标书的项目类型不在范围内，审查项默认判「不适用」 */
 export const APPLICABILITY = ['全部', 'EPC', '仅供货', '纯设备', 'LTSA·运维'] as const;
 export type Applicability = (typeof APPLICABILITY)[number];
-/** 去重归属：同一主题下多个审查项命中同一条款时，只在主条目下生成确认项 */
-export interface Dedupe { role: 'primary' | 'related'; topic?: string; primaryItemId?: string }
 
 export const BUILTIN_MODULES = ['technical', 'delivery', 'price', 'commercial', 'quality', 'aftersales'] as const;
 
@@ -70,7 +68,6 @@ export interface CkItem {
   enabled: boolean;
   /** 缺省视为「全部」 */
   applicability?: Applicability[];
-  dedupe?: Dedupe;
 }
 export interface StandardEntry { id: string; code: string; status: 'have' | 'missing' | 'version'; expires?: string; note?: string }
 /** 页面编辑的那部分规则；其余字段（系统设置里的）原样带回，不在这里改 */

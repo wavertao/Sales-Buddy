@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, ExternalLink, Layers, FlaskConical, Loader2, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronRight, CircleAlert, ExternalLink, FlaskConical, Loader2, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
 import type { FullTrialScope } from '../../../../../packages/contracts/tender';
-import type { Applicability, ChecklistModule, ChecklistOp, CkItem, Dedupe, RiskLevel, Role, RoleDef, TrialBid, TrialBidOption, TrialReport, TrialRow } from './types';
+import type { Applicability, ChecklistModule, ChecklistOp, CkItem, RiskLevel, Role, RoleDef, TrialBid, TrialBidOption, TrialReport, TrialRow } from './types';
 import { APPLICABILITY, DEFAULT_ROLES, KIND_LABEL, LEVEL_LABEL, LEVEL_OPTIONS, OUTCOME_LABEL, roleText } from './types';
 import { uid, type Source } from './data';
 import { openTenderFile } from '../open-file';
@@ -42,29 +42,6 @@ function ApplicabilitySelect({ value, onChange, disabled }: { value?: Applicabil
       const next = added === '全部' ? [] : v.filter((x) => x !== '全部');
       onChange(next.length ? next : undefined);
     }} />;
-}
-/** 去重归属的说明文字，标题旁的小标签和下拉共用 */
-export type DedupeInfo = { related: number; primary?: { id: string; label: string } };
-function DedupeTag({ d, info, onJump }: { d?: Dedupe; info: DedupeInfo; onJump: (id: string) => void }) {
-  if (d?.role === 'primary') return <span className="rp-tag cl-dedupe" title={`同一条款命中「${d.topic || '本主题'}」下多个审查项时，只在这里生成确认项`}><Layers size={11} />主条目{d.topic ? ` · ${d.topic}` : ''}{info.related ? `（${info.related} 条也涉及）` : ''}</span>;
-  if (d?.role === 'related' && info.primary) {
-    const id = info.primary.id;
-    return <button className="rp-tag cl-dedupe is-link" title="同一条款优先归到主条目，点击跳过去" onClick={(e) => { e.stopPropagation(); onJump(id); }}><CornerDownRight size={11} />也涉及 → {info.primary.label}</button>;
-  }
-  return null;
-}
-function DedupeField({ item, primaries, set, disabled }: { item: CkItem; primaries: { id: string; label: string }[]; set: (p: Partial<CkItem>) => void; disabled: boolean }) {
-  const d = item.dedupe;
-  const value = !d ? '' : d.role === 'primary' ? 'primary' : d.primaryItemId || '';
-  const opts = [{ value: '', label: '不参与去重' }, { value: 'primary', label: '作为主条目' },
-    ...primaries.filter((p) => p.id !== item.id).map((p) => ({ value: p.id, label: `也涉及 → ${p.label}` }))];
-  return (
-    <div className="cl-dedupe-field">
-      <Select value={value} disabled={disabled} options={opts}
-        onChange={(v) => set({ dedupe: !v ? undefined : v === 'primary' ? { role: 'primary', topic: d?.topic || item.name } : { role: 'related', primaryItemId: v } })} />
-      {d?.role === 'primary' && <input className="cl-input" value={d.topic || ''} disabled={disabled} placeholder="主题，例如：性能担保" onChange={(e) => set({ dedupe: { ...d, topic: e.target.value } })} />}
-    </div>
-  );
 }
 /** 标签式输入：回车或失焦添加，× 删除；editable 时点标签可以就地改 */
 export function TagInput({ value, onChange, addLabel, editable, disabled }: { value: string[]; onChange: (v: string[]) => void; addLabel: string; editable?: boolean; disabled?: boolean }) {
@@ -268,8 +245,6 @@ function TrialResult({ report, onAdopt, onAnswer, preview }: { report: TrialRepo
 export function ItemCard(props: {
   item: CkItem; modules: ChecklistModule[]; open: boolean; toggle: () => void; onChange: (i: CkItem) => void; onRemove: () => void;
   source: Source; canEdit: boolean; trial: TrialState; unverified?: string; focusTrial?: number; onTrialDone: (r: TrialReport) => void; onApplyOps: (ops: ChecklistOp[]) => void;
-  /** 去重归属：本条的主条目 / 也涉及数量、可选的主条目、跳转 */
-  dedupe: DedupeInfo; primaries: { id: string; label: string }[]; onJump: (id: string) => void;
 }) {
   const { item, modules, open, toggle, onChange, source, canEdit, trial } = props;
   const mod = modules.find((m) => m.id === item.moduleId);
@@ -315,7 +290,6 @@ export function ItemCard(props: {
         <ChevronRight size={14} />
         <b>{item.name}</b>
         {unverified}
-        <DedupeTag d={item.dedupe} info={props.dedupe} onJump={props.onJump} />
         <span className="cl-sub">{item.ask}</span>
         <span className="rp-grow" />
         {!trial.noSample && status}
@@ -335,7 +309,6 @@ export function ItemCard(props: {
           : <b className="cl-name-text" onClick={() => setEditName(true)}>{item.name || '未命名审查项'}</b>}
         {!disabled && !editName && <button className="rp-icon cl-pen" title="改名" onClick={() => setEditName(true)}><Pencil size={12} /></button>}
         {unverified}
-        <DedupeTag d={item.dedupe} info={props.dedupe} onJump={props.onJump} />
         {item.redLines.length > 0 && <span className="rp-tag is-gray">红线 {item.redLines.length}</span>}
         <span className="rp-grow" />
         {status}
@@ -352,7 +325,6 @@ export function ItemCard(props: {
           <label><small>建议主责人</small><RoleSelect value={item.owner} fallback={mod?.defaults.owner} disabled={disabled} onChange={(v) => set({ owner: v })} /></label>
           <label><small>支持人</small><MultiRole value={item.supporters} disabled={disabled} placeholder={mod?.defaults.supporters.length ? `按模块默认（${mod.defaults.supporters.join('、')}）` : '不需要'} onChange={(v) => set({ supporters: v })} /></label>
           <label><small>适用项目类型</small><ApplicabilitySelect value={item.applicability} disabled={disabled} onChange={(v) => set({ applicability: v })} /></label>
-          <label><small>去重归属</small><DedupeField item={item} primaries={props.primaries} set={set} disabled={disabled} /></label>
         </div>
         <div className="cl-field"><small>要审什么</small><AutoText value={item.ask} disabled={disabled} placeholder="这个审查项要看哪些条款、关注什么" onChange={(v) => set({ ask: v })} /></div>
         <div className="cl-field"><small>典型所需应答</small><div className="cl-input cl-tagbox"><TagInput value={item.typicalResponses} disabled={disabled} addLabel="添加" onChange={(v) => set({ typicalResponses: v })} /></div></div>

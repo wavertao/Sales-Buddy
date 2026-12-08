@@ -31,7 +31,6 @@ export interface ChecklistRole { code: TeamRole; label: string }
 export const TENDER_PROJECT_TYPES = ['EPC', '仅供货', '纯设备', 'LTSA·运维'] as const;
 export type TenderProjectType = (typeof TENDER_PROJECT_TYPES)[number];
 export type ChecklistApplicability = '全部' | TenderProjectType;
-export interface ChecklistDedupe { role: 'primary' | 'related'; primaryItemId?: string; topic?: string }
 
 export interface FileRoleRule {
   id: string; role: FileRole; label: string;
@@ -137,7 +136,6 @@ export interface ChecklistModule {
 }
 export interface ReviewItem {
   applicability?: ChecklistApplicability[];
-  dedupe?: ChecklistDedupe;
   id: string; moduleId: string; subcategoryId?: string;
   name: string; ask: string; owner?: TeamRole; supporters: TeamRole[];
   typicalResponses: string[]; redLines: RedLine[]; terms: string[]; enabled: boolean;
@@ -196,14 +194,11 @@ export interface ForcedChecklistPublication {
 /** 必查词：出现即必须送审，并至少标到指定档位 */
 export interface MustWord { id: string; word: string; level: 'prohibited' | 'mandatory' | 'risk'; category?: TenderCategory; source?: string; enabled: boolean }
 /** 标准与资质库：标书要求的标准号和我方证书比对 */
-export function checklistTrialInput(item: Pick<ReviewItem, 'moduleId' | 'name' | 'ask' | 'terms' | 'enabled' | 'applicability' | 'dedupe'> & { redLines: readonly Pick<RedLine, 'text' | 'level'>[] }) {
+export function checklistTrialInput(item: Pick<ReviewItem, 'moduleId' | 'name' | 'ask' | 'terms' | 'enabled' | 'applicability'> & { redLines: readonly Pick<RedLine, 'text' | 'level'>[] }) {
   const values: unknown[] = [item.moduleId, item.name, item.ask, item.redLines.map(({ text, level }) => [text, level]), item.terms, item.enabled];
   const scope = item.applicability;
   const types = scope && !scope.includes('全部') ? [...new Set(scope)].sort() : [];
-  if (types.length || item.dedupe) {
-    const dedupe = item.dedupe;
-    values.push(types, dedupe ? [dedupe.role, dedupe.primaryItemId, dedupe.topic] : null);
-  }
+  if (types.length) values.push(types, null);
   return values;
 }
 
@@ -258,6 +253,41 @@ export interface OverrideLink {
   /** 被修订的原条款（能定位到时） */
   target?: { fileName: string; section: string; page: number };
 }
+/**
+ * 客户需求的两项确认（参照海外 BESS DOR Master Checklist，做了简化）：
+ * - 有效性：拆解阶段由 BSPD 确认。不适用要写原因（原来的「不是要求」「归他方」并到这里）。
+ * - 符合性（能否达成）：执行阶段由交付物主责在待办里填。DOR 的 Not Applicable 由有效性承担。
+ */
+export type RequirementValidity = 'valid' | 'na' | 'tbc';
+export const VALIDITY_LABEL: Record<RequirementValidity, string> = { valid: '有效', na: '不适用', tbc: '待确认' };
+export type NaReason = 'not_requirement' | 'owner' | 'other_contractor' | 'superseded' | 'out_of_scope';
+export const NA_REASON_LABEL: Record<NaReason, string> = {
+  not_requirement: '不是要求', owner: '业主责任', other_contractor: '其他承包商', superseded: '已被修订 / 澄清作废', out_of_scope: '不在我方范围',
+};
+export type Compliance = 'comply' | 'partial' | 'not_comply' | 'clarify' | 'pending';
+export const COMPLIANCE_LABEL: Record<Compliance, string> = { comply: '满足', partial: '部分满足', not_comply: '不满足', clarify: '需澄清', pending: '待评估' };
+/** 部分满足 / 不满足必须写偏差说明；需澄清必须写澄清问题 */
+export const complianceNeedsNote = (c?: Compliance) => (c === 'partial' || c === 'not_comply' ? 'deviation' : c === 'clarify' ? 'clarification' : null);
+/** 没确认过的旧数据：applicable=false 或归他方视为不适用，待确认视为待确认，其余按有效 */
+export function validityOf(it: { validity?: RequirementValidity; applicable?: boolean; party?: string; needsReview?: boolean }): RequirementValidity {
+  if (it.validity) return it.validity;
+  if (it.applicable === false || it.party === 'owner' || it.party === 'other') return 'na';
+  return it.needsReview ? 'tbc' : 'valid';
+}
+/** 每条需求上的确认信息；后端 012 落库 */
+export interface RequirementConfirm {
+  validity?: RequirementValidity; naReason?: NaReason; validityBy?: string; validityAt?: string;
+  compliance?: Compliance; deviation?: string; clarification?: string; complianceBy?: string; complianceAt?: string;
+  /** 整理后的要求：人可改，原文 text 永远不改；没有时用模型的中文要点 */
+  refined?: string; refinedBy?: string;
+  /** 人工新增的需求（不是从文件解析出来的），出处必填 */
+  manual?: boolean;
+}
+/** 人工新增一条需求：出处必填 */
+export interface ManualRequirement {
+  workItemKey: string; fileName: string; page: number; section?: string; text: string; refined?: string; strength?: Strength;
+}
+
 export const TENDER_REQUIREMENT_TYPE_LABEL = { confirmation: '要求确认', fill: '填报', attachment: '附件' } as const;
 
 interface ClauseTableDetails {
@@ -267,7 +297,7 @@ interface ClauseTableDetails {
   party?: 'bidder' | 'owner' | 'other';
 }
 
-export interface DecompItem extends ClauseTableDetails {
+export interface DecompItem extends ClauseTableDetails, RequirementConfirm {
   requirementType?: keyof typeof TENDER_REQUIREMENT_TYPE_LABEL;
   applicable?: boolean;
   alsoInvolved?: string[];
@@ -309,7 +339,8 @@ export interface ClauseReview {
   /** 归他方：业主或其他承包商的责任，移出我方分解表 */
   party?: 'bidder' | 'owner' | 'other';
   /** 移到指定工作项（工作项的 key，即分解条目的 tenderKey） */
-  workItemKey?: string;
+  workItemKey?: string;  /** 有效性确认（BSPD）和整理后的要求；validity=na 时等同排除 */
+  validity?: RequirementValidity; naReason?: NaReason; refined?: string;
 }
 export interface TenderFeedback extends ClauseReview {
   bidId: string; clauseKey: string; text: string; fileName: string; section: string;

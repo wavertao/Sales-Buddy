@@ -19,7 +19,7 @@ const published = getRules();
 const moduleId = published.modules[0].id;
 const main: ReviewItem = { id: 'full-main', moduleId, name: '质保', terms: ['质保'],
   ask: '核对质保', enabled: true, redLines: [], supporters: [], typicalResponses: [] };
-const related = { ...main, id: 'full-related', name: '质保关联', dedupe: { role: 'related' as const, primaryItemId: main.id, topic: '质保' } };
+const related = { ...main, id: 'full-related', name: '质保关联' };
 const unused = { ...main, id: 'full-unused', name: '出口许可', terms: ['出口许可'] };
 const items = [main, related, unused];
 const bidIds = ['full-first', 'full-second', 'full-third'];
@@ -50,7 +50,7 @@ test('全量试跑复用完整的历史原件，按每份标书一次解析，�
       { name: 'readme.bin', path: 'package/readme.bin', bytes: Buffer.from([1, 2, 3]) }];
     const run = await parseUpload(admin.name, name, files);
     assert.deepEqual(loadRunSources(run).files, files);
-    put('tender_runs', run.id, { ...run, items: run.items.map((row) => ({ ...row, reviewItem: main.id, alsoInvolved: undefined, risks: [] })) });
+    put('tender_runs', run.id, { ...run, items: run.items.map((row) => ({ ...row, reviewItem: main.id, alsoInvolved: index === 0 ? [related.id] : undefined, risks: [] })) });
     saveRecord({ id: id + '-doc', type: 'bid_doc', bidId: id, customerId: 'full-customer', tenderRunId: run.id,
       name, bsd: { status: 'approved', reviewedAt: '2026-11-30' } });
   }
@@ -78,7 +78,9 @@ test('全量试跑复用完整的历史原件，按每份标书一次解析，�
   assert.notEqual(report(main.id)?.itemHash, checklistItemHash(changed));
   assert.ok(report(main.id)?.bids.every((bid) => bid.rows.length > 0));
   assert.equal(report(related.id)?.noSample, false);
-  assert.ok(report(related.id)?.bids.every((bid) => bid.rows.some((row) => row.kind === 'same' && row.reason?.includes('也涉及'))));
+  const relatedBids = report(related.id)?.bids;
+  assert.ok(relatedBids?.[0].rows.some((row) => row.kind === 'same' && row.gold === 'normal' && row.now === 'normal'));
+  assert.ok(relatedBids?.slice(1).every((bid) => bid.rows.some((row) => row.kind === 'same' && row.reason?.includes('也涉及'))));
   assert.equal(report(unused.id)?.passed, true);
   assert.equal(report(unused.id)?.noSample, true);
   assert.equal(job.summary?.totals.items, 3);
