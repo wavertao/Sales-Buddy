@@ -31,7 +31,6 @@ export interface ChecklistRole { code: TeamRole; label: string }
 export const TENDER_PROJECT_TYPES = ['EPC', '仅供货', '纯设备', 'LTSA·运维'] as const;
 export type TenderProjectType = (typeof TENDER_PROJECT_TYPES)[number];
 export type ChecklistApplicability = '全部' | TenderProjectType;
-export interface ChecklistDedupe { role: 'primary' | 'related'; primaryItemId?: string; topic?: string }
 
 export interface FileRoleRule {
   id: string; role: FileRole; label: string;
@@ -137,7 +136,6 @@ export interface ChecklistModule {
 }
 export interface ReviewItem {
   applicability?: ChecklistApplicability[];
-  dedupe?: ChecklistDedupe;
   id: string; moduleId: string; subcategoryId?: string;
   name: string; ask: string; owner?: TeamRole; supporters: TeamRole[];
   typicalResponses: string[]; redLines: RedLine[]; terms: string[]; enabled: boolean;
@@ -196,14 +194,11 @@ export interface ForcedChecklistPublication {
 /** 必查词：出现即必须送审，并至少标到指定档位 */
 export interface MustWord { id: string; word: string; level: 'prohibited' | 'mandatory' | 'risk'; category?: TenderCategory; source?: string; enabled: boolean }
 /** 标准与资质库：标书要求的标准号和我方证书比对 */
-export function checklistTrialInput(item: Pick<ReviewItem, 'moduleId' | 'name' | 'ask' | 'terms' | 'enabled' | 'applicability' | 'dedupe'> & { redLines: readonly Pick<RedLine, 'text' | 'level'>[] }) {
+export function checklistTrialInput(item: Pick<ReviewItem, 'moduleId' | 'name' | 'ask' | 'terms' | 'enabled' | 'applicability'> & { redLines: readonly Pick<RedLine, 'text' | 'level'>[] }) {
   const values: unknown[] = [item.moduleId, item.name, item.ask, item.redLines.map(({ text, level }) => [text, level]), item.terms, item.enabled];
   const scope = item.applicability;
   const types = scope && !scope.includes('全部') ? [...new Set(scope)].sort() : [];
-  if (types.length || item.dedupe) {
-    const dedupe = item.dedupe;
-    values.push(types, dedupe ? [dedupe.role, dedupe.primaryItemId, dedupe.topic] : null);
-  }
+  if (types.length) values.push(types, null);
   return values;
 }
 

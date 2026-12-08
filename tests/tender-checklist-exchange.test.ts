@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -61,6 +61,37 @@ test('助理过滤无效编号，并在回复中提示暂存与试跑', async ()
   assert.deepEqual((await runChecklistAssistant(input, null)).ops, []);
 });
 
+test('旧版助手返回的审查项属性在新增和修改建议中都会被清理', () => {
+  const { next: draft } = applyOps(seed, setup);
+  const legacy: ReviewItem = JSON.parse(readFileSync(new URL('../fixtures/p9/legacy-checklist-item.json', import.meta.url), 'utf8'));
+  const { id: _id, redLines: _lines, ...legacyPatch } = legacy;
+  const { redLines: _currentLines, ...currentPatch } = warranty;
+  const { owner, applicability } = legacy;
+  const add = { ...warranty, owner, applicability, name: '延保' };
+  const patch = { ...currentPatch, owner, applicability, ask: '核对质保条件' };
+  const result = validateChecklistOps(draft, [
+    { op: 'addItem', item: { ...legacyPatch, ...add } },
+    { op: 'updateItem', itemId, patch: { ...legacyPatch, ...patch } },
+  ]);
+  assert.deepEqual(result.ops, [{ op: 'addItem', item: add }, { op: 'updateItem', itemId, patch }]);
+  assert.equal(result.rejected, 0);
+});
+
+test('旧版 Excel 的去重归属列可填写任意内容并在导入时忽略', async () => {
+  const draft = applyOps(seed, setup).next as TenderRuleSet;
+  const archive = await JSZip.loadAsync(await exportChecklist(draft));
+  const sheetPath = 'xl/worksheets/sheet1.xml';
+  const sheet = await archive.file(sheetPath)!.async('string');
+  const cell = (row: number, value: string) => '<c r="L' + row + '" t="inlineStr"><is><t>' + value + '</t></is></c>';
+  archive.file(sheetPath, sheet
+    .replace(/(<row r="1">.*?)(<\/row>)/u, (_row, start, end) => start + cell(1, '去重归属') + end)
+    .replace(/(<row r="2">.*?)(<\/row>)/u, (_row, start, end) => start + cell(2, '任意旧值（含不存在的关联项）') + end)
+    .replace('</sheetData>', '<row r="3">' + cell(3, '旧备注') + '</row></sheetData>'));
+  const { draft: imported, changes } = await importChecklist('旧模板.xlsx', await archive.generateAsync({ type: 'nodebuffer' }), draft, null);
+  assert.deepEqual(changes, { added: [], updated: [], disabled: [], deleted: [], addedRoles: [] });
+  assert.deepEqual(imported.items, [{ ...draft.items[0], owner: undefined, applicability: ['全部'] }]);
+});
+
 test('导入用模块与名称匹配，保持编号、停用遗漏项并加入新模块', async () => {
   const current = applyOps(seed, [...setup, { op: 'addItem', item: { ...warranty, name: '运维' } }]).next as TenderRuleSet;
   const source = Buffer.from('售后,质保,新条件\n质量,检验,检查项目');
@@ -95,6 +126,8 @@ test('导出标准表格并保留禁用状态、否决红线和文本格式', as
   assert.match(sheet, /a &lt; b &amp; c｜否决/);
   assert.match(sheet, /=1\+2<\/t>/);
   assert.match(sheet, /否<\/t>/);
+  assert.match(sheet, /适用项目类型<\/t>/);
+  assert.doesNotMatch(sheet, /去重归属|r="L1"/);
 });
 
 test('标准模板按表头导入，不调用模型，保留原清单和编号', async () => {
@@ -224,8 +257,6 @@ test('DOR 工厂清单可全量往返，并阻止删除仍被引用的角色', a
   assert.deepEqual([delay.owner, delay.supporters, delay.redLines.map(({ level }) => level)], ['OPS-CM', ['SLS', 'PM'], ['high', 'high', 'medium', 'medium']]);
   const foundation = draft.items.find(({ name }) => name === '基础与结构设计')!;
   assert.deepEqual(foundation.applicability, ['EPC']);
-  assert.equal(foundation.dedupe?.role, 'related');
-  assert.equal(draft.items.find(({ id }) => id === foundation.dedupe?.primaryItemId)?.name, '基础、道路、排水与建筑物');
   const roundtrip = await importChecklist('dor.xlsx', await exportChecklist(draft), draft, null, 'replace');
   assert.deepEqual(roundtrip.changes, { added: [], updated: [], disabled: [], deleted: [], addedRoles: [] });
 

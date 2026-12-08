@@ -8,14 +8,13 @@ const id = z.string().trim().min(1).max(80);
 export const checklistRoleSchema = z.string().trim().min(1).max(80).transform((code) => code === 'BSD' ? 'BSPD' : code);
 export const checklistRoleEntrySchema = z.object({ code: checklistRoleSchema, label: z.string().trim().max(120) });
 export const checklistApplicabilitySchema = z.array(z.enum(['全部', 'EPC', '仅供货', '纯设备', 'LTSA·运维'])).min(1).max(5);
-export const checklistDedupeSchema = z.object({ role: z.enum(['primary', 'related']), primaryItemId: id.optional(), topic: z.string().trim().max(120).optional() });
 export const checklistRiskSchema = z.enum(['veto', 'high', 'medium', 'low']);
 const list = z.array(z.string().trim().min(1).max(150)).max(100);
 const lineText = z.string().trim().min(1).max(2000);
 export const checklistItemFields = z.object({
   name, ask: z.string().trim().max(12000), owner: checklistRoleSchema.optional(),
   supporters: z.array(checklistRoleSchema).max(10), typicalResponses: list,
-  applicability: checklistApplicabilitySchema.optional(), dedupe: checklistDedupeSchema.optional(),
+  applicability: checklistApplicabilitySchema.optional(),
   redLines: z.array(z.object({ id, text: lineText, level: checklistRiskSchema })).max(100),
   terms: list, enabled: z.boolean(),
 });
@@ -24,7 +23,7 @@ export const checklistOpSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('addModule'), module: z.object({ name }) }),
   z.object({ op: z.literal('addSubcategory'), moduleId: id, name }),
   z.object({ op: z.literal('addItem'), item }),
-  z.object({ op: z.literal('updateItem'), itemId: id, patch: item.omit({ redLines: true }).partial().strict() }),
+  z.object({ op: z.literal('updateItem'), itemId: id, patch: item.omit({ redLines: true }).partial() }),
   z.object({ op: z.literal('addRedLine'), itemId: id, text: lineText, level: checklistRiskSchema }),
   z.object({ op: z.literal('updateRedLine'), itemId: id, redLineId: id, text: lineText.optional(), level: checklistRiskSchema.optional() }),
   z.object({ op: z.literal('removeRedLine'), itemId: id, redLineId: id }),

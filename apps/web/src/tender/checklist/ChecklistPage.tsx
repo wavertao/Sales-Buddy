@@ -11,7 +11,7 @@ import type { FullTrialJob, FullTrialScope } from '../../../../../packages/contr
 import { FullTrialPanel } from './FullTrialPanel';
 import { MODE_HINT, MODE_LABEL } from './types';
 import { applyOps, describeOp, emptyItem, itemHash, makeSource, newModule, PublishTrialConflict, roleUsage, sameChecklist, uid, validate, type Loaded, type PublishOverride } from './data';
-import { ItemCard, MultiRole, RoleSelect, RolesCtx, TrialPicker, type DedupeInfo, type TrialState } from './ItemCard';
+import { ItemCard, MultiRole, RoleSelect, RolesCtx, TrialPicker, type TrialState } from './ItemCard';
 import { Select } from './Select';
 import { LibraryPanel, SuggestionsPanel, VersionsPanel } from '../EvolvePanels';
 import { TenderRulesPage } from '../TenderRulesPage';
@@ -139,11 +139,6 @@ export function ChecklistPage({ api }: { api: Api }) {
   const items = draft.items.filter((i) => i.moduleId === mod?.id && (!sel.subId || i.subcategoryId === sel.subId));
 
   const label = (i: CkItem) => `${draft.modules.find((m) => m.id === i.moduleId)?.name.slice(0, 2) || ''} ${i.name}`;
-  const primaries = draft.items.filter((i) => i.dedupe?.role === 'primary').map((i) => ({ id: i.id, label: label(i) }));
-  const dedupeOf = (i: CkItem): DedupeInfo => ({
-    related: draft.items.filter((x) => x.dedupe?.role === 'related' && x.dedupe.primaryItemId === i.id).length,
-    primary: primaries.find((p) => p.id === i.dedupe?.primaryItemId),
-  });
   const jump = (id: string, scrollToCard = true) => {
     const t = draft.items.find((x) => x.id === id);
     if (!t) return;
@@ -266,8 +261,7 @@ export function ChecklistPage({ api }: { api: Api }) {
               {items.map((i) => (
                 <ItemCard key={i.id} item={i} modules={draft.modules} open={open.includes(i.id)} toggle={() => setOpen((o) => (o.includes(i.id) ? o.filter((x) => x !== i.id) : [...o, i.id]))}
                   onChange={setItem} onRemove={() => setDraft({ ...draft, items: draft.items.filter((x) => x.id !== i.id) })}
-                  source={source} canEdit={canEdit} trial={trialOf(i)} unverified={unverified[i.id]} focusTrial={focusTrial?.id === i.id ? focusTrial.request : undefined} onTrialDone={onTrialDone} onApplyOps={(ops) => void apply(ops)}
-                  dedupe={dedupeOf(i)} primaries={primaries} onJump={jump} />
+                  source={source} canEdit={canEdit} trial={trialOf(i)} unverified={unverified[i.id]} focusTrial={focusTrial?.id === i.id ? focusTrial.request : undefined} onTrialDone={onTrialDone} onApplyOps={(ops) => void apply(ops)} />
               ))}
             </div>
             {mod && <Deliverables m={mod} onChange={setModule} disabled={!canEdit} />}

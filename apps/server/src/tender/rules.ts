@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db, get, list, now, put } from '../db.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
-import { checklistApplicabilitySchema, checklistDedupeSchema, checklistRoleEntrySchema, checklistRoleSchema, checklistRolesInUse } from '../../../../packages/contracts/checklist-ops.ts';
+import { checklistApplicabilitySchema, checklistRoleEntrySchema, checklistRoleSchema, checklistRolesInUse } from '../../../../packages/contracts/checklist-ops.ts';
 import { DEFAULT_BIDDER_ALIASES } from '../../../../packages/contracts/tender.ts';
 import type { ChecklistModule, OwnerRule, ReviewItem, TenderRuleSet, TrialReport } from '../../../../packages/contracts/tender.ts';
 import { DEFAULT_RULES } from './default-rules.ts';
@@ -36,7 +36,7 @@ const needsMatcher = (r: { label: string; pattern: string; keywords?: string[] }
 export const reviewItemSchema = z.object({
   id, moduleId: id, subcategoryId: id.optional(), name: label, ask: z.string().max(4000),
   owner: role.optional(), supporters: z.array(role).max(10), typicalResponses: words, terms: words, enabled: z.boolean(),
-  applicability: checklistApplicabilitySchema.optional(), dedupe: checklistDedupeSchema.optional(),
+  applicability: checklistApplicabilitySchema.optional(),
   redLines: z.array(z.object({ id, text: z.string().min(1).max(600).refine((text) => Boolean(text.trim()), '红线描述不能为空'), level: riskLevelSchema,
     compiled: compiledRedLineSchema.optional(), compiledText: z.string().max(600).optional() })).max(50),
 });
@@ -107,9 +107,11 @@ export function upgrade(rules: StoredRules): TenderRuleSet {
     defaults: { ...module.defaults, owner: rename(module.defaults.owner), reviewer: rename(module.defaults.reviewer), supporters: [...new Set(module.defaults.supporters.map(rename))] },
     deliverables: module.deliverables.map((item) => ({ ...item, owner: rename(item.owner) })),
   }));
-  const checklistItems = checklist.map((item) => ({
-    ...item, owner: item.owner === undefined ? undefined : rename(item.owner), supporters: [...new Set(item.supporters.map(rename))],
-  }));
+  const checklistItems = checklist.map((item) => {
+    // 读取旧快照时只保留当前支持的字段，避免用新版校验拒绝已存数据。
+    const fields = Object.fromEntries(Object.entries(item).filter(([key]) => Object.hasOwn(reviewItemSchema.shape, key))) as ReviewItem;
+    return { ...fields, owner: item.owner === undefined ? undefined : rename(item.owner), supporters: [...new Set(item.supporters.map(rename))] };
+  });
   const activeRoles = new Map((roles ?? DEFAULT_RULES.roles.filter(({ code }) => ['SLS', 'PM', 'SC', 'QA', 'AMD', 'BSPD'].includes(code)))
     .map((role) => [rename(role.code), { ...role, code: rename(role.code) }]));
   for (const code of checklistRolesInUse({ modules: checklistModules, items: checklistItems })) {
@@ -172,8 +174,13 @@ export function getChecklistDraft(): DraftState {
   if (active?.updatedBy !== '系统默认' || active.version !== 1 || draft.version !== active.version) return { ...state, draft };
   return { ...state, draft: refreshDefaultRedLineText(draft, upgrade(active)) };
 }
-export function checklistTrialSummaries() {
-  return Object.fromEntries(list<TrialReport>('tender_item_trials').map(({ itemId, itemHash, passed, at, noSample }) => [itemId, { itemHash, passed, at, noSample }]));
+export function checklistTrialSummaries(items: readonly ReviewItem[]) {
+  const current = new Map(items.map((item) => [item.id, item]));
+  return Object.fromEntries(list<TrialReport>('tender_item_trials').flatMap(({ itemId, itemHash, passed, at, noSample }) => {
+    const item = current.get(itemId);
+    if (!item || checklistItemHash(item) !== itemHash) return [];
+    return [[itemId, { itemHash, passed, at, noSample }] as const];
+  }));
 }
 
 export function checklistUnverifiedItems(active: TenderRuleSet): Record<string, number> {
@@ -226,14 +233,10 @@ function validateRules(rules: TenderRuleSet, forPublish = false) {
     const names = rules.items.filter((i) => i.moduleId === m.id).map((i) => i.name.trim().normalize('NFKC').toLowerCase());
     unique(names, `「${m.name}」里有重名的审查项，请修改名称`);
   }
-  const itemById = new Map(rules.items.map((item) => [item.id, item]));
   for (const item of rules.items) {
     const module = modules.get(item.moduleId);
     if (!module || (item.subcategoryId && !module.subcategories.some((s) => s.id === item.subcategoryId))) throw invalid(`请选择「${item.name}」所属的模块和子类别`);
     unique(item.redLines.map((line) => line.id), `「${item.name}」有重复的红线编号`);
-    if (item.dedupe?.role === 'related' && (
-      !item.dedupe.primaryItemId || itemById.get(item.dedupe.primaryItemId)?.dedupe?.role !== 'primary'
-    )) throw invalid(`「${item.name}」引用的去重主条目不存在`);
   }
 }
 

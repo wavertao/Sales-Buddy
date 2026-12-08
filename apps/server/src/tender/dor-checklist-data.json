@@ -1419,10 +1419,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00003h"
-      },
       "terms": [
         "round trip efficiency",
         "RTE",
@@ -1479,10 +1475,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00003h"
-      },
       "terms": [
         "degradation",
         "capacity retention",
@@ -1613,10 +1605,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "primary",
-        "topic": "消防"
-      },
       "terms": [
         "fire detection",
         "fire suppression",
@@ -1857,10 +1845,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "primary",
-        "topic": "网络安全"
-      },
       "terms": [
         "cyber security",
         "IEC 62443",
@@ -1886,10 +1870,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "primary",
-        "topic": "并网"
-      },
       "terms": [
         "GPS",
         "generator performance standard",
@@ -1978,10 +1958,6 @@
       "applicability": [
         "EPC"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00002i"
-      },
       "terms": [
         "foundation",
         "structural design",
@@ -2082,10 +2058,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00000w"
-      },
       "terms": [
         "fire safety study",
         "separation distance",
@@ -2117,10 +2089,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00002k"
-      },
       "terms": [
         "interface design",
         "interface document",
@@ -2381,10 +2349,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "primary",
-        "topic": "ITP"
-      },
       "terms": [
         "ITP",
         "inspection and test plan",
@@ -2739,10 +2703,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00003h"
-      },
       "terms": [
         "capacity test",
         "energy capacity test",
@@ -2768,10 +2728,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00003h"
-      },
       "terms": [
         "RTE test",
         "efficiency test",
@@ -2824,10 +2780,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00003h"
-      },
       "terms": [
         "availability test",
         "availability calculation",
@@ -2853,10 +2805,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-000015"
-      },
       "terms": [
         "R2 testing",
         "hold point",
@@ -2910,10 +2858,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00002t"
-      },
       "terms": [
         "PAC",
         "provisional acceptance",
@@ -2942,10 +2886,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00002t"
-      },
       "terms": [
         "FAC",
         "final acceptance",
@@ -3155,10 +3095,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "primary",
-        "topic": "备件"
-      },
       "terms": [
         "spare parts",
         "commissioning spares",
@@ -3213,10 +3149,6 @@
       "applicability": [
         "EPC"
       ],
-      "dedupe": {
-        "role": "primary",
-        "topic": "土建"
-      },
       "terms": [
         "civil works",
         "BOP",
@@ -3270,10 +3202,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "primary",
-        "topic": "接口"
-      },
       "terms": [
         "interface",
         "division of responsibility",
@@ -3522,10 +3450,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "primary",
-        "topic": "里程碑与验收"
-      },
       "terms": [
         "NTP",
         "notice to proceed",
@@ -3820,10 +3744,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00002t"
-      },
       "terms": [
         "payment on delivery",
         "payment on commissioning",
@@ -4156,10 +4076,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00003h"
-      },
       "terms": [
         "performance liquidated damages",
         "performance LDs",
@@ -4186,10 +4102,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "primary",
-        "topic": "质保"
-      },
       "terms": [
         "warranty period",
         "defects liability period",
@@ -4223,10 +4135,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00003f"
-      },
       "terms": [
         "warranty remedy",
         "repair or replace",
@@ -4253,10 +4161,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "primary",
-        "topic": "性能担保"
-      },
       "terms": [
         "performance guarantee",
         "capacity guarantee",
@@ -4531,10 +4435,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00004d"
-      },
       "terms": [
         "confidentiality",
         "sanctions",
@@ -4633,10 +4533,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00001n"
-      },
       "terms": [
         "inspection plan",
         "control plan",
@@ -4870,10 +4766,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00000w"
-      },
       "terms": [
         "emergency response plan",
         "fire brigade",
@@ -4931,10 +4823,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00000w"
-      },
       "terms": [
         "hazard analysis",
         "HMA",
@@ -4986,10 +4874,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-000015"
-      },
       "terms": [
         "AEMO",
         "NSP",
@@ -5151,10 +5035,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-000014"
-      },
       "terms": [
         "data protection",
         "privacy",
@@ -5180,10 +5060,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "primary",
-        "topic": "合规"
-      },
       "terms": [
         "modern slavery",
         "anti-corruption",
@@ -5212,10 +5088,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00003f"
-      },
       "terms": [
         "product warranty",
         "component warranty",
@@ -5241,10 +5113,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00003f"
-      },
       "terms": [
         "warranty commencement",
         "warranty start",
@@ -5271,10 +5139,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00003h"
-      },
       "terms": [
         "capacity warranty",
         "energy retention",
@@ -5300,10 +5164,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00003f"
-      },
       "terms": [
         "operating conditions",
         "warranty void",
@@ -5332,10 +5192,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00003f"
-      },
       "terms": [
         "defect notification",
         "repair",
@@ -5389,10 +5245,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00002g"
-      },
       "terms": [
         "spare parts availability",
         "obsolescence",
@@ -5491,10 +5343,6 @@
       "applicability": [
         "LTSA·运维"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00003h"
-      },
       "terms": [
         "KPI",
         "availability",
@@ -5629,10 +5477,6 @@
       "applicability": [
         "全部"
       ],
-      "dedupe": {
-        "role": "related",
-        "primaryItemId": "ri-00003h"
-      },
       "terms": [
         "augmentation",
         "capacity augmentation",
