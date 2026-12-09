@@ -1,4 +1,8 @@
-import { deliveryRoutes } from './deliveries.ts';
+import { board, deliveryRoutes } from './deliveries.ts';
+import { bidFileFolders, bidFileRows, createBidFileFolder, readBidFile, uploadBidFile } from './bid-files.ts';
+import { FOLDER_ROOTS, safeName } from '../../../../packages/contracts/delivery-folders.ts';
+import { AppError } from '../../../../packages/contracts/index.ts';
+import { assertRoundWritable } from './store.ts';
 import express from 'express';
 import multer from 'multer';
 import { z } from 'zod';
@@ -35,6 +39,24 @@ r.post('/bids/:id/strategy/regenerate', async (req, res) => res.json(await S.reg
 
 r.get('/bids/:id/plan', (req, res) => res.json(S.getPlan(u(req, res), req.params.id)));
 r.post('/bids/:id/plan/items', (req, res) => res.status(201).json(S.addPlanItem(u(req, res), req.params.id, parse(planItemSchema, req.body) as unknown as Record<string, unknown>)));
+const pathSegment = z.string({ error: '目录名称必须为文字' }).trim()
+  .refine(value => value === safeName(value), '目录名称不能为空，不能包含特殊字符或超过 140 字');
+const namingPatch = z.object({
+  customerFolder: z.string({ error: '客户目录必须为文字' }).trim().max(1400, '客户目录过长')
+    .refine(path => !path || path.split('/').every(part => part === safeName(part)), '客户目录必须是以 / 分隔的相对路径').optional(),
+  customerFileName: z.string({ error: '客户文件名必须为文字' }).trim()
+    .refine(name => !name || name === safeName(name), '客户文件名含特殊字符或超过 140 字').optional(),
+}, { error: '请填写需要修改的交付物目录或文件名' })
+  .refine(patch => patch.customerFolder !== undefined || patch.customerFileName !== undefined, '请填写需要修改的交付物目录或文件名');
+r.patch('/bids/:id/plan/items/:itemId', (req, res) => res.json(S.patchDeliverableNaming(u(req, res), req.params.id, req.params.itemId, parse(namingPatch, req.body))));
+r.patch('/bids/:id/delivery/:task', (req, res) => {
+  const user = u(req, res);
+  const { id, task } = req.params;
+  const delivery = board(user, id).stages.flatMap(stage => stage.tasks).find(item => item.id === task);
+  if (!delivery) throw new AppError('NOT_FOUND', '交付物不存在', 404);
+  assertRoundWritable(id, delivery.roundNo);
+  res.json(S.patchDeliverableNaming(user, id, delivery.bidItemId ?? delivery.recordId ?? task, parse(namingPatch, req.body)));
+});
 r.post('/bids/:id/plan/items/:itemId/reschedule', (req, res) => res.json(S.reschedulePlanItem(u(req, res), req.params.id, req.params.itemId, parse(rescheduleSchema, req.body))));
 r.post('/bids/:id/plan/items/:itemId/reopen', (req, res) => res.json(S.reopenPlanItem(u(req, res), req.params.id, req.params.itemId)));
 
@@ -44,7 +66,33 @@ r.post('/bids/:id/documents/:docId/parse', async (req, res) => res.json(await S.
 
 r.get('/bids/:id/meetings', (req, res) => res.json(S.listMeetings(u(req, res), req.params.id)));
 r.post('/bids/:id/meetings', (req, res) => res.status(201).json(S.addMeeting(u(req, res), req.params.id, parse(meetingSchema, req.body) as unknown as Record<string, unknown>)));
-r.get('/bids/:id/files', (req, res) => res.json(S.listFiles(u(req, res), req.params.id)));
+const filePath = z.array(pathSegment, { error: '目录必须为路径数组' }).min(1, '请选择文件夹')
+  .max(20, '目录层级不能超过 20 级')
+  .refine(path => FOLDER_ROOTS.some(root => root === path[0]), '请选择有效的根目录');
+const multipartPath = z.preprocess(value => {
+  if (typeof value !== 'string') return value;
+  try { return JSON.parse(value); } catch { return value; }
+}, filePath);
+const manualUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 1, fields: 1 } }).single('file');
+r.get('/bids/:id/files', (req, res) => res.json(bidFileRows(u(req, res), req.params.id)));
+r.get('/bids/:id/files/folders', (req, res) => res.json(bidFileFolders(u(req, res), req.params.id)));
+r.post('/bids/:id/files/folders', (req, res) => {
+  const { path } = parse(z.object({ path: filePath }, { error: '请填写文件夹路径' }), req.body);
+  res.status(201).json(createBidFileFolder(u(req, res), req.params.id, path));
+});
+r.post('/bids/:id/files', (req, res, next) => {
+  manualUpload(req, res, error => {
+    if (error) return next(new AppError('INVALID_ARGUMENT', '请上传 20 MB 以内的单个文件并填写目录', 400));
+    try {
+      const path = parse(multipartPath, req.body?.path);
+      if (!req.file?.size) throw new AppError('INVALID_ARGUMENT', '请选择非空文件', 400);
+      const name = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+      res.status(201).json(uploadBidFile(u(req, res), String(req.params.id), path, name, req.file.buffer));
+    } catch (uploadError) {
+      next(uploadError);
+    }
+  });
+});
 
 r.get('/bids/:id/todos', (req, res) => res.json(S.listTodos(u(req, res), req.params.id, q(req))));
 r.post('/bids/:id/todos', (req, res) => res.status(201).json(S.addTodo(u(req, res), req.params.id, parse(todoSchema, req.body) as unknown as Record<string, unknown>)));
@@ -120,8 +168,8 @@ const manualRequirementSchema = z.object({
   refined: refinedRequirement.optional(),
   strength: requirementStrength.optional(),
 }, { error: '请填写人工新增需求的信息' });
-r.get('/bids/:id/tender/files/:fileId', async (req, res) => {
-  const f = await S.tenderFile(u(req, res), req.params.id, req.params.fileId);
+r.get(['/bids/:id/tender/files/:fileId', '/bids/:id/files/:fileId'], async (req, res) => {
+  const f = await readBidFile(u(req, res), String(req.params.id), String(req.params.fileId));
   res.setHeader('Content-Type', f.mime);
   res.setHeader('Content-Disposition', `${f.inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`);
   res.setHeader('X-Content-Type-Options', 'nosniff');

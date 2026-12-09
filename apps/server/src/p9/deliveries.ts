@@ -1,5 +1,7 @@
 import { settingsForBid, persistSchedule } from './milestone-plan.ts';
-import { archiveEntries, archiveName } from '../../../../packages/contracts/delivery-archive.ts';
+import { archiveEntries, archiveFolders, archiveName } from '../../../../packages/contracts/delivery-archive.ts';
+import { deliverableFileName } from '../../../../packages/contracts/delivery-folders.ts';
+import { roundNoSchema } from '../../../../packages/contracts/p9.ts';
 import { extractFile } from '../tender/extract.ts';
 import { deliverySources, sourceOptions, linkSource, deliveryOriginal, pendingDeliveryRequirements, setDeliveryCompliance } from './delivery-source.ts';
 import express from 'express';
@@ -21,10 +23,10 @@ export function board(user: User, id: string): DeliveryBoard {
   return buildBoard(user, id).data;
 }
 
-function buildBoard(user: User, id: string, includeCancelledEvidence = false) {
+function buildBoard(user: User, id: string, includeAllEvidence = false) {
   const bid = loadBid(user, id);
   const settings = settingsForBid(bid);
-  const plan = settings.selectedSide && !includeCancelledEvidence ? tenderPackages(bid.deadlineAt, settings) :
+  const plan = settings.selectedSide && !includeAllEvidence ? tenderPackages(bid.deadlineAt, settings) :
     (['DC','AC'] as const).flatMap(selectedSide=>tenderPackages(bid.deadlineAt,{...settings,selectedSide}));
   const stages: DeliveryStage[] = plan.map(s => ({...s, tasks: []}));
   const records = db.prepare('SELECT task,filename,length(content) AS fileSize,revision,reason,state FROM p9_delivery_file WHERE bid=?').all(id) as unknown as Evidence[];
@@ -33,9 +35,9 @@ function buildBoard(user: User, id: string, includeCancelledEvidence = false) {
   const tasks = children<BidTask>(id, 'bid_task');
   const itemById = new Map(items.map(i => [i.id, i]));
   const linked = new Set(tasks.filter(t => t.source !== 'round-carry').map(t => t.bidItemId));
-  const cancelledRounds = new Set(includeCancelledEvidence ? roundsForBid(id).filter(r => r.status === 'cancelled').map(r => r.roundNo) : []);
+  const cancelledRounds = new Set(includeAllEvidence ? roundsForBid(id).filter(r => r.status === 'cancelled').map(r => r.roundNo) : []);
   const preserved = new Set<string>();
-  const historicalFiles = new Set<string>();
+
   function recordSide(title: string, item?: BidItem, task?: BidTask): TenderSide {
     const side = task?.tenderSide ?? item?.tenderSide;
     if (side === 'AC' || side === 'DC') return side;
@@ -44,17 +46,10 @@ function buildBoard(user: User, id: string, includeCancelledEvidence = false) {
   }
   function add(node: number, key: string, title: string, task?: BidTask, item?: BidItem, standardKey?: string, side = recordSide(title,item,task), cancelled = false) {
     const roundNo = task ? task.roundNo : item?.roundNo;
-    const preserve = includeCancelledEvidence && evidence.has(key) && (cancelled || cancelledRounds.has(roundNo ?? 1));
+    const preserve = includeAllEvidence && evidence.has(key) && (cancelled || cancelledRounds.has(roundNo ?? 1));
     if (cancelled && !preserve) return;
-    if (settings.selectedSide && side !== settings.selectedSide && !preserve) return;
-    if (preserve) {
-      preserved.add(key);
-      // The files page already reads ordinary archived files from the delivery board.
-      if (cancelled || (settings.selectedSide && side !== settings.selectedSide) ||
-          (!task && item && linked.has(item.id)) || evidence.get(key)?.state !== '已归档') {
-        historicalFiles.add(key);
-      }
-    }
+    if (settings.selectedSide && side !== settings.selectedSide && !(includeAllEvidence && evidence.has(key))) return;
+    if (preserve) preserved.add(key);
     const standard = !task && !item;
     const specs = plan.filter(s => s.side === side);
     const text = [title, item?.category].join(' ');
@@ -80,12 +75,13 @@ function buildBoard(user: User, id: string, includeCancelledEvidence = false) {
   const assigned = new Set<string>();
   const recordsByTask = [
     ...tasks.map(task => ({ task, item: task.bidItemId ? itemById.get(task.bidItemId) : undefined, record: task })),
-    ...items.filter(i => (!linked.has(i.id) && !(i.tenderKey && !i.requirementCount && i.status === 'pending')) ||
-      (includeCancelledEvidence && evidence.has(i.id) && (i.status === 'cancelled' || i.cancelled || cancelledRounds.has(i.roundNo ?? 1))))
+    ...items.filter(i => (!linked.has(i.id) && !(i.tenderKey && !i.requirementCount && i.status === 'pending' && !i.submissionSlot)) ||
+      (includeAllEvidence && evidence.has(i.id)))
       .map(item => ({ task: undefined, item, record: item })),
   ].map(entry => ({ ...entry, cancelled: entry.record.status === 'cancelled' || (!entry.task && entry.item?.cancelled === true) }));
-  for (const s of settings.selectedSide ? plan.filter(s => s.side === settings.selectedSide) : []) {
+  for (const s of plan.filter(s => s.side === settings.selectedSide || (includeAllEvidence && evidence.has(s.taskKey)))) {
     const source = recordsByTask.find(({record, task, cancelled}) => !cancelled && !assigned.has(record.id)
+      && (!includeAllEvidence || recordSide(record.title, itemById.get(task?.bidItemId || record.id), task) === s.side)
       && (record.roundNo ?? 1) === 1 && task?.source !== 'round-carry'
       && (record.title === s.planTitle || (s.side === settings.side && record.title === s.name)));
     if (!source) {
@@ -98,31 +94,39 @@ function buildBoard(user: User, id: string, includeCancelledEvidence = false) {
     add(s.node,key,s.output,source.task,source.item,s.key,s.side);
     assigned.add(source.record.id);
   }
-  if (settings.selectedSide===settings.side && evidence.has('stage-1')) add(1,'stage-1','投标策略确认稿',undefined,undefined,'release');
+  if ((settings.selectedSide === settings.side || includeAllEvidence) && evidence.has('stage-1')) {
+    add(1, 'stage-1', '投标策略确认稿', undefined, undefined, 'release', settings.side);
+  }
   for (const {record,task,item,cancelled} of recordsByTask) {
     if (!assigned.has(record.id)) add(record.node,record.id,record.title,task,item,undefined,undefined,cancelled);
   }
   const data: DeliveryBoard = { settings, today: todayStr(), deadline: bid.deadlineAt,
     submitted: !!bid.submission || ['submitted','awarded'].includes(bid.status),
     stages: stages.filter(s => s.side === settings.selectedSide || s.tasks.length) };
-  return { data, preserved, historicalFiles, cancelledRounds };
+  return { data, preserved, cancelledRounds };
 }
 
 export function deliveryFileRows(user: User, bid: string) {
-  const { data, historicalFiles } = buildBoard(user, bid, true);
-  return data.stages.flatMap(stage => stage.tasks.filter(t => historicalFiles.has(t.id))
-    .map(task => ({
-      id: 'delivery:' + task.id,
-      filename: task.filename,
-      category: '投标文件',
-      version: 'r' + task.revision,
-      size: task.fileSize === undefined ? '' : task.fileSize + ' B',
-      status: '历史',
-      uploader: task.owner,
-      roundNo: task.roundNo,
-      tenderFileId: 'delivery:' + task.id,
-      delivery: { id: task.id, revision: task.revision },
-    })));
+  const { data, preserved } = buildBoard(user, bid, true);
+  const roundNames = new Map(roundsForBid(bid).map(round => [round.roundNo, round.name]));
+  return data.stages.flatMap(stage => stage.tasks.filter(task => task.filename)
+    .map(task => {
+      const path = archiveFolders(stage.key, task, no => roundNames.get(no));
+      return {
+        id: 'delivery:' + task.id,
+        filename: task.state === '已归档' || preserved.has(task.id) ? deliverableFileName(task) : task.filename,
+        originalFilename: task.filename,
+        category: path[0],
+        version: 'r' + task.revision,
+        size: task.fileSize === undefined ? '' : task.fileSize + ' B',
+        status: preserved.has(task.id) ? '历史' : task.state === '已归档' ? '已归档' : '进行中',
+        uploader: task.owner,
+        roundNo: task.roundNo ?? 1,
+        path,
+        tenderFileId: 'delivery:' + task.id,
+        delivery: { id: task.id, revision: task.revision },
+      };
+    }));
 }
 
 export function readDeliveryFile(user: User, bid: string, task: string, revision?: number) {
@@ -282,17 +286,33 @@ deliveryRoutes.post(root + '/:task/review', (req,res) => {
 deliveryRoutes.post(root + '/archive', async (req,res) => {
   const bid = String(req.params.bid);
   const { data, preserved, cancelledRounds } = buildBoard(res.locals.user, bid, true);
+  const rounds = roundsForBid(bid);
+  const requestedRound = req.get('X-Delivery-Round');
+  const roundNo = requestedRound === undefined ? undefined
+    : roundNoSchema.parse(/^[1-9]\d*$/.test(requestedRound) ? Number(requestedRound) : NaN);
+  if (roundNo !== undefined) {
+    if (!rounds.some(round => round.roundNo === roundNo) && !(rounds.length === 0 && roundNo === 1)) {
+      throw new AppError('INVALID_ARGUMENT','投标轮次不存在',400);
+    }
+    if (cancelledRounds.has(roundNo)) throw new AppError('INVALID_ARGUMENT', `R${roundNo} 已撤销，不能生成递交包`, 400);
+    assertRoundWritable(bid, roundNo);
+  }
   const zip = new JSZip();
   const included: DeliveryTask[] = [];
   const requested = req.get('X-Delivery-Task');
   const target = requested && decodeURIComponent(requested);
   const selected = data.stages.flatMap(s => s.tasks).find(task => task.id === target);
+  if (target && !selected) throw new AppError('NOT_FOUND', '任务不存在', 404);
+  if (selected && roundNo !== undefined && (selected.roundNo ?? 1) !== roundNo) {
+    throw new AppError('INVALID_ARGUMENT', '交付物不属于指定轮次', 400);
+  }
   if (selected && !cancelledRounds.has(selected.roundNo ?? 1)) assertRoundWritable(bid, selected.roundNo);
   // A cancelled task's file is eligible for download even if it never passed review.
   for (const stage of data.stages) {
     stage.tasks = stage.tasks.map(task => preserved.has(task.id) ? { ...task, state: '已归档' } : task);
   }
-  for (const {folders, name, task} of archiveEntries(data)) {
+  const roundNames = new Map(rounds.map(round => [round.roundNo, round.name]));
+  for (const {folders, name, task} of archiveEntries(data, { roundNo, roundName: no => roundNames.get(no) })) {
     if (target && task.id !== target) continue;
     if (!cancelledRounds.has(task.roundNo ?? 1)) assertRoundWritable(bid, task.roundNo);
     const row = db.prepare('SELECT content FROM p9_delivery_file WHERE bid=? AND task=?').get(bid,task.id)!;

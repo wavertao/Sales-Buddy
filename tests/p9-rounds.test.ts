@@ -253,7 +253,7 @@ test('011.6–8 从 R4 回退 R2 保留历史文件、报价、澄清和会议�
   await advance(bid, '第三轮留档', { lockPrevious: true });
   const cancelR3 = await addTodo(bid, '第三轮未完成待办');
   const done = await addTodo(bid, '第三轮已完成待办');
-  const completed = await complete(bid, done.id);
+  await complete(bid, done.id);
   const item = await addItem(bid, '第三轮未完成计划');
   const fileTask = taskFor(await delivery(bid), cancelR3.id);
   await upload(bid, fileTask.id, 'r3-pending.txt', '第三轮原件');
@@ -268,6 +268,9 @@ test('011.6–8 从 R4 回退 R2 保留历史文件、报价、澄清和会议�
   const before = await detail(bid);
   saveBid({ ...before.bid, currentNode: 7 });
   const beforeQuotes = await quotes(bid);
+  const beforeTodos = await todos(bid);
+  const beforeDoc = (await json<BidDoc[]>(bid + '/documents')).find(row => row.id === doc.id);
+  assert.ok(beforeDoc);
   const reason = '客户调整要求';
   const changed = await rollback(bid, 2, reason);
   assert.deepEqual(changed.rounds.map(round => round.status), ['done', 'current', 'cancelled', 'cancelled']);
@@ -285,14 +288,18 @@ test('011.6–8 从 R4 回退 R2 保留历史文件、报价、澄清和会议�
     assert.equal(task.comments.at(-1)?.author, '系统');
     assert.ok(task.comments.at(-1)?.text.includes(reason));
   }
-  assert.deepEqual(currentTodos.find(row => row.id === done.id), completed.task);
-  assert.deepEqual(currentTodos.find(row => row.id === keep.id), keep);
+  assert.deepEqual(currentTodos.find(row => row.id === done.id), beforeTodos.find(row => row.id === done.id));
+  assert.deepEqual(currentTodos.find(row => row.id === keep.id), beforeTodos.find(row => row.id === keep.id));
   assert.deepEqual(await quotes(bid), beforeQuotes);
   assert.equal((await detail(bid)).bid.currentNode, 7);
   assert.ok(!(await delivery(bid)).some(row => row.recordId === cancelR3.id || row.recordId === item.id));
 
-  const files = await json<Array<BidDoc & { delivery?: { id: string; revision: number } }>>(bid + '/files');
-  assert.deepEqual(files.find(row => row.id === doc.id), doc);
+  const files = await json<Array<BidDoc & { path: string[]; delivery?: { id: string; revision: number } }>>(bid + '/files');
+  const retainedDoc = files.find(row => row.id === doc.id);
+  assert.ok(retainedDoc);
+  const { path: storedPath, ...storedDoc } = retainedDoc;
+  assert.deepEqual(storedDoc, beforeDoc);
+  assert.deepEqual(storedPath, ['招标文件', 'R3 第三轮留档']);
   const retained = files.find(row => row.delivery?.id === fileTask.id);
   assert.equal(retained?.filename, 'r3-pending.txt');
   assert.equal(retained.roundNo, 3);

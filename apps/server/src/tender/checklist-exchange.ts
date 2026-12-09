@@ -1,5 +1,4 @@
 import type { Response, Router } from 'express';
-import JSZip from 'jszip';
 import multer from 'multer';
 import { z } from 'zod';
 import { AppError, type User } from '../../../../packages/contracts/index.ts';
@@ -14,6 +13,7 @@ import { extractFile, extOf, readXlsxRows } from './extract.ts';
 import { defaultModelCall } from './judge.ts';
 import { getRules, getChecklistDraft, ruleSetSchema, saveChecklistDraft } from './rules.ts';
 import { getJob, startJob } from './service.ts';
+import { writeSingleSheetXlsx } from './write-xlsx.ts';
 
 type ModelCall = typeof defaultModelCall;
 const parseReply = (raw: string): unknown => JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim());
@@ -161,13 +161,6 @@ const optionalColumns = ['适用项目类型'];
 const riskLabels = { veto: '否决', high: '高风险', medium: '中风险', low: '低风险' } as const;
 const riskByLabel = { 否决: 'veto', 高: 'high', 中: 'medium', 低: 'low', 高风险: 'high', 中风险: 'medium', 低风险: 'low' } as const;
 const formatRedLines = (lines: ReviewItem['redLines']) => lines.map((line) => line.text + '｜' + riskLabels[line.level]).join('\n');
-const escapeXml = (value: string) => value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
-  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r/g, '&#13;');
-const xmlNs = 'http://schemas.openxmlformats.org/';
-const spreadsheetNs = xmlNs + 'spreadsheetml/2006/main';
-const officeRels = xmlNs + 'officeDocument/2006/relationships';
-const packageRels = xmlNs + 'package/2006/relationships';
-
 export async function exportChecklist(rules: ChecklistDraft) {
   const rows = [[...columns, ...optionalColumns], ...rules.items.map((item) => {
     const module = rules.modules.find((entry) => entry.id === item.moduleId);
@@ -178,21 +171,7 @@ export async function exportChecklist(rules: ChecklistDraft) {
       (item.applicability ?? ['全部']).join('、'),
     ];
   })];
-  const zip = new JSZip();
-  zip.file('[Content_Types].xml',
-    '<Types xmlns="' + xmlNs + 'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
-    '<Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
-    '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
-  const relationships = (kind: string, target: string) =>
-    '<Relationships xmlns="' + packageRels + '"><Relationship Id="rId1" Type="' + officeRels + '/' + kind + '" Target="' + target + '"/></Relationships>';
-  zip.file('_rels/.rels', relationships('officeDocument', 'xl/workbook.xml'));
-  zip.file('xl/_rels/workbook.xml.rels', relationships('worksheet', 'worksheets/sheet1.xml'));
-  zip.file('xl/workbook.xml', '<workbook xmlns="' + spreadsheetNs + '" xmlns:r="' + officeRels + '"><sheets><sheet name="审查清单" sheetId="1" r:id="rId1"/></sheets></workbook>');
-  const sheetRows = rows.map((cells, index) => '<row r="' + (index + 1) + '">' + cells.map((value, columnIndex) =>
-    '<c r="' + String.fromCharCode(65 + columnIndex) + (index + 1) + '" t="inlineStr"><is><t xml:space="preserve">' +
-    escapeXml(value) + '</t></is></c>').join('') + '</row>').join('');
-  zip.file('xl/worksheets/sheet1.xml', '<worksheet xmlns="' + spreadsheetNs + '"><sheetData>' + sheetRows + '</sheetData></worksheet>');
-  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+  return writeSingleSheetXlsx('审查清单', rows);
 }
 
 function csvRows(bytes: Buffer) {

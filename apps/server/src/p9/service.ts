@@ -1,5 +1,6 @@
 import { board, deliveryFileRows, readDeliveryFile } from './deliveries.ts';
 import { settingsForBid, currentDraft, persistSchedule } from './milestone-plan.ts';
+import { safeName } from '../../../../packages/contracts/delivery-folders.ts';
 import { inheritTenderPlan } from '../../../../packages/contracts/tender-milestones.ts';
 import { applyPublication } from '../../../../packages/contracts/tender-publication.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
@@ -19,7 +20,7 @@ import { getRun, parseSample, parseUpload, readRunFile, runningJobForBid, startJ
 import { getRules } from '../tender/rules.ts';
 import { applyFeedback, excludedOf, refreshTenderReview, reviewClause } from '../tender/review.ts';
 import { appendManualRequirements, applyRequirementCompliance, requirementCounts, saveManualRequirement, type RequirementCompliance } from '../tender/requirements.ts';
-import { fallbackGroups, makeGrouper, resolveWorkItemOwner, strongestOf, type Grouper } from '../tender/workitems.ts';
+import { fallbackGroups, makeGrouper, resolveWorkItemOwner, strongestOf, submissionWorkItems, type Grouper } from '../tender/workitems.ts';
 import { modelStatus } from '../model.ts';
 import { finalizeParseStats, measureParsePhase, runInParseStats, startParsePhase } from '../parse-stats.ts';
 import type { SourceFile } from '../tender/extract.ts';
@@ -310,6 +311,30 @@ export function reopenPlanItem(user: User, bidId: string, itemId: string) {
   const task = children<BidTask>(bidId, 'bid_task').find((t) => t.bidItemId === item.id && (t.roundNo ?? 1) === (item.roundNo ?? 1) && (t.status === 'done' || t.status === 'cancelled'));
   if (task) reopenTaskRecord(bid, task, user);
   return next;
+}
+export function patchDeliverableNaming(user: User, bidId: string, itemId: string, patch: { customerFolder?: string; customerFileName?: string }) {
+  const bid = loadBid(user, bidId);
+  const item = loadChild<BidItem>(user, bid, itemId, 'bid_item');
+  assertRoundWritable(bidId, item.roundNo);
+  const override = { ...item.customerNamingOverride };
+  const updated: BidItem = { ...item, customerNamingOverride: override };
+  if (patch.customerFolder !== undefined) {
+    const parts = patch.customerFolder.split('/').map((part) => part.trim()).filter(Boolean);
+    if (patch.customerFolder.trim().startsWith('/') || parts.some((part) => part === '.' || part === '..' || /[\\:\u0000-\u001f]/.test(part))) {
+      throw new AppError('INVALID_ARGUMENT', '客户目录必须为投标文件下的相对路径', 400);
+    }
+    updated.customerFolder = parts.length ? parts.map(safeName).join('/') : undefined;
+    override.folder = true;
+  }
+  if (patch.customerFileName !== undefined) {
+    const name = patch.customerFileName.trim();
+    if (name && (name === '.' || name === '..' || /[\\/:\u0000-\u001f]/.test(name))) {
+      throw new AppError('INVALID_ARGUMENT', '请输入单一客户文件名', 400);
+    }
+    updated.customerFileName = name ? safeName(name) : undefined;
+    override.fileName = true;
+  }
+  return saveChild(updated);
 }
 function reopenTaskRecord(bid: P9Bid, task: BidTask, user: User): BidTask {
   return saveChild({ ...task, status: 'todo', completedAt: null, updatedAt: stamp(),
@@ -946,9 +971,16 @@ export async function parseTenderForBid(user: User, bidId: string, input: Tender
     const applicableItems = result.items.filter((item) => validityOf(item) !== 'na' && !item.manual);
     if (grouper && applicableItems.length) {
       try {
-        result.workItems = await measureParsePhase('group', () => grouper(applicableItems, result.schedules || [], onProgress || (() => undefined), rules.modules, rules.roles));
+        const catalog = result.submission ? [
+          ...result.submission.folders.map((folder) => folder.split('/').at(-1)!),
+          ...result.submission.templates.map(({ fileName }) => fileName),
+        ] : [];
+        result.workItems = await measureParsePhase('group', () => grouper(applicableItems, catalog, onProgress || (() => undefined), rules.modules, rules.roles));
       }
       catch { result.workItems = undefined; }
+    }
+    if (result.submission) {
+      result.workItems = submissionWorkItems(result.submission, applicableItems, result.workItems || [], rules.modules);
     }
     assertRoundWritable(bidId, roundNo);
     saveChild(doc);
@@ -965,31 +997,42 @@ export async function parseTenderForBid(user: User, bidId: string, input: Tender
     return { doc, result, items: out, pipeline: next.aiPipeline };
   });
 }
+const customerSlot = (work: TenderWorkItem) => /^customer-(folder|template)\|/.test(work.key);
+
 function planTenderItems(result: TenderParseResult, modules: ChecklistModule[]) {
   const applicableItems = result.items.filter((item) => validityOf(item) !== 'na');
   const byKey = new Map(applicableItems.map((i) => [i.clauseKey || i.id, i]));
   const placed = new Set<string>();
   const plan: { w: TenderWorkItem; its: DecompItem[] }[] = [];
   for (const w of result.workItems || []) {
-    const its = w.requirementKeys.map((k) => byKey.get(k)).filter((i): i is DecompItem => !!i && i.category === w.category && !placed.has(i.clauseKey || i.id));
+    const its = w.requirementKeys.map((k) => byKey.get(k)).filter((i): i is DecompItem => !!i && (i.category === w.category || customerSlot(w) || w.key === 'manual-unassigned') && !placed.has(i.clauseKey || i.id));
     its.forEach((i) => placed.add(i.clauseKey || i.id));
     plan.push({ w, its });
   }
-  for (const w of fallbackGroups(applicableItems.filter((i) => !placed.has(i.clauseKey || i.id)), modules)) {
+  for (const w of fallbackGroups(applicableItems.filter((i) => !placed.has(i.clauseKey || i.id) && !(i.manual && result.submission)), modules)) {
     const prev = plan.find((p) => p.w.key === w.key);
     const its = w.requirementKeys.map((k) => byKey.get(k)!);
     if (prev) prev.its.push(...its); else plan.push({ w, its });
   }
-  // 人工「移到其他工作项」优先：从原分组挪到指定分组（指定的分组已不存在就留在原处）
-  for (const it of result.items.filter((i) => i.workItemKey)) {
-    const to = plan.find((p) => p.w.key === it.workItemKey);
+  for (const it of applicableItems.filter((i) => i.workItemKey || (i.manual && result.submission))) {
     const from = plan.find((p) => p.its.includes(it));
-    if (!to || !from || to === from) continue;
-    if (to.w.category !== it.category && (to.w.category === 'unassigned' || it.category === 'unassigned')) continue;
-    from.its.splice(from.its.indexOf(it), 1);
+    let to = plan.find((p) => p.w.key === it.workItemKey);
+    if (!to && it.manual && result.submission) {
+      to = plan.find((p) => p.w.category === it.category && (p.its.length || customerSlot(p.w)));
+      if (!to) {
+        to = plan.find((p) => p.w.key === 'manual-unassigned');
+        if (!to) {
+          to = { w: { key: 'manual-unassigned', category: 'unassigned', title: '未归类', deliverable: '', requirementKeys: [], source: 'fallback' }, its: [] };
+          plan.push(to);
+        }
+      }
+    }
+    if (!to || to === from) continue;
+    if (!it.manual && to.w.category !== it.category && (to.w.category === 'unassigned' || it.category === 'unassigned')) continue;
+    if (from) from.its.splice(from.its.indexOf(it), 1);
     to.its.push(it);
   }
-  return plan.filter((p) => p.its.length);
+  return plan.filter((p) => p.its.length || customerSlot(p.w));
 }
 
 /** 写回当前分组。已开始的条目不动，已移空的待办条目清零留痕。 */
@@ -1007,6 +1050,7 @@ function syncTenderItems(bid: P9Bid, result: TenderParseResult, modules: Checkli
   for (const { w, its } of plan) {
     const key = w.key;
     const first = its[0];
+    const prev = existing.get(key);
     const mandatory = its.filter((i) => i.strength === 'mandatory' || i.strength === 'prohibited').length;
     const risky = its.filter((i) => i.risks.length).length;
     const reviewCount = its.filter((i) => validityOf(i) === 'tbc').length;
@@ -1015,14 +1059,16 @@ function syncTenderItems(bid: P9Bid, result: TenderParseResult, modules: Checkli
     const files = [...new Set(its.map((i) => i.fileName))];
     const fields = {
       title: w.title,
-      category: tenderCategoryLabel(first.category, modules),
-      sourceClause: `${files.length > 1 ? `${files.length} 个文件` : files[0]} · ${its.length} 条要求${mandatory ? ` · 强制 ${mandatory}` : ''}${risky ? ` · 风险 ${risky}` : ''}`,
+      category: tenderCategoryLabel(w.category, modules),
+      sourceClause: files.length ? `${files.length > 1 ? `${files.length} 个文件` : files[0]} · ${its.length} 条要求${mandatory ? ` · 强制 ${mandatory}` : ''}${risky ? ` · 风险 ${risky}` : ''}` : '客户约定的递交目录或模板',
       deliverable: w.deliverable || '', strength: strongestOf(its) || null, grouping: w.source,
-      assigneeRole: w.owner || first.owner, ownerReason: w.ownerReason, reviewerRole: first.reviewer, end: dues[0] || fallbackEnd,
+      assigneeRole: w.owner || first?.owner || 'SLS', ownerReason: w.ownerReason, reviewerRole: first?.reviewer || 'BSPD', end: dues[0] || fallbackEnd,
+      submissionSlot: customerSlot(w) || undefined,
+      customerFolder: prev?.customerNamingOverride?.folder ? prev.customerFolder : w.customerFolder,
+      customerFileName: prev?.customerNamingOverride?.fileName ? prev.customerFileName : w.customerFileName,
       tenderKey: key, tenderRunId: result.id, requirementIds: its.map((i) => i.id),
       requirementCount: its.length, ...requirementCounts(its), mandatoryCount: mandatory, riskCount: risky, reviewCount, amended: its.some((i) => i.amended),
     };
-    const prev = existing.get(key);
     if (prev && prev.status !== 'pending') continue;
     const rec: BidItem = prev
       ? { ...prev, ...fields, updatedAt: stamp() }
@@ -1031,8 +1077,8 @@ function syncTenderItems(bid: P9Bid, result: TenderParseResult, modules: Checkli
   }
   const activeKeys = new Set(plan.map(({ w }) => w.key));
   for (const [key, prev] of existing) {
-    if (activeKeys.has(key) || prev.status !== 'pending' || !prev.requirementCount) continue;
-    saveChild({ ...prev, tenderRunId: result.id, requirementIds: [], requirementCount: 0, ...requirementCounts([]), mandatoryCount: 0, riskCount: 0, reviewCount: 0, sourceClause: `${String(prev.sourceClause).split(' · ')[0]} · 要求已全部改走`, updatedAt: stamp() });
+    if (activeKeys.has(key) || prev.status !== 'pending' || (!prev.requirementCount && !prev.submissionSlot)) continue;
+    saveChild({ ...prev, tenderRunId: result.id, submissionSlot: undefined, requirementIds: [], requirementCount: 0, ...requirementCounts([]), mandatoryCount: 0, riskCount: 0, reviewCount: 0, sourceClause: `${String(prev.sourceClause).split(' · ')[0]} · 要求已全部改走`, updatedAt: stamp() });
   }
   return out;
 }
@@ -1140,7 +1186,7 @@ const assertEditable = (bidId: string) => {
   if (b?.status === 'approved') throw new AppError('CONFLICT', '拆标分解表已通过 BSD 审核并下发，如需修改请上传新版', 409);
 };
 const tenderItems = (bidId: string, roundNo: number) => children<BidItem>(bidId, 'bid_item')
-  .filter((x) => (x.roundNo ?? 1) === roundNo && x.tenderKey && x.status !== 'cancelled' && (x.requirementCount || x.status !== 'pending'));
+  .filter((x) => (x.roundNo ?? 1) === roundNo && x.tenderKey && x.status !== 'cancelled' && (x.requirementCount || x.submissionSlot || x.status !== 'pending'));
 export function submitTenderBsd(user: User, bidId: string, notes?: string) {
   const bid = loadBid(user, bidId);
   if (runningJobForBid(bidId)) throw new AppError('CONFLICT', '正在解析，请等解析完成后再提交', 409);
@@ -1180,7 +1226,7 @@ export function reviewTenderBsd(user: User, bidId: string, body: { decision: 'ap
   const tasks = children<BidTask>(bidId, 'bid_task');
   let dispatched = 0;
   for (const it of tenderItems(bidId, doc.roundNo ?? 1)) {
-    if (!Number(it.requirementCount)) continue;
+    if (!Number(it.requirementCount) && !it.submissionSlot) continue;
     if (it.status === 'pending') saveChild({ ...it, status: 'dispatched', updatedAt: now });
     if (tasks.some((t) => t.bidItemId === it.id && t.status !== 'cancelled')) continue;
     const review = Number(it.reviewCount || 0);

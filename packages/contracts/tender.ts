@@ -331,6 +331,7 @@ export interface TenderWorkItem {
   suggestedOwner?: TeamRole; ownerReason?: string;
   /** 包含的要求，按 clauseKey 记，改判、重排编号后仍能对上 */
   requirementKeys: string[]; source: 'model' | 'fallback';
+  customerFolder?: string; customerFileName?: string;
 }
 /** 人工改判：同一投标下按 clauseKey 记一条，重传新版后继续生效；也是后续自进化的标准答案。 */
 export interface ClauseReview {
@@ -381,7 +382,15 @@ export interface TenderModelUsage {
   promptChars: { avg: number; max: number };
 }
 
+export interface TenderSubmission {
+  root: string;
+  folders: string[];
+  templates: { path: string; fileName: string }[];
+  evidence?: string;
+}
+
 export interface TenderParseResult {
+  submission?: TenderSubmission;
   modules?: { id: string; name: string; order: number }[];
   timing?: TenderParseTiming;
   modelUsage?: TenderModelUsage;

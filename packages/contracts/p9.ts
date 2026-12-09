@@ -83,6 +83,8 @@ export type P9Bid = {
 };
 export type BidItem = {
   roundNo?: number;
+  customerFolder?: string; customerFileName?: string; submissionSlot?: boolean;
+  customerNamingOverride?: { folder?: boolean; fileName?: boolean };
   validCount?: number; tbcCount?: number; complianceDone?: number; deviationCount?: number; clarifyCount?: number;
   id: string; type: 'bid_item'; bidId: string; customerId: string; title: string;
   category: string; sourceClause: string; node: BidNode; assigneeId: string | null;
