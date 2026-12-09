@@ -781,6 +781,41 @@ test('纯规则保留归属重复的独立子需求，并标注共享精确术�
   assert.equal(sharedAttachment.items.length, 1);
 });
 
+test('纯规则拆出的子需求分别判断强度和风险', async () => {
+  const cfg = rules();
+  cfg.modules = DEFAULT_CHECKLIST.modules;
+  cfg.items = DEFAULT_CHECKLIST.items.filter(({ id }) => id === 'ri-000021' || id === 'ri-000022');
+  const capacity = '投标人不得在容量测试中承担无限责任';
+  const rte = '投标人必须提交 RTE 测试的原始计量记录。';
+  const result = await parsePackage(cfg, '测试包', [
+    txt('招标文件正文.txt', '第四章 技术要求\n' + capacity + '并且' + rte),
+  ], 'upload');
+  const prohibited = result.items.find(({ text }) => text === capacity);
+  const mandatory = result.items.find(({ text }) => text === rte);
+  assert.equal(prohibited?.strength, 'prohibited');
+  assert.equal(prohibited?.ruleStrength, 'prohibited');
+  assert.ok(prohibited?.risks.some(({ label }) => label === '无限责任 / 无上限赔偿'));
+  assert.equal(mandatory?.strength, 'mandatory');
+  assert.equal(mandatory?.ruleStrength, 'mandatory');
+  assert.deepEqual(mandatory?.risks, []);
+});
+
+test('子需求使用完整文本去重，保留相同长前缀下的不同阈值和比较符', async () => {
+  const cfg = rules();
+  cfg.modules = DEFAULT_CHECKLIST.modules;
+  cfg.items = DEFAULT_CHECKLIST.items.filter(({ id }) => id === 'ri-000021' || id === 'ri-000022');
+  const prefix = '投标人必须提交容量测试结果以证明' + '电站在额定功率运行条件下'.repeat(13) + '的可用容量';
+  const capacity = [prefix + '>90.5%', prefix + '≥90.5%', prefix + '≥90.6%'];
+  const rte = '投标人应提交 RTE 测试原始记录及计量边界说明。';
+  const first = [...capacity, rte].join('并且');
+  const repeated = [capacity[0], rte].join('并且');
+  const result = await parsePackage(cfg, '测试包', [
+    txt('招标文件正文.txt', ['第四章 技术要求', first, repeated].join('\n')),
+  ], 'upload');
+  assert.deepEqual(result.items.map(({ text }) => text), [...capacity, rte]);
+  assert.equal(new Set(result.items.map(({ clauseKey }) => clauseKey)).size, 4);
+});
+
 test('007 模块快照按解析版本读取，未匹配审查项不退回历史类别', async () => {
   const { getRun } = await import('../apps/server/src/tender/service.ts');
   const cfg = rules();
