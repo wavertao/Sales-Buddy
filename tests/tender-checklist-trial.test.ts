@@ -158,6 +158,7 @@ test('单项试跑只送当前审查项，并比较新判定的跨项命中', as
         isRequirement: true, party: key === 'owner' ? 'owner' : 'bidder', category: item.moduleId, risks: [],
         quote: text, summary: '', reason: '', confidence: 1, reviewItem: key === 'parent-only' || key === 'invalid-child-fallback' ? item.id : other.id,
         requirements: [{
+          ...(key === 'cross-reference-only' ? { strength: 'prohibited' as const } : {}),
           text: key.startsWith('invalid-child') ? '文档中不存在的质保要求' : text,
           reviewItem: key === 'direct' || key.startsWith('invalid-child') ? item.id : other.id,
           alsoInvolved: key === 'missing' || key === 'parent-only' ? [] : [item.id],
@@ -171,4 +172,89 @@ test('单项试跑只送当前审查项，并比较新判定的跨项命中', as
     covered: 'same', 'cross-reference-only': 'same', missing: 'missing', direct: 'extra', owner: 'missing',
     'parent-only': 'missing', 'invalid-child': 'missing', 'invalid-child-fallback': 'same',
   });
+});
+
+test('单项试跑用当前审查项可见子需求的最高风险与同一条历史记录比较', async () => {
+  const { makeJudge } = await import('../apps/server/src/tender/judge.ts');
+  const other = { ...item, id: 'ri-other', name: '交付记录', terms: ['交付记录'] };
+  const ordinary = '需核对质保日期';
+  const veto = '需提供质保条件说明';
+  const risk = '需提供质保台账';
+  const unrelated = '需提交交付记录';
+  const current = { ...getRules(), items: [other, item] };
+  const sources = [
+    { source: clause('child-veto', ordinary + '，' + veto), gold: 'normal' as const, marked: false },
+    { source: clause('child-risk', risk + '，' + unrelated), gold: 'normal' as const, marked: false },
+    { source: clause('historical-cross', unrelated + '，' + ordinary), gold: 'normal' as const, marked: false },
+  ];
+  const childRisk = [{ label: '质保追溯风险', severity: 'medium', advice: '' }];
+  const judge = makeJudge(async (_system, user) => {
+    const batch = JSON.parse(user) as { key: string; text: string }[];
+    return JSON.stringify({ results: batch.map(({ key, text }) => ({
+      key, quote: text, category: item.moduleId, isRequirement: true, party: 'bidder', confidence: 1,
+      reviewItem: item.id, strength: key === 'child-risk' ? 'prohibited' : 'recommended',
+      risks: key === 'child-risk' ? [{ label: '整段风险', severity: 'high' }] : [],
+      requirements: key === 'child-veto' ? [
+        { text: ordinary, reviewItem: item.id },
+        { text: veto, reviewItem: item.id, strength: 'prohibited', risks: childRisk },
+      ] : key === 'child-risk' ? [
+        { text: risk, reviewItem: item.id, strength: 'mandatory', risks: childRisk },
+        { text: unrelated, reviewItem: other.id, strength: 'prohibited' },
+      ] : [
+        { text: unrelated, reviewItem: other.id, alsoInvolved: [item.id], strength: 'mandatory', risks: childRisk },
+        { text: ordinary, reviewItem: item.id, strength: 'required' },
+      ],
+    })) });
+  }, 'model', 'checklist-trial-subrequirements');
+  const report = await compareItemTrial(item, current, [{ bid, clauses: sources }], progress, judge);
+  assert.deepEqual(report.bids[0].rows.map(({ clauseKey, kind, gold, now, excerpt }) => ({ clauseKey, kind, gold, now, excerpt })), [
+    { clauseKey: 'child-veto', kind: 'wrong', gold: 'normal', now: 'veto', excerpt: veto },
+    { clauseKey: 'child-risk', kind: 'wrong', gold: 'normal', now: 'medium', excerpt: risk },
+    { clauseKey: 'historical-cross', kind: 'wrong', gold: 'normal', now: 'medium', excerpt: unrelated },
+  ]);
+});
+
+test('单项试跑只比较归于该子需求和审查项的范围红线证据', async () => {
+  const { makeJudge } = await import('../apps/server/src/tender/judge.ts');
+  const threshold = {
+    id: 'warranty-minimum', text: '质保期限不得短于五年', level: 'high' as const,
+    compiled: { mode: 'check' as const, field: '质保期', op: '<' as const, value: 5, unit: '年' },
+  };
+  const semantic = { id: 'warranty-exclusion', text: '质保不含备件', level: 'veto' as const };
+  const missing = {
+    id: 'warranty-missing', text: '未写明质保期', level: 'medium' as const,
+    compiled: { mode: 'check' as const, field: '质保期', op: 'missing' as const },
+  };
+  const target = { ...item, redLines: [threshold, semantic, missing] };
+  const other = { ...target, id: 'ri-other', name: '备件清单', terms: ['备件'] };
+  const warranty = '质保期为 3 年';
+  const parts = '质保不含备件';
+  const text = warranty + '，' + parts;
+  const values = [{ field: '质保期', value: 3, unit: '年' }];
+  const sources = ['scoped', 'parent-only', 'cross-red-line'].map((key) => ({
+    source: clause(key, text), gold: 'normal' as const, marked: false,
+  }));
+  const judge = makeJudge(async (_system, user) => {
+    const batch = JSON.parse(user) as { key: string; text: string }[];
+    return JSON.stringify({ results: batch.map(({ key, text }) => ({
+      key, quote: text, category: item.moduleId, isRequirement: true, party: 'bidder', confidence: 1,
+      reviewItem: target.id, values, redLines: [semantic.id],
+      requirements: [
+        { text: warranty, reviewItem: target.id, ...(key === 'explicit-empty' ? { values: [] } : key === 'scoped' ? { values } : {}) },
+        { text: parts, reviewItem: other.id, ...(key === 'cross-red-line' ? { alsoInvolved: [target.id], redLines: [semantic.id] } : {}) },
+      ],
+    })) });
+  }, 'model', 'checklist-trial-scoped-checks');
+  const current = { ...getRules(), items: [target, other] };
+  const compare = (clauses: typeof sources) => compareItemTrial(target, current, [{ bid, clauses }], progress, judge);
+  const report = await compare(sources);
+  assert.deepEqual(report.bids[0].rows.map(({ clauseKey, kind, now }) => ({ clauseKey, kind, now })), [
+    { clauseKey: 'scoped', kind: 'wrong', now: 'high' },
+    { clauseKey: 'parent-only', kind: 'same', now: 'normal' },
+    { clauseKey: 'cross-red-line', kind: 'same', now: 'normal' },
+  ]);
+  const unverified = await compare([sources[1]]);
+  assert.equal(unverified.bids[0].rows[0].now, 'normal');
+  const absent = await compare([{ ...sources[1], source: clause('explicit-empty', text) }]);
+  assert.equal(absent.bids[0].rows[0].now, 'medium');
 });

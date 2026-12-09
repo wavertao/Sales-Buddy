@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { testDirectory } from './helpers/temp.ts';
-import type { ReviewItem, TrialReport } from '../packages/contracts/tender.ts';
+import type { ReviewItem, TrialReport, TrialRow } from '../packages/contracts/tender.ts';
 
 process.env.DATABASE_PATH = testDirectory('tender-full-trial') + '/test.sqlite';
 process.env.TENDER_JUDGE_RETRY_MS = '0';
@@ -206,27 +206,117 @@ test('全量试跑按同一原文将历史父条款对齐多条子需求，重�
     { bidId, clauseKey: parent.clauseKey, correct: true, level: 'high' });
   saveRecord({ id: bidId + '-doc', type: 'bid_doc', bidId, customerId: 'full-customer', tenderRunId: run.id,
     name, bsd: { status: 'approved', reviewedAt: '2026-11-30' } });
-  saveDraft(14);
-  const { jobId } = startFullTrial(admin, { draftRev: 14, bidIds: [bidId], scope: 'all' }, {
+  for (const retained of [true, false]) {
+    const draftRev = retained ? 14 : 17;
+    put('tender_rules', 'draft', { draftRev, draft: { ...draft, judge: { ...draft.judge, prompt: '拆分风险回归 ' + draftRev } } });
+    const { jobId } = startFullTrial(admin, { draftRev, bidIds: [bidId], scope: 'all' }, {
+      modelCall: async (_system, prompt) => JSON.stringify(JSON.parse(prompt).map(({ key, text }: { key: string; text: string }) => ({
+        key, quote: text, isRequirement: true, party: 'bidder', category: moduleId, strength: 'mandatory',
+        reviewItem: main.id,
+        requirements: text.includes(duration)
+          ? [warranty, duration, service].map((fragment) => ({ text: fragment, reviewItem: main.id,
+            risks: retained && fragment === duration ? [{ label: '质保高风险', severity: 'high' }] : [] }))
+          : [{ text: newWarranty, reviewItem: main.id }, { text: '提交与本标书配套的独立投标资料', reviewItem: unused.id }],
+        confidence: 1,
+      }))),
+    });
+    const job = await settled(jobId);
+    assert.equal(job.status, 'done', job.error);
+    const comparison = report(main.id)?.bids[0];
+    assert.deepEqual(comparison?.counts, { same: retained ? 2 : 1, extra: 1, missing: 0, wrong: retained ? 0 : 1 });
+    assert.equal(comparison?.rows.find((row) => row.clauseKey === exactKey)?.kind, 'same');
+    const aggregate: TrialRow | undefined = comparison?.rows.find((row) => row.clauseKey === parent.clauseKey);
+    assert.equal(aggregate?.gold, 'high');
+    assert.equal(aggregate?.now, retained ? 'high' : 'normal');
+    assert.equal(aggregate?.fileId, run.id + ':' + parent.fileId);
+    assert.match(aggregate?.reason ?? '', /拆分.*最高风险/);
+    const extra = comparison?.rows.filter(({ kind }) => kind === 'extra');
+    assert.deepEqual(extra?.map(({ excerpt }) => excerpt), [newWarranty]);
+    assert.notEqual(extra?.[0].clauseKey, parent.clauseKey);
+  }
+});
+
+test('同源历史子条款合并为整句时按最高风险比较，异源子条款仍然计为缺失', async () => {
+  const bidId = 'full-merged';
+  const name = '合并对齐的历史标书';
+  saveRecord({ id: bidId, type: 'bid', name, customerId: 'full-customer' });
+  const warranty = '提供设备质保协议';
+  const duration = '提交五年质保承诺';
+  const run = await parseUpload(admin.name, name, [
+    { name: 'RFP.txt', path: 'package/RFP.txt', bytes: Buffer.from(`本项目的投标人必须${warranty}，并且${duration}，随正式投标文件一同提交。`) },
+    { name: 'readme.bin', path: 'package/readme.bin', bytes: Buffer.from([1, 2, 3]) },
+  ]);
+  const parent = run.items.find(({ text }) => text.includes(duration));
+  assert.ok(parent?.clauseKey);
+  const otherFile = run.files.find(({ id }) => id !== parent.fileId);
+  assert.ok(otherFile);
+  const keyOf = (suffix: string) => parent.clauseKey + ':req:' + suffix;
+  const highKey = parent.clauseKey + ':rule:0:' + parent.text.length;
+  const otherKey = keyOf('other-file');
+  const fragment = (text: string, clauseKey: string) => ({ ...parent, text, clauseKey, reviewItem: main.id, alsoInvolved: undefined, risks: [] });
+  put('tender_item_answers', main.id + ':' + bidId + ':' + highKey,
+    { bidId, clauseKey: highKey, correct: true, level: 'high' });
+  saveRecord({ id: bidId + '-doc', type: 'bid_doc', bidId, customerId: 'full-customer', tenderRunId: run.id,
+    name, bsd: { status: 'approved', reviewedAt: '2026-11-30' } });
+  saveDraft(16);
+  for (const warrantyKey of [keyOf('warranty'), parent.clauseKey]) {
+    put('tender_runs', run.id, { ...run, items: [
+      fragment(warranty, warrantyKey),
+      fragment(parent.text, highKey),
+      { ...fragment(duration, otherKey), fileId: otherFile.id, fileName: otherFile.name },
+    ] });
+    const { jobId } = startFullTrial(admin, { draftRev: 16, bidIds: [bidId], scope: 'all' }, {
+      modelCall: async (_system, prompt) => JSON.stringify(JSON.parse(prompt).map(({ key, text }: { key: string; text: string }) => ({
+        key, quote: text, isRequirement: true, party: 'bidder', category: moduleId, strength: 'mandatory',
+        reviewItem: main.id, risks: [{ label: '质保高风险', severity: 'high' }], confidence: 1,
+      }))),
+    });
+    const job = await settled(jobId);
+    assert.equal(job.status, 'done', job.error);
+    const comparison = report(main.id)?.bids[0];
+    assert.deepEqual(comparison?.counts, { same: 1, extra: 0, missing: 1, wrong: 0 });
+    const aggregate: TrialRow | undefined = comparison?.rows.find((row) => row.clauseKey === parent.clauseKey);
+    assert.equal(aggregate?.gold, 'high');
+    assert.equal(aggregate?.now, 'high');
+    assert.match(aggregate?.reason ?? '', /合并.*最高风险/);
+    const foreign = comparison?.rows.find((row) => row.clauseKey === otherKey);
+    assert.equal(foreign?.kind, 'missing');
+    assert.equal(foreign?.fileId, run.id + ':' + otherFile.id);
+  }
+});
+
+test('同源整句否决兜底与普通子条款一起对齐历史整条', async () => {
+  const bidId = 'full-recovered-guard';
+  const name = '有整句否决兜底的历史标书';
+  saveRecord({ id: bidId, type: 'bid', name, customerId: 'full-customer' });
+  const independent = '投标人必须提交五年质保承诺及质保技术协议';
+  const consequence = '其投标视为无效。';
+  const text = independent + '并且未提交投标保证金的，' + consequence;
+  const run = await parseUpload(admin.name, name, [
+    { name: 'RFP.txt', path: 'package/RFP.txt', bytes: Buffer.from(text) },
+  ]);
+  const parent = run.items.find((row) => row.text === text);
+  assert.ok(parent?.clauseKey);
+  put('tender_runs', run.id, { ...run, items: [
+    { ...parent, reviewItem: main.id, alsoInvolved: undefined, strength: 'prohibited' },
+  ] });
+  saveRecord({ id: bidId + '-doc', type: 'bid_doc', bidId, customerId: 'full-customer', tenderRunId: run.id,
+    name, bsd: { status: 'approved', reviewedAt: '2026-11-30' } });
+  saveDraft(18);
+  const { jobId } = startFullTrial(admin, { draftRev: 18, bidIds: [bidId], scope: 'all' }, {
     modelCall: async (_system, prompt) => JSON.stringify(JSON.parse(prompt).map(({ key, text }: { key: string; text: string }) => ({
-      key, quote: text, isRequirement: true, party: 'bidder', category: moduleId, strength: 'mandatory',
-      reviewItem: main.id,
-      requirements: text.includes(duration)
-        ? [warranty, duration, service].map((fragment) => ({ text: fragment, reviewItem: main.id }))
-        : [{ text: newWarranty, reviewItem: main.id }, { text: '提交与本标书配套的独立投标资料', reviewItem: unused.id }],
+      key, quote: text, isRequirement: true, party: 'bidder', category: moduleId, strength: 'mandatory', reviewItem: main.id,
+      requirements: [independent, consequence].map((fragment) => ({ text: fragment, reviewItem: main.id })),
       confidence: 1,
     }))),
   });
   const job = await settled(jobId);
   assert.equal(job.status, 'done', job.error);
   const comparison = report(main.id)?.bids[0];
-  assert.deepEqual(comparison?.counts, { same: 1, extra: 1, missing: 0, wrong: 2 });
-  assert.equal(comparison?.rows.find((row) => row.clauseKey === exactKey)?.kind, 'same');
-  assert.ok(comparison?.rows.filter(({ kind }) => kind === 'wrong').every((row) =>
-    row.gold === 'high' && row.fileId === run.id + ':' + parent.fileId));
-  const repeated = comparison?.rows.filter(({ excerpt }) => excerpt === warranty || excerpt === newWarranty);
-  assert.deepEqual(repeated?.map(({ kind }) => kind).sort(), ['extra', 'wrong']);
-  assert.equal(new Set(repeated?.map(({ clauseKey }) => clauseKey)).size, 2);
+  assert.deepEqual(comparison?.counts, { same: 1, extra: 0, missing: 0, wrong: 0 });
+  assert.equal(comparison?.rows[0]?.clauseKey, parent.clauseKey);
+  assert.equal(comparison?.rows[0]?.now, 'veto');
+  assert.match(comparison?.rows[0]?.reason ?? '', /拆分.*最高风险/);
 });
 
 test('只跑需要的会补跑移除归属后仍未通过的未编辑项', async () => {

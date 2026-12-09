@@ -8,7 +8,8 @@ import { modelStatus } from '../model.ts';
 import { loadBid } from '../p9/store.ts';
 import { missingChecks, programChecks } from './checks.ts';
 import { checklistItemHash, compileChecklistItem } from './checklist-redlines.ts';
-import { defaultModelCall, isExactSourceFragment, makeJudge, type Candidate, type JudgeRunner, type ModelCall } from './judge.ts';
+import { defaultModelCall, makeJudge, type Candidate, type JudgeRunner, type ModelCall, type Verdict } from './judge.ts';
+import { CLAUSE_TEXT_CAP, createTenderClauseAssessor } from './pipeline.ts';
 import { excludedOf, feedbackForBid } from './review.ts';
 import { getRules } from './rules.ts';
 import { startJob } from './service.ts';
@@ -50,6 +51,14 @@ export function classifyTrialRow(gold: Outcome, current: Outcome): TrialRow['kin
 }
 
 const riskOrder = ['high', 'medium', 'low'] as const;
+const trialSeverity: Record<Outcome, number> = { none: 0, normal: 1, low: 2, medium: 3, high: 4, veto: 5 };
+type TrialRequirement = {
+  text: string;
+  strength?: DecompItem['strength'];
+  risks: DecompItem['risks'];
+  values?: Verdict['values'];
+};
+
 export function riskOutcome(strength: DecompItem['strength'], risks: DecompItem['risks']): Outcome {
   return strength === 'prohibited' ? 'veto' : riskOrder.find((level) => risks.some((risk) => risk.severity === level)) || 'normal';
 }
@@ -136,11 +145,16 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
   const blockers: string[] = [];
   const suggestions: TrialReport['suggestions'] = [];
   const bids: TrialReport['bids'] = [];
+  const assess = judge ? createTenderClauseAssessor({
+    ...published,
+    items: [...published.items.filter((previous) => previous.id !== item.id), item],
+  }) : undefined;
+  const standards = published.guards?.standards || [];
   for (const { bid, clauses } of pools) {
     const selected = clauses.map((row) => ({ ...row, hit: Boolean(item.enabled && terms?.test(row.source.text)) }))
       .filter((row) => row.hit || row.gold !== 'none');
     const candidates: Candidate[] = selected.map(({ source, hit }) => ({
-      key: source.clauseKey!, text: source.text.slice(0, 600), section: source.section, fileName: source.fileName, fileRole: source.fileRole,
+      key: source.clauseKey!, text: source.text.slice(0, CLAUSE_TEXT_CAP), section: source.section, fileName: source.fileName, fileRole: source.fileRole,
       hint: { risks: [], items: hit ? [item.id] : undefined },
     }));
     const result = item.enabled && judge && candidates.length
@@ -148,35 +162,52 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
     const checked = selected.map(({ source, hit, gold }) => {
       const verdict = result?.verdicts.get(source.clauseKey!);
       const related = 'alsoInvolved' in source && source.alsoInvolved?.includes(item.id);
-      const bidder = verdict?.isRequirement && verdict.party === 'bidder';
-      const fragments = bidder ? verdict.requirements?.filter(({ text }) => isExactSourceFragment(text, source.text)) ?? [] : [];
-      const matches = bidder && (fragments.length
-        ? fragments.some((req) => req.reviewItem === item.id || (gold !== 'none' && req.alsoInvolved?.includes(item.id)))
-        : verdict.reviewItem === item.id);
-      const belongs = item.enabled && Boolean(verdict ? matches : hit || related);
-      const values = verdict?.values ?? [];
-      const check = belongs ? programChecks(source.text, item, values, published.guards?.standards || [], verdict?.redLines) : undefined;
-      return { source, gold, hit, verdict, belongs, values, check };
+      const requirements: TrialRequirement[] = [];
+      if (item.enabled && verdict?.isRequirement && verdict.party === 'bidder' && assess) {
+        for (const row of assess(source.text, source.section, verdict, { source: result?.source, key: source.clauseKey }).rows) {
+          if (row.reviewItem?.id === item.id) {
+            requirements.push(row);
+          } else if (gold !== 'none' && row.alsoInvolved.includes(item.id)) {
+            // 历史交叉命中保留该子句本身的判断，主审查项的红线证据只属于主审查项。
+            const check = programChecks(row.text, item, [], standards);
+            requirements.push({ text: row.text, strength: check.strength ?? row.baseStrength, risks: [...row.baseRisks, ...check.risks] });
+          }
+        }
+      } else if (item.enabled && !verdict && (hit || related)) {
+        const check = programChecks(source.text, item, [], standards);
+        requirements.push({ text: source.text, strength: check.strength, risks: check.risks });
+      }
+      return { source, gold, hit, verdict, requirements };
     });
-    if (result) missingChecks(checked.filter((row) => row.belongs).map((row) => ({
-      reviewItem: item.id, strength: row.check?.strength || row.verdict?.strength, values: row.values,
-      mark: (check) => {
-        if (!row.check) return;
-        row.check.strength ||= check.strength;
-        row.check.risks.push(...check.risks);
-      },
-    })), [item]);
+    if (result) missingChecks(checked.flatMap(({ requirements }) => requirements
+      .filter(({ values }) => values !== undefined).map((requirement) => ({
+        reviewItem: item.id, strength: requirement.strength, values: requirement.values,
+        mark: (check) => {
+          requirement.strength = check.strength ?? requirement.strength;
+          requirement.risks = [...requirement.risks.filter((risk) => !check.risks.some((next) => next.label === risk.label)), ...check.risks];
+        },
+      }))), [item]);
     const rows: TrialRow[] = [];
     const counts = { same: 0, extra: 0, missing: 0, wrong: 0 };
-    for (const { source, gold, hit, belongs, check, verdict } of checked) {
-      const current = belongs ? riskOutcome(check?.strength, check?.risks ?? []) : 'none';
+    for (const { source, gold, hit, requirements, verdict } of checked) {
+      let current: Outcome = 'none';
+      let currentText = source.text;
+      for (const requirement of requirements) {
+        const level = riskOutcome(requirement.strength, requirement.risks);
+        if (trialSeverity[level] > trialSeverity[current]) {
+          current = level;
+          currentText = requirement.text;
+        }
+      }
       if (mode === 'label' && current === 'none') continue;
       const kind = classifyTrialRow(gold, current);
       counts[kind]++;
       const reason = kind === 'missing' ? (!item.enabled ? '这个审查项已停用' : !hit ? '这条没有命中任何检索词' : '这次判断认为条款不归这个审查项')
         : kind === 'extra' ? '这次判断条款归这个审查项，历史记录没有归入'
         : kind === 'wrong' ? (verdict ? '这次判出的风险等级和历史不同' : '这条没有经过模型判断，暂按检索词判断，风险等级与历史不同') : undefined;
-      rows.push({ kind, clauseKey: source.clauseKey!, ref: reference(source), excerpt: clauseExcerpt(source, verdict?.summary), fileId: `${bid.runId}:${source.fileId}`, page: source.page, gold, now: current, reason });
+      const excerpt = currentText === source.text ? clauseExcerpt(source, verdict?.summary)
+        : clauseExcerpt({ ...source, text: currentText, summary: undefined });
+      rows.push({ kind, clauseKey: source.clauseKey!, ref: reference(source), excerpt, fileId: `${bid.runId}:${source.fileId}`, page: source.page, gold, now: current, reason });
     }
     const diffs = rows.filter((row) => row.kind !== 'same');
     if (mode === 'compare' && diffs.length && explain) {

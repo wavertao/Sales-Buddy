@@ -1023,7 +1023,8 @@ test('模型只摘取否决后果时保留完整触发条件作为复核证据',
     const evidence = text.includes('并且') ? text.split('并且')[0] : text;
     assert.equal(recovered?.text, evidence);
     assert.equal(recovered?.quote, evidence);
-    assert.ok(items.some((item) => item.text === consequence && item.source === 'model'));
+    assert.equal(items.length, 1);
+    assert.ok(items.every((item) => item.text !== consequence));
   }
 });
 
@@ -1073,6 +1074,87 @@ test('整段模型兜底保留确认审查项的数值与红线，不复制到�
       assert.ok(items.every((item) => !item.checks?.some((check) => check.detail.includes('90% < 95%') || check.label === '模型勾选的红线')));
     }
   }
+});
+
+test('拆分子项只使用自身审查项的数值和红线，保留数值命中和风险证据', async () => {
+  const cfg = rules();
+  cfg.options.minCharsPerPage = 8;
+  cfg.options.clauseMinLength = 8;
+  cfg.modules = DEFAULT_CHECKLIST.modules;
+  const capacity = DEFAULT_CHECKLIST.items.find(({ id }) => id === 'ri-000021')!;
+  const rte = DEFAULT_CHECKLIST.items.find(({ id }) => id === 'ri-000022')!;
+  const field = '实测比例';
+  const redLines = [
+    { id: 'numeric-child', text: '实测比例不足 95%', level: 'high' as const, compiled: { mode: 'check' as const, field, op: '<' as const, value: 95, unit: '%' } },
+    { id: 'semantic-child', text: '没有附详细测量记录', level: 'medium' as const },
+    { id: 'missing-child', text: '缺少实测比例', level: 'medium' as const, compiled: { mode: 'check' as const, field, op: 'missing' as const } },
+  ];
+  cfg.items = [{ ...capacity, redLines }, { ...rte, redLines }];
+  const capacityText = '投标人必须提交容量测试报告，实测比例 90%，只提供结论页';
+  const rteText = '还须提交 RTE 测试报告及测量记录，实测比例 98%。';
+  const text = capacityText + '并且' + rteText;
+  const judge = makeJudge(async (system, user) => {
+    assert.match(system, /每个子需求的 values 和 redLines/);
+    return JSON.stringify({
+      results: (JSON.parse(user) as { key: string; text: string }[]).filter((clause) => clause.text === text).map(({ key }) => ({
+        key, isRequirement: true, category: capacity.moduleId, strength: 'required', quote: text, confidence: .9,
+        reviewItem: capacity.id, redLines: ['semantic-child'], values: [{ field, value: 80, unit: '%' }],
+        requirements: [
+          { text: capacityText, reviewItem: capacity.id, values: [{ field, value: 90, unit: '%' }], redLines: ['semantic-child', 'unknown'] },
+          { text: rteText, reviewItem: rte.id, values: [{ field, value: 98, unit: '%' }], redLines: [] },
+        ],
+      })),
+    });
+  }, 'model', 'test-scoped-fragment-checks');
+  const { items } = await parsePackage(cfg, '拆分证据', [
+    txt('招标文件正文.txt', '第四章 技术要求\n' + text),
+  ], 'upload', { judge });
+  assert.equal(items.length, 2);
+  const capacityRow = items.find((item) => item.reviewItem === capacity.id)!;
+  const rteRow = items.find((item) => item.reviewItem === rte.id)!;
+  assert.equal(capacityRow.quote, capacityText);
+  assert.ok(capacityRow.checks?.some((check) => check.hit && check.detail.includes('90% < 95%')));
+  assert.ok(capacityRow.checks?.some((check) => check.hit && check.label === '没有附详细测量记录'));
+  assert.equal(rteRow.quote, rteText);
+  assert.ok(rteRow.checks?.some((check) => !check.hit && check.detail.includes('98%')));
+  assert.deepEqual(rteRow.risks, []);
+  assert.ok(items.every((item) => item.checks?.every((check) => !/缺少|80%|unknown/.test(check.label + check.detail))));
+});
+
+test('完整否决取代仅摘后果的重复行，同时保留独立义务及其归属', async () => {
+  const cfg = rules();
+  cfg.options.minCharsPerPage = 8;
+  cfg.options.clauseMinLength = 8;
+  cfg.modules = DEFAULT_CHECKLIST.modules;
+  const capacity = DEFAULT_CHECKLIST.items.find(({ id }) => id === 'ri-000021')!;
+  const bond = { ...capacity, id: 'test-bond', name: '投标保证金', terms: ['投标保证金'] };
+  cfg.items = [capacity, bond];
+  const independent = '投标人必须提交容量测试原始记录';
+  const consequence = '其投标视为无效。';
+  const text = independent + '并且未提交投标保证金的，' + consequence;
+  const risk = { id: 'test-veto-risk', label: '废标风险人工复核', pattern: '其投标视为无效', severity: 'high' as const, category: 'technical' as const, advice: '', enabled: true };
+  cfg.risks.push(risk);
+  const modelRisk = { label: '保证金逾期导致否决', severity: 'high', advice: '复核递交截止时间' };
+  const judge = makeJudge(async (_system, user) => JSON.stringify({
+    results: (JSON.parse(user) as { key: string; text: string }[]).filter((clause) => clause.text === text).map(({ key }) => ({
+      key, isRequirement: true, category: capacity.moduleId, strength: 'required', quote: text, confidence: .9,
+      requirements: [{ text: independent, reviewItem: capacity.id }, { text: consequence, reviewItem: bond.id, risks: [modelRisk] }],
+    })),
+  }), 'model', 'test-veto-replacement-and-independent');
+  const { items } = await parsePackage(cfg, '否决去重', [
+    txt('招标文件正文.txt', '第四章 技术要求\n' + text),
+  ], 'upload', { judge });
+  assert.equal(items.length, 2);
+  assert.ok(items.every((item) => item.text !== consequence));
+  const vetoRow = items.find((item) => item.strength === 'prohibited');
+  assert.equal(vetoRow?.text, text);
+  assert.equal(vetoRow?.quote, text);
+  assert.equal(vetoRow?.reviewItem, bond.id);
+  assert.equal(vetoRow?.source, 'rule');
+  assert.ok(vetoRow?.needsReview);
+  assert.ok(vetoRow?.risks.some(({ label }) => label === risk.label));
+  assert.ok(vetoRow?.risks.some(({ label }) => label === modelRisk.label));
+  assert.equal(items.find((item) => item.text === independent)?.reviewItem, capacity.id);
 });
 
 test('子需求使用完整文本去重，保留相同长前缀下的不同阈值和比较符', async () => {

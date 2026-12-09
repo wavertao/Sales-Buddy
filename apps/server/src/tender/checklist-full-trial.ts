@@ -1,5 +1,5 @@
 import { AppError, type User } from '../../../../packages/contracts/index.ts';
-import type { DecompItem, ExcludedClause, FullTrialJob, FullTrialScope, FullTrialSummary, ReviewItem, TenderParseResult, TrialBid, TrialReport, TrialRow } from '../../../../packages/contracts/tender.ts';
+import type { DecompItem, ExcludedClause, FullTrialJob, FullTrialScope, FullTrialSummary, Outcome, ReviewItem, TenderParseResult, TrialBid, TrialReport, TrialRow } from '../../../../packages/contracts/tender.ts';
 import { canAccess } from '../crm.ts';
 import { db, get, list, now, put, record, uid } from '../db.ts';
 import { modelStatus } from '../model.ts';
@@ -35,6 +35,20 @@ function indexItems(items: DecompItem[]) {
 
 const parentKey = (key: string) => key.split(/:(?:req|rule):/u, 1)[0];
 
+function groupByParent(keys: Iterable<string>) {
+  const grouped = new Map<string, string[]>();
+  for (const key of keys) {
+    const parent = parentKey(key);
+    const group = grouped.get(parent) ?? [];
+    group.push(key);
+    grouped.set(parent, group);
+  }
+  return grouped;
+}
+
+const outcomeOrder: Outcome[] = ['veto', 'high', 'medium', 'low', 'normal', 'none'];
+const highestOutcome = (levels: Outcome[]) => outcomeOrder.find((level) => levels.includes(level)) ?? 'none';
+
 function sameSource(historical: DecompItem | ExcludedClause, current: DecompItem, oldFileId: string | undefined) {
   return historical.fileId === oldFileId && historical.page === current.page &&
     historical.section === current.section && historical.location === current.location;
@@ -49,55 +63,96 @@ function compareBid(sample: Sample, current: TenderParseResult, items: ReviewIte
   const result = new Map<string, TrialBid>();
   for (const { id } of items) {
     const expected = gold.get(id);
-    const actual = recent.get(id);
+    const actual = recent.get(id) ?? new Map<string, DecompItem>();
     const marked = answers?.get(id);
     const rows: TrialRow[] = [];
     const counts = { same: 0, extra: 0, missing: 0, wrong: 0 };
     const labeledKeys = [...(marked?.keys() ?? [])].filter((key) => history.pieces.has(key));
     const historicalKeys = new Set([...(expected?.keys() ?? []), ...labeledKeys]);
-    const historicalByParent = new Map<string, string[]>();
-    for (const key of historicalKeys) {
-      const parent = parentKey(key);
-      const keys = historicalByParent.get(parent) ?? [];
-      keys.push(key);
-      historicalByParent.set(parent, keys);
-    }
+    const historicalByParent = groupByParent(historicalKeys);
+    const currentByParent = groupByParent(actual.keys());
     const priorClause = (key: string) => expected?.get(key) ?? history.pieces.get(key);
-    const matched = new Set<string>();
-    const pairs: { key: string; previousKey: string; next?: DecompItem }[] = [];
-    for (const [key, next] of actual ?? []) {
-      if (!priorClause(key)) continue;
-      matched.add(key);
-      pairs.push({ key, previousKey: key, next });
-    }
-    for (const [key, next] of actual ?? []) {
-      if (priorClause(key)) continue;
-      const parent = parentKey(key);
-      const candidates = (historicalByParent.get(parent) ?? []).filter((previousKey) =>
-        sameSource(priorClause(previousKey)!, next, fileIds.get(next.fileId)));
-      const exact = candidates.filter((previousKey) => !matched.has(previousKey) && priorClause(previousKey)!.text === next.text);
-      // A historical parent can cover several children. An exact historical child is used once.
-      const previousKey = (exact.length === 1 ? exact[0] : undefined) ??
-        (key !== parent && candidates.includes(parent) && isExactSourceFragment(next.text, priorClause(parent)!.text) ? parent : undefined);
-      if (previousKey) matched.add(previousKey);
-      pairs.push({ key, previousKey: previousKey ?? key, next });
-    }
-    for (const key of historicalKeys) {
-      if (!matched.has(key)) pairs.push({ key, previousKey: key });
-    }
-    for (const { key, previousKey, next } of pairs) {
-      const historical = priorClause(previousKey);
-      const source = key === previousKey ? historical ?? next! : next!;
-      const goldLevel = historical ? history.resolve(id, previousKey, historical, marked?.get(previousKey)).gold : 'none';
+    const matchedHistorical = new Set<string>();
+    const matchedCurrent = new Set<string>();
+
+    const addRow = (key: string, previousKeys: string[], currentKeys: string[], alignment?: 'split' | 'merge') => {
+      for (const previousKey of previousKeys) matchedHistorical.add(previousKey);
+      for (const currentKey of currentKeys) matchedCurrent.add(currentKey);
+      const historical = previousKeys.flatMap((previousKey) => {
+        const clause = priorClause(previousKey);
+        return clause ? [{ clause, gold: history.resolve(id, previousKey, clause, marked?.get(previousKey)).gold }] : [];
+      });
+      const next = currentKeys.map((currentKey) => actual.get(currentKey)).filter((clause) => clause !== undefined);
+      const original = historical[0]?.clause;
+      const source = alignment === 'merge' ? next[0] : original ?? next[0];
+      if (!source) return;
+      const goldLevel = highestOutcome(historical.map(({ gold }) => gold));
       // A cross-reference alone does not add a requirement without positive historical evidence.
-      const relatedOnly = Boolean(next && next.reviewItem !== id && goldLevel === 'none');
-      const currentLevel = next && !relatedOnly ? riskOutcome(next.strength, next.risks) : 'none';
+      const eligible = next.filter((clause) => clause.reviewItem === id || goldLevel !== 'none');
+      const currentLevel = highestOutcome(eligible.map((clause) => riskOutcome(clause.strength, clause.risks)));
       const kind = classifyTrialRow(goldLevel, currentLevel);
       counts[kind]++;
-      const reason = { same: relatedOnly ? '本次条款也涉及此审查项' : undefined, extra: '这次判断条款归这个审查项，历史记录没有归入', missing: '这次判断没有将条款归入这个审查项', wrong: '这次判出的风险等级和历史不同' }[kind];
-      const fileId = historical?.fileId ?? fileIds.get(source.fileId);
-      rows.push({ kind, clauseKey: key, ref: reference(source), excerpt: clauseExcerpt(source, next?.summary),
-        fileId: fileId ? sample.run.id + ':' + fileId : '', page: source.page, gold: goldLevel, now: currentLevel, reason });
+      const reason = { same: next.length && !eligible.length ? '本次条款也涉及此审查项' : undefined, extra: '这次判断条款归这个审查项，历史记录没有归入', missing: '这次判断没有将条款归入这个审查项', wrong: '这次判出的风险等级和历史不同' }[kind];
+      const alignmentReason = alignment === 'split' ? '本次将历史整条拆分，按已匹配子条款的最高风险与历史整条对比'
+        : alignment === 'merge' ? '本次合并为整条，按已匹配历史子条款的最高风险与本次整条对比' : undefined;
+      const fileId = original?.fileId ?? fileIds.get(source.fileId);
+      rows.push({ kind, clauseKey: key, ref: reference(source), excerpt: clauseExcerpt(source, !alignment ? next[0]?.summary : undefined),
+        fileId: fileId ? sample.run.id + ':' + fileId : '', page: source.page, gold: goldLevel, now: currentLevel,
+        reason: [alignmentReason, reason].filter(Boolean).join('。') || undefined });
+    };
+
+    const sourcedTogether = (previousKey: string, currentKey: string) => {
+      const historical = priorClause(previousKey);
+      const next = actual.get(currentKey);
+      return Boolean(historical && next && sameSource(historical, next, fileIds.get(next.fileId)));
+    };
+    const containedHistoricalChildren = (parent: string, text: string) =>
+      (historicalByParent.get(parent) ?? []).filter((key) => key !== parent && !matchedHistorical.has(key) &&
+        isExactSourceFragment(priorClause(key)?.text ?? '', text) && sourcedTogether(key, parent));
+    for (const [key, next] of actual) {
+      if (!historicalKeys.has(key)) continue;
+      const text = priorClause(key)?.text ?? '';
+      // Legacy runs could give a trimmed child the bare parent key next to a recovered guard.
+      const legacyChildren = key === parentKey(key) && text !== next.text && isExactSourceFragment(text, next.text)
+        && sourcedTogether(key, key) ? containedHistoricalChildren(key, next.text).filter((child) => !actual.has(child)) : [];
+      addRow(key, [key, ...legacyChildren], [key], legacyChildren.length ? 'merge' : undefined);
+    }
+    const matchExactText = (childOnly: boolean) => {
+      for (const [key, next] of actual) {
+        const parent = parentKey(key);
+        if (matchedCurrent.has(key) || (childOnly && key === parent)) continue;
+        const exact = (historicalByParent.get(parent) ?? []).filter((previousKey) =>
+          !(childOnly && previousKey === parent) && !matchedHistorical.has(previousKey) &&
+          priorClause(previousKey)?.text === next.text && sourcedTogether(previousKey, key));
+        if (exact.length === 1) addRow(key, exact, [key]);
+      }
+    };
+    const alignParent = (minimum: number) => {
+      for (const parent of historicalByParent.keys()) {
+        const historical = historicalKeys.has(parent) ? priorClause(parent) : undefined;
+        if (historical && !matchedHistorical.has(parent)) {
+          const children = (currentByParent.get(parent) ?? []).filter((key) =>
+            key !== parent && !matchedCurrent.has(key) &&
+            isExactSourceFragment(actual.get(key)?.text ?? '', historical.text) && sourcedTogether(parent, key));
+          if (children.length >= minimum) addRow(parent, [parent], children, 'split');
+        }
+        const next = actual.get(parent);
+        if (next && !matchedCurrent.has(parent)) {
+          const children = containedHistoricalChildren(parent, next.text);
+          if (children.length >= minimum) addRow(parent, children, [parent], 'merge');
+        }
+      }
+    };
+    matchExactText(true);
+    // A whole-source guard can have a child key. Align its siblings before pairing the guard's exact text alone.
+    alignParent(2);
+    matchExactText(false);
+    alignParent(1);
+    for (const key of actual.keys()) {
+      if (!matchedCurrent.has(key)) addRow(key, priorClause(key) ? [key] : [], [key]);
+    }
+    for (const key of historicalKeys) {
+      if (!matchedHistorical.has(key)) addRow(key, [key], []);
     }
     const diffs = counts.extra + counts.missing + counts.wrong;
     result.set(id, { bidId: sample.id, name: sample.name, counts,
