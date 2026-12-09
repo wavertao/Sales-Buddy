@@ -44,6 +44,10 @@ const MAX_CONSECUTIVE_FAILURES = 3;
 export const RETRY_DELAY_MS = Number(process.env.TENDER_JUDGE_RETRY_MS || 3000);
 const compact = (s: string) => s.replace(/\s+/g, '').toLowerCase();
 
+export function isExactSourceFragment(excerpt: string, sourceText: string): boolean {
+  return Boolean(excerpt.trim()) && sourceText.includes(excerpt);
+}
+
 export const clauseKey = (text: string) => createHash('sha256').update(compact(text)).digest('hex').slice(0, 16);
 
 const relatedItemsSchema = z.array(z.string().max(60)).max(20).optional().catch(undefined);

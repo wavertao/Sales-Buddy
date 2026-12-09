@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { TENDER_PROJECT_TYPES } from '../../../../packages/contracts/tender.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
-import { addKeyword, getRules, resetRules, restoreRules, ruleHistory, ruleSetSchema, saveRules, getChecklistDraft, saveChecklistDraft, discardChecklistDraft, publishChecklistDraft, ChecklistTrialConflict, checklistTrialSummaries, checklistUnverifiedItems, reviewItemSchema, upgrade } from './rules.ts';
+import { addKeyword, getRules, resetRules, restoreRules, ruleHistory, ruleSetSchema, saveRules, getChecklistDraft, saveChecklistDraft, discardChecklistDraft, publishChecklistDraft, ChecklistTrialConflict, checklistLegacyTrialItemIds, checklistTrialSummaries, checklistUnverifiedItems, reviewItemSchema, upgrade } from './rules.ts';
 import { previewText } from './pipeline.ts';
 import { getJob, getRun, listRuns, listSamples, parseSample, parseUpload } from './service.ts';
 import { generateSuggestions, library, publish, reject, replay, suggestions, versions } from './evolve.ts';
@@ -36,7 +36,9 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 120
 r.get('/tender/rules', (_req, res) => {
   const rules = getRules();
   const draftState = getChecklistDraft();
-  res.json({ rules, ...draftState, trials: checklistTrialSummaries((draftState.draft ?? rules).items), unverified: checklistUnverifiedItems(rules),
+  const draft = draftState.draft ?? rules;
+  res.json({ rules, ...draftState, trials: checklistTrialSummaries(draft.items), unverified: checklistUnverifiedItems(rules),
+    legacyTrialItemIds: checklistLegacyTrialItemIds(rules, draft),
     canEdit: ['admin', 'manager'].includes(user(res).role), model: modelStatus().configured ? modelStatus().model : null, isAdmin: user(res).role === 'admin' });
 });
 /**

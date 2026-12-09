@@ -182,3 +182,68 @@ test('全量试跑优先使用人工标注和审核前反馈，并恢复已排�
   assert.equal(restored?.kind, 'missing');
   assert.equal(restored?.fileId, run.id + ':' + first.fileId);
 });
+
+test('全量试跑按同一原文将历史父条款对齐多条子需求，重复片段仍可单独计为新增', async () => {
+  const bidId = 'full-split';
+  const name = '拆条对齐的历史标书';
+  saveRecord({ id: bidId, type: 'bid', name, customerId: 'full-customer' });
+  const warranty = '提供设备质保协议';
+  const duration = '提交五年质保承诺';
+  const service = '配置质保专用服务台';
+  const newWarranty = '提供设备质保协议及公证副本';
+  const run = await parseUpload(admin.name, name, [{ name: 'RFP.txt', path: 'package/RFP.txt', bytes: Buffer.from(
+    `投标人必须${warranty}，并${duration}，同时${service}。\n\n投标人须${newWarranty}，并提交与本标书配套的独立投标资料。`,
+  ) }]);
+  const parent = run.items.find(({ text }) => text.includes(duration));
+  assert.ok(parent?.clauseKey);
+  const { clauseKey } = await import('../apps/server/src/tender/judge.ts');
+  const exactKey = parent.clauseKey + ':req:' + clauseKey(main.id + ':' + service);
+  put('tender_runs', run.id, { ...run, items: [
+    { ...parent, reviewItem: main.id, alsoInvolved: undefined, risks: [] },
+    { ...parent, clauseKey: exactKey, text: service, reviewItem: main.id, alsoInvolved: undefined, risks: [] },
+  ] });
+  put('tender_item_answers', main.id + ':' + bidId + ':' + parent.clauseKey,
+    { bidId, clauseKey: parent.clauseKey, correct: true, level: 'high' });
+  saveRecord({ id: bidId + '-doc', type: 'bid_doc', bidId, customerId: 'full-customer', tenderRunId: run.id,
+    name, bsd: { status: 'approved', reviewedAt: '2026-11-30' } });
+  saveDraft(14);
+  const { jobId } = startFullTrial(admin, { draftRev: 14, bidIds: [bidId], scope: 'all' }, {
+    modelCall: async (_system, prompt) => JSON.stringify(JSON.parse(prompt).map(({ key, text }: { key: string; text: string }) => ({
+      key, quote: text, isRequirement: true, party: 'bidder', category: moduleId, strength: 'mandatory',
+      reviewItem: main.id,
+      requirements: text.includes(duration)
+        ? [warranty, duration, service].map((fragment) => ({ text: fragment, reviewItem: main.id }))
+        : [{ text: newWarranty, reviewItem: main.id }, { text: '提交与本标书配套的独立投标资料', reviewItem: unused.id }],
+      confidence: 1,
+    }))),
+  });
+  const job = await settled(jobId);
+  assert.equal(job.status, 'done', job.error);
+  const comparison = report(main.id)?.bids[0];
+  assert.deepEqual(comparison?.counts, { same: 1, extra: 1, missing: 0, wrong: 2 });
+  assert.equal(comparison?.rows.find((row) => row.clauseKey === exactKey)?.kind, 'same');
+  assert.ok(comparison?.rows.filter(({ kind }) => kind === 'wrong').every((row) =>
+    row.gold === 'high' && row.fileId === run.id + ':' + parent.fileId));
+  const repeated = comparison?.rows.filter(({ excerpt }) => excerpt === warranty || excerpt === newWarranty);
+  assert.deepEqual(repeated?.map(({ kind }) => kind).sort(), ['extra', 'wrong']);
+  assert.equal(new Set(repeated?.map(({ clauseKey }) => clauseKey)).size, 2);
+});
+
+test('只跑需要的会补跑移除归属后仍未通过的未编辑项', async () => {
+  const legacy = { ...main, dedupe: { role: 'related', primaryItemId: related.id } };
+  put('tender_rules', 'active', { ...draft, items: [legacy, related] });
+  saveDraft(15, [main, related]);
+  for (const item of [main, related]) {
+    put('tender_item_trials', item.id, { itemId: item.id, itemHash: checklistItemHash(item), passed: false });
+  }
+  const { jobId, items: scheduled } = startFullTrial(admin, { draftRev: 15, bidIds: [bidIds[0]], scope: 'needed' },
+    { modelCall: async (_system, prompt) => modelAnswer(prompt) });
+  assert.equal(scheduled, 1);
+  const job = await settled(jobId);
+  assert.equal(job.status, 'done', job.error);
+  assert.equal(report(main.id)?.passed, true);
+  assert.equal(report(related.id)?.passed, false);
+  const repeat = startFullTrial(admin, { draftRev: 15, bidIds: [bidIds[0]], scope: 'needed' });
+  assert.equal(repeat.items, 0);
+  assert.equal((await settled(repeat.jobId)).status, 'done');
+});

@@ -967,6 +967,114 @@ test('纯规则拆出的子需求分别判断强度和风险', async () => {
   assert.deepEqual(mandatory?.risks, []);
 });
 
+test('纯规则拆分保留跨片段否决与风险的完整原文', async () => {
+  const cfg = rules();
+  cfg.options.minCharsPerPage = 8;
+  cfg.options.clauseMinLength = 8;
+  cfg.modules = DEFAULT_CHECKLIST.modules;
+  cfg.items = DEFAULT_CHECKLIST.items.filter(({ id }) => id === 'ri-000021' || id === 'ri-000022');
+  const capacity = '投标人必须提交容量测试记录';
+  const rte = '投标人必须提供 RTE 测试报告。';
+  const text = capacity + '并且' + rte;
+  const pattern = '容量测试.*RTE 测试';
+  cfg.mandatory.push({ id: 'cross-veto', label: '联合条件', pattern, strength: 'prohibited', enabled: true });
+  cfg.risks.push(...(['high', 'medium'] as const).map((severity) => ({
+    id: 'cross-risk-' + severity, label: '联合风险 ' + severity, pattern, severity, category: 'technical', advice: '', enabled: true,
+  })));
+  const { items } = await parsePackage(cfg, '跨片段风险', [
+    txt('招标文件正文.txt', '第四章 技术要求\n' + text),
+  ], 'upload');
+  assert.equal(items.length, 3);
+  assert.equal(new Set(items.map((item) => item.clauseKey)).size, 3);
+  for (const fragment of [capacity, rte]) {
+    const item = items.find((item) => item.text === fragment);
+    assert.equal(item?.strength, 'mandatory');
+    assert.deepEqual(item?.risks, []);
+  }
+  const whole = items.find((item) => item.text === text);
+  assert.equal(whole?.quote, text);
+  assert.equal(whole?.strength, 'prohibited');
+  assert.equal(whole?.source, 'rule');
+  assert.ok(whole?.needsReview);
+  assert.deepEqual(whole?.risks.map((risk) => risk.severity).sort(), ['high', 'medium']);
+});
+
+test('模型只摘取否决后果时保留完整触发条件作为复核证据', async () => {
+  const cfg = rules();
+  cfg.options.minCharsPerPage = 8;
+  cfg.options.clauseMinLength = 8;
+  for (const [text, consequence] of [
+    ['投标人未按要求提交保证金的，其投标视为无效。', '其投标视为无效。'],
+    ['投标人未按要求提交保证金，评审委员会不得接受其投标。', '评审委员会不得接受其投标。'],
+    ['Bidders must submit a bid bond, otherwise the bid will be rejected.', 'otherwise the bid will be rejected.'],
+    ['未提交保证金即视为无效并且投标人必须提交原始计量记录。', '视为无效'],
+  ]) {
+    const judge = makeJudge(async (_system, user) => JSON.stringify({
+      results: (JSON.parse(user) as { key: string; text: string }[]).filter((clause) => clause.text === text).map(({ key }) => ({
+        key, isRequirement: true, party: 'bidder', category: 'technical', strength: 'required', quote: text, confidence: .9,
+        requirements: [{ text: consequence, category: 'technical' }],
+      })),
+    }), 'model', 'test-veto-consequence');
+    const { items } = await parsePackage(cfg, '否决依据', [
+      txt('招标文件正文.txt', '第四章 技术要求\n' + text),
+    ], 'upload', { judge });
+    const recovered = items.find((item) => item.source === 'rule' && item.strength === 'prohibited');
+    assert.ok(recovered?.needsReview, text);
+    const evidence = text.includes('并且') ? text.split('并且')[0] : text;
+    assert.equal(recovered?.text, evidence);
+    assert.equal(recovered?.quote, evidence);
+    assert.ok(items.some((item) => item.text === consequence && item.source === 'model'));
+  }
+});
+
+test('整段模型兜底保留确认审查项的数值与红线，不复制到片段或其他审查项', async () => {
+  const cfg = rules();
+  cfg.options.minCharsPerPage = 8;
+  cfg.options.clauseMinLength = 8;
+  cfg.modules = DEFAULT_CHECKLIST.modules;
+  const first = DEFAULT_CHECKLIST.items.find(({ id }) => id === 'ri-000021')!;
+  const second = DEFAULT_CHECKLIST.items.find(({ id }) => id === 'ri-000022')!;
+  const redLines = [
+    { id: 'numeric', text: '容量阈值', level: 'high' as const, compiled: { mode: 'check' as const, field: '容量', op: '<' as const, value: 95, unit: '%' } },
+    { id: 'semantic', text: '模型勾选的红线', level: 'medium' as const },
+    { id: 'missing-numeric', text: '容量缺失', level: 'medium' as const, compiled: { mode: 'check' as const, field: '容量', op: 'missing' as const } },
+  ];
+  cfg.items = [{ ...first, redLines }, { ...second, redLines }];
+  const fragment = '必须提交容量测试报告，容量为 90%';
+  const text = fragment + '，否则视为无效。';
+  for (const [mode, textOfChild, reviewId] of [
+    ['invalid', '改写但不在原文中的片段', first.id],
+    ['different', text, second.id],
+    ['fragment', fragment, first.id],
+  ] as const) {
+    const judge = makeJudge(async (_system, user) => JSON.stringify({
+      results: (JSON.parse(user) as { key: string; text: string }[]).filter((clause) => clause.text === text).map(({ key }) => ({
+        key, isRequirement: true, category: first.moduleId, strength: 'mandatory', quote: fragment, confidence: .9,
+        reviewItem: first.id, redLines: ['semantic'], values: [{ field: '容量', value: 90, unit: '%' }],
+        requirements: [{ text: textOfChild, reviewItem: reviewId }],
+      })),
+    }), 'model', 'test-whole-checks-' + mode);
+    const { items } = await parsePackage(cfg, '整段校验', [
+      txt('招标文件正文.txt', '第四章 技术要求\n' + text),
+    ], 'upload', { judge });
+    if (mode === 'invalid') {
+      assert.equal(items.length, 1);
+      assert.equal(items[0].text, text);
+      assert.equal(items[0].quote, text);
+      assert.equal(items[0].source, 'model');
+      assert.equal(items[0].reviewItem, first.id);
+      assert.equal(items[0].strength, 'prohibited');
+      assert.ok(items[0].needsReview);
+      assert.ok(items[0].checks?.some((check) => check.hit && check.detail.includes('90% < 95%')));
+      assert.ok(items[0].checks?.some((check) => check.hit && check.label === '模型勾选的红线'));
+      assert.ok(items[0].checks?.every((check) => !check.label.includes('缺少')));
+    } else {
+      assert.ok(items.some((item) => item.source === 'model' && item.reviewItem === reviewId));
+      assert.ok(items.every((item) => !item.checks?.some((check) => check.detail.includes('90% < 95%') || check.label === '模型勾选的红线')));
+    }
+  }
+});
+
 test('子需求使用完整文本去重，保留相同长前缀下的不同阈值和比较符', async () => {
   const cfg = rules();
   cfg.modules = DEFAULT_CHECKLIST.modules;

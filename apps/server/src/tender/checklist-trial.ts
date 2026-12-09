@@ -8,7 +8,7 @@ import { modelStatus } from '../model.ts';
 import { loadBid } from '../p9/store.ts';
 import { missingChecks, programChecks } from './checks.ts';
 import { checklistItemHash, compileChecklistItem } from './checklist-redlines.ts';
-import { defaultModelCall, makeJudge, type Candidate, type JudgeRunner, type ModelCall } from './judge.ts';
+import { defaultModelCall, isExactSourceFragment, makeJudge, type Candidate, type JudgeRunner, type ModelCall } from './judge.ts';
 import { excludedOf, feedbackForBid } from './review.ts';
 import { getRules } from './rules.ts';
 import { startJob } from './service.ts';
@@ -149,8 +149,10 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
       const verdict = result?.verdicts.get(source.clauseKey!);
       const related = 'alsoInvolved' in source && source.alsoInvolved?.includes(item.id);
       const bidder = verdict?.isRequirement && verdict.party === 'bidder';
-      const matches = bidder && (verdict.reviewItem === item.id || verdict.requirements?.some((req) =>
-        req.reviewItem === item.id || (gold !== 'none' && req.alsoInvolved?.includes(item.id))));
+      const fragments = bidder ? verdict.requirements?.filter(({ text }) => isExactSourceFragment(text, source.text)) ?? [] : [];
+      const matches = bidder && (fragments.length
+        ? fragments.some((req) => req.reviewItem === item.id || (gold !== 'none' && req.alsoInvolved?.includes(item.id)))
+        : verdict.reviewItem === item.id);
       const belongs = item.enabled && Boolean(verdict ? matches : hit || related);
       const values = verdict?.values ?? [];
       const check = belongs ? programChecks(source.text, item, values, published.guards?.standards || [], verdict?.redLines) : undefined;

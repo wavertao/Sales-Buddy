@@ -1,13 +1,13 @@
 import { AppError, type User } from '../../../../packages/contracts/index.ts';
-import type { DecompItem, FullTrialJob, FullTrialScope, FullTrialSummary, ReviewItem, TenderParseResult, TrialBid, TrialReport, TrialRow } from '../../../../packages/contracts/tender.ts';
+import type { DecompItem, ExcludedClause, FullTrialJob, FullTrialScope, FullTrialSummary, ReviewItem, TenderParseResult, TrialBid, TrialReport, TrialRow } from '../../../../packages/contracts/tender.ts';
 import { canAccess } from '../crm.ts';
 import { db, get, list, now, put, record, uid } from '../db.ts';
 import { modelStatus } from '../model.ts';
 import { checklistItemHash } from './checklist-redlines.ts';
 import { classifyTrialRow, clauseExcerpt, indexTrialAnswers, listTrialBids, reference, riskOutcome, trialHistory, type TrialAnswersByItem } from './checklist-trial.ts';
-import { callJudgeModel, makeJudge, type ModelCall } from './judge.ts';
+import { callJudgeModel, isExactSourceFragment, makeJudge, type ModelCall } from './judge.ts';
 import { parsePackage } from './pipeline.ts';
-import { getChecklistDraft, getRules } from './rules.ts';
+import { checklistLegacyTrialItemIds, getChecklistDraft, getRules } from './rules.ts';
 import { getRun, loadRunSources } from './service.ts';
 
 const jobs = 'tender_full_trials';
@@ -33,6 +33,13 @@ function indexItems(items: DecompItem[]) {
   return index;
 }
 
+const parentKey = (key: string) => key.split(/:(?:req|rule):/u, 1)[0];
+
+function sameSource(historical: DecompItem | ExcludedClause, current: DecompItem, oldFileId: string | undefined) {
+  return historical.fileId === oldFileId && historical.page === current.page &&
+    historical.section === current.section && historical.location === current.location;
+}
+
 function compareBid(sample: Sample, current: TenderParseResult, items: ReviewItem[],
   history: ReturnType<typeof trialHistory>, answers: TrialAnswersByItem | undefined) {
   const gold = indexItems(sample.run.items);
@@ -47,11 +54,41 @@ function compareBid(sample: Sample, current: TenderParseResult, items: ReviewIte
     const rows: TrialRow[] = [];
     const counts = { same: 0, extra: 0, missing: 0, wrong: 0 };
     const labeledKeys = [...(marked?.keys() ?? [])].filter((key) => history.pieces.has(key));
-    for (const key of new Set([...(expected?.keys() ?? []), ...(actual?.keys() ?? []), ...labeledKeys])) {
-      const next = actual?.get(key);
-      const historical = expected?.get(key) ?? history.pieces.get(key);
-      const source = historical ?? next!;
-      const goldLevel = historical ? history.resolve(id, key, historical, marked?.get(key)).gold : 'none';
+    const historicalKeys = new Set([...(expected?.keys() ?? []), ...labeledKeys]);
+    const historicalByParent = new Map<string, string[]>();
+    for (const key of historicalKeys) {
+      const parent = parentKey(key);
+      const keys = historicalByParent.get(parent) ?? [];
+      keys.push(key);
+      historicalByParent.set(parent, keys);
+    }
+    const priorClause = (key: string) => expected?.get(key) ?? history.pieces.get(key);
+    const matched = new Set<string>();
+    const pairs: { key: string; previousKey: string; next?: DecompItem }[] = [];
+    for (const [key, next] of actual ?? []) {
+      if (!priorClause(key)) continue;
+      matched.add(key);
+      pairs.push({ key, previousKey: key, next });
+    }
+    for (const [key, next] of actual ?? []) {
+      if (priorClause(key)) continue;
+      const parent = parentKey(key);
+      const candidates = (historicalByParent.get(parent) ?? []).filter((previousKey) =>
+        sameSource(priorClause(previousKey)!, next, fileIds.get(next.fileId)));
+      const exact = candidates.filter((previousKey) => !matched.has(previousKey) && priorClause(previousKey)!.text === next.text);
+      // A historical parent can cover several children. An exact historical child is used once.
+      const previousKey = (exact.length === 1 ? exact[0] : undefined) ??
+        (key !== parent && candidates.includes(parent) && isExactSourceFragment(next.text, priorClause(parent)!.text) ? parent : undefined);
+      if (previousKey) matched.add(previousKey);
+      pairs.push({ key, previousKey: previousKey ?? key, next });
+    }
+    for (const key of historicalKeys) {
+      if (!matched.has(key)) pairs.push({ key, previousKey: key });
+    }
+    for (const { key, previousKey, next } of pairs) {
+      const historical = priorClause(previousKey);
+      const source = key === previousKey ? historical ?? next! : next!;
+      const goldLevel = historical ? history.resolve(id, previousKey, historical, marked?.get(previousKey)).gold : 'none';
       // A cross-reference alone does not add a requirement without positive historical evidence.
       const relatedOnly = Boolean(next && next.reviewItem !== id && goldLevel === 'none');
       const currentLevel = next && !relatedOnly ? riskOutcome(next.strength, next.risks) : 'none';
@@ -134,10 +171,13 @@ export function startFullTrial(
   const published = getRules();
   const draft = state.draft ?? published;
   const publishedHashes = new Map(published.items.map((item) => [item.id, checklistItemHash(item)]));
+  const legacyIds = new Set(checklistLegacyTrialItemIds(published, draft));
   const items = draft.items.filter((item) => {
     if (scope === 'all') return item.enabled;
     const hash = checklistItemHash(item);
-    return hash !== publishedHashes.get(item.id) && hash !== get<TrialReport>(trials, item.id)?.itemHash;
+    const trial = get<TrialReport>(trials, item.id);
+    if (legacyIds.has(item.id)) return trial?.itemHash !== hash || !trial.passed;
+    return hash !== publishedHashes.get(item.id) && hash !== trial?.itemHash;
   });
   const answers = items.length ? indexTrialAnswers(selectedIds) : undefined;
   const histories = items.length ? selected.map((sample) => trialHistory(sample.bid, sample.run)) : [];

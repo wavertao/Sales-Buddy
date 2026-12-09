@@ -234,6 +234,7 @@ export type Loaded = {
   trials: Record<string, { itemHash: string; passed: boolean; at: string; noSample?: boolean }>;
   forced?: ForcedChecklistPublication;
   unverified: Record<string, number>;
+  legacyTrialItemIds: string[];
   raw: Any;
 };
 const PREVIEW_KEY = 'sb-checklist-preview-draft';
@@ -269,6 +270,7 @@ export function makeSource(api: Api) {
       trials: mode === 'live' ? j.trials || {} : read(PREVIEW_TRIALS, {}),
       forced: j.rules.forced,
       unverified: j.unverified || {},
+      legacyTrialItemIds: j.legacyTrialItemIds || [],
       raw,
     };
   }

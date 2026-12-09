@@ -8,11 +8,11 @@ import type { User } from '../packages/contracts/index.ts';
 
 process.env.DATABASE_PATH = join(mkdtempSync(join(tmpdir(), 'tender-checklist-rules-')), 'test.sqlite');
 delete process.env.MODEL_NAME;
-const { get, put } = await import('../apps/server/src/db.ts');
+const { db, get, put } = await import('../apps/server/src/db.ts');
 const { DEFAULT_RULES } = await import('../apps/server/src/tender/default-rules.ts');
 const { LEGACY_DEFAULT_ITEMS } = await import('../apps/server/src/tender/default-checklist.ts');
 const { defaultModules, upgradeChecklist } = await import('../apps/server/src/tender/checklist-migration.ts');
-const { getRules, upgrade, getChecklistDraft, saveChecklistDraft, publishChecklistDraft, resetRules, ruleSnapshot, ruleHistory, publishRules, checklistUnverifiedItems, checklistTrialSummaries, ChecklistTrialConflict } = await import('../apps/server/src/tender/rules.ts');
+const { getRules, upgrade, getChecklistDraft, saveChecklistDraft, publishChecklistDraft, resetRules, ruleSnapshot, ruleHistory, publishRules, checklistUnverifiedItems, checklistTrialSummaries, checklistLegacyTrialItemIds, ChecklistTrialConflict } = await import('../apps/server/src/tender/rules.ts');
 const { checklistItemHash, compileChecklistItem } = await import('../apps/server/src/tender/checklist-redlines.ts');
 const { programChecks } = await import('../apps/server/src/tender/checks.ts');
 const { itemsSection } = await import('../apps/server/src/tender/judge.ts');
@@ -291,19 +291,67 @@ test('旧版 DOR 条目的活动规则、草稿和历史快照读取时清理，
     assert.notEqual(checklistItemHash(expectedItem), oldTrial.itemHash);
     assert.deepEqual(checklistTrialSummaries(getRules().items), {});
     assert.deepEqual(checklistTrialSummaries(getChecklistDraft().draft!.items), {});
-    const saved = await saveChecklistDraft(admin, { baseVersion: 701, draftRev: 3, rules: stored });
+    const required = (error: unknown) => error instanceof ChecklistTrialConflict && error.trials.missing.includes(legacyItem.id);
+    const saved = await saveChecklistDraft(admin, { baseVersion: 701, draftRev: 3, rules: getChecklistDraft().draft });
     assert.deepEqual(Object.keys(saved.draft.items[0]!).sort(), Object.keys(expectedItem).sort());
-    const published = publishChecklistDraft(admin, { draftRev: saved.draftRev });
-    assert.deepEqual(get('tender_rules', 'active'), JSON.parse(JSON.stringify(published)));
-    assert.deepEqual(get('tender_rules_history', 'v701'), JSON.parse(JSON.stringify(stored)));
+    assert.deepEqual(checklistLegacyTrialItemIds(getRules(), saved.draft), [legacyItem.id]);
+    assert.throws(() => publishChecklistDraft(admin, { draftRev: saved.draftRev }), required);
     assert.deepEqual(get('tender_item_trials', legacyItem.id), oldTrial);
+    db.prepare('DELETE FROM documents WHERE collection = ? AND id = ?').run('tender_item_trials', legacyItem.id);
+    assert.throws(() => publishChecklistDraft(admin, { draftRev: saved.draftRev }), required);
+    const forced = publishChecklistDraft(admin, { draftRev: saved.draftRev, override: { acceptUntrialed: true, reason: '等待本周复核当前审查项判定结果' } });
+    assert.deepEqual(forced.forced?.untrialed, [legacyItem.id]);
+    assert.deepEqual(checklistUnverifiedItems(getRules()), { [legacyItem.id]: forced.version });
+    const second = await saveChecklistDraft(admin, { baseVersion: forced.version, draftRev: saved.draftRev + 1, rules: getRules() });
+    assert.throws(() => publishChecklistDraft(admin, { draftRev: second.draftRev }), required);
+    assert.deepEqual(get('tender_rules_history', 'v701'), JSON.parse(JSON.stringify(stored)));
     const currentTrial = { itemHash: checklistItemHash(expectedItem), passed: true, at: '2026-12-08T08:00:00Z', noSample: false };
+    put('tender_item_trials', legacyItem.id, { itemId: legacyItem.id, ...currentTrial, passed: false });
+    assert.throws(() => publishChecklistDraft(admin, { draftRev: second.draftRev }), (error: unknown) =>
+      error instanceof ChecklistTrialConflict && error.trials.failed.includes(legacyItem.id));
     put('tender_item_trials', legacyItem.id, { itemId: legacyItem.id, ...currentTrial });
+    const published = publishChecklistDraft(admin, { draftRev: second.draftRev });
+    assert.equal(published.forced, undefined);
+    assert.deepEqual(checklistLegacyTrialItemIds(getRules()), []);
+    assert.deepEqual(checklistUnverifiedItems(getRules()), {});
     assert.deepEqual(checklistTrialSummaries(getRules().items), { [legacyItem.id]: currentTrial });
     const changed = { ...expectedItem, ask: expectedItem.ask + ' 核对测试边界。' };
     assert.deepEqual(checklistTrialSummaries([changed]), {});
   } finally {
     put('tender_rules', 'active', activeBefore);
     put('tender_rules', 'draft', draftBefore);
+  }
+});
+
+
+test('已清理的旧发布版本和只有草稿带有旧归属的审查项都要重新试跑', async () => {
+  const legacyItem: ReviewItem = JSON.parse(readFileSync(new URL('../fixtures/p9/legacy-checklist-item.json', import.meta.url), 'utf8'));
+  const activeBefore = get('tender_rules', 'active');
+  const draftBefore = get('tender_rules', 'draft');
+  const oldReport = get('tender_item_trials', legacyItem.id);
+  const secondItem = { ...legacyItem, id: 'legacy-draft-only', name: '仅草稿仍有旧归属' };
+  const rules = upgrade({ ...DEFAULT_RULES, version: 901, updatedAt: '', updatedBy: '旧维护者', items: [legacyItem, secondItem] });
+  const [first, second] = rules.items;
+  const historical = { ...rules, version: 900, items: [legacyItem, second] };
+  try {
+    put('tender_rules', 'active', rules);
+    put('tender_rules_history', 'v900', historical);
+    put('tender_rules', 'draft', { draft: { ...rules, items: [first, secondItem] }, draftRev: 3 });
+    db.prepare('DELETE FROM documents WHERE collection = ? AND id = ?').run('tender_item_trials', legacyItem.id);
+    assert.deepEqual(checklistLegacyTrialItemIds(getRules()), [first.id, second.id]);
+    const saved = await saveChecklistDraft(admin, { baseVersion: 901, draftRev: 3, rules: getChecklistDraft().draft });
+    assert.deepEqual(checklistLegacyTrialItemIds(getRules(), saved.draft), [first.id, second.id]);
+    assert.throws(() => publishChecklistDraft(admin, { draftRev: saved.draftRev }), (error: unknown) => {
+      assert.ok(error instanceof ChecklistTrialConflict);
+      assert.deepEqual(error.trials.missing, [first.id, second.id]);
+      return true;
+    });
+    const system = publishRules('系统', '更新关键词', (current) => current);
+    assert.deepEqual(checklistLegacyTrialItemIds(system), [first.id]);
+    assert.deepEqual(get('tender_rules_history', 'v900'), JSON.parse(JSON.stringify(historical)));
+  } finally {
+    put('tender_rules', 'active', activeBefore);
+    put('tender_rules', 'draft', draftBefore);
+    if (oldReport) put('tender_item_trials', legacyItem.id, oldReport);
   }
 });

@@ -144,23 +144,31 @@ test('单项试跑只送当前审查项，并比较新判定的跨项命中', as
     { source: clause('cross-reference-only', '4.2 质保是五年'), gold: 'none' as const, marked: false },
     { source: clause('missing', '4.3 质保包含上门服务'), gold: 'normal' as const, marked: false },
     { source: clause('direct', '4.5 质保十年'), gold: 'none' as const, marked: false },
+    { source: clause('parent-only', '4.6 质保含备件'), gold: 'normal' as const, marked: false },
+    { source: clause('invalid-child', '4.7 质保含耗材'), gold: 'normal' as const, marked: false },
+    { source: clause('invalid-child-fallback', '4.8 质保含维修'), gold: 'normal' as const, marked: false },
     { source: clause('owner', '4.4 质保验收方是业主'), gold: 'normal' as const, marked: false },
   ] }];
   const report = await compareItemTrial(item, current, pools, progress, async (candidates, _config, _progress, _risk, items) => {
     assert.deepEqual(items, [item]);
-    assert.deepEqual(candidates.map(({ key }) => key), ['covered', 'cross-reference-only', 'missing', 'direct', 'owner']);
+    assert.deepEqual(candidates.map(({ key }) => key), ['covered', 'cross-reference-only', 'missing', 'direct', 'parent-only', 'invalid-child', 'invalid-child-fallback', 'owner']);
     return {
       source: 'model', model: 'fake', batches: 1, failedBatches: 0, cached: 0,
       verdicts: new Map(candidates.map(({ key, text }) => [key, {
         isRequirement: true, party: key === 'owner' ? 'owner' : 'bidder', category: item.moduleId, risks: [],
-        quote: text, summary: '', reason: '', confidence: 1, reviewItem: other.id,
-        requirements: [{ text, reviewItem: key === 'direct' ? item.id : other.id, alsoInvolved: key === 'missing' ? [] : [item.id] }],
+        quote: text, summary: '', reason: '', confidence: 1, reviewItem: key === 'parent-only' || key === 'invalid-child-fallback' ? item.id : other.id,
+        requirements: [{
+          text: key.startsWith('invalid-child') ? '文档中不存在的质保要求' : text,
+          reviewItem: key === 'direct' || key.startsWith('invalid-child') ? item.id : other.id,
+          alsoInvolved: key === 'missing' || key === 'parent-only' ? [] : [item.id],
+        }],
       }])),
     };
   });
   const comparison = report.bids[0];
-  assert.deepEqual(comparison.counts, { same: 2, extra: 1, missing: 2, wrong: 0 });
+  assert.deepEqual(comparison.counts, { same: 3, extra: 1, missing: 4, wrong: 0 });
   assert.deepEqual(Object.fromEntries(comparison.rows.map(({ clauseKey, kind }) => [clauseKey, kind])), {
     covered: 'same', 'cross-reference-only': 'same', missing: 'missing', direct: 'extra', owner: 'missing',
+    'parent-only': 'missing', 'invalid-child': 'missing', 'invalid-child-fallback': 'same',
   });
 });

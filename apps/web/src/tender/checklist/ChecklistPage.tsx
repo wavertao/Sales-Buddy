@@ -110,7 +110,7 @@ export function ChecklistPage({ api }: { api: Api }) {
     source.load().then((latest) => {
       if (active) {
         setTrials(latest.trials);
-        setL((current) => current && current.version === latest.version ? { ...current, unverified: latest.unverified } : current);
+        setL((current) => current && current.version === latest.version ? { ...current, unverified: latest.unverified, legacyTrialItemIds: latest.legacyTrialItemIds } : current);
       }
     }).catch((e) => { if (active) flash('red', e.message); });
     return () => { active = false; };
@@ -121,10 +121,12 @@ export function ChecklistPage({ api }: { api: Api }) {
   const canEdit = L.canEdit;
   const dirty = !sameChecklist(draft, saved);
   const hasDraft = !!L.draft || dirty || !sameChecklist(draft, L.published);
-  const changed = draft.items.filter((i) => hashes[i.id] && hashes[i.id] !== baseHashes[i.id]);
+  const legacyIds = new Set(L.legacyTrialItemIds);
+  const needsReview = (id: string) => hashes[id] && (legacyIds.has(id) || hashes[id] !== baseHashes[id]);
+  const changed = draft.items.filter((i) => needsReview(i.id));
   const trialOf = (i: CkItem): TrialState => {
     const t = trials[i.id];
-    const isChanged = hashes[i.id] && hashes[i.id] !== baseHashes[i.id];
+    const isChanged = needsReview(i.id);
     if (t && t.itemHash === hashes[i.id]) return { status: t.passed ? 'passed' : 'failed', at: t.at, hash: t.itemHash, noSample: t.noSample };
     return { status: isChanged ? 'stale' : t ? 'passed' : 'none', at: t?.at, hash: t?.itemHash };
   };
@@ -132,6 +134,9 @@ export function ChecklistPage({ api }: { api: Api }) {
   const unverified = Object.fromEntries(draft.items.flatMap((item) => {
     const version = L.unverified[item.id];
     const trial = trials[item.id];
+    if (legacyIds.has(item.id) && !(trial?.passed && trial.itemHash === hashes[item.id])) {
+      return [[item.id, '请按移除归属后的审查项重新试跑']];
+    }
     if (!version || (trial?.passed && trial.itemHash === baseHashes[item.id])) return [];
     return [[item.id, `v${version} 强制发布时${version === L.version ? (L.forced?.untrialed.includes(item.id) ? '未试跑' : '试跑未通过') : '尚未验证'}`]];
   }));
@@ -160,6 +165,7 @@ export function ChecklistPage({ api }: { api: Api }) {
     const rev = await source.saveDraft(draft!, L!.version, draftRev);
     setDraftRev(rev);
     setSaved(structuredClone(draft!));
+    setL((current) => current && { ...current, draft: draft!, draftRev: rev });
     return rev;
   }
   async function startFull(ids: string[], scope: FullTrialScope) {
@@ -224,7 +230,7 @@ export function ChecklistPage({ api }: { api: Api }) {
           {fullJob?.summary && !runningId && <button className={'cl-last' + (fullJob.summary.totals.failed ? ' is-bad' : '')} title="查看上次全量试跑结果" onClick={() => setFullPanel((open) => !open)}>
             上次 {fullJob.summary.totals.failed ? `差异 ${fullJob.summary.totals.failed}` : '无差异'}</button>}
         </span>}
-        {canEdit && <button className="rp-btn primary" disabled={!hasDraft || !!busy || !hashesReady} onClick={() => setPublishing(true)}><Upload size={13} />发布新版本</button>}
+        {canEdit && <button className="rp-btn primary" disabled={(!hasDraft && !changed.some((i) => legacyIds.has(i.id))) || !!busy || !hashesReady} onClick={() => setPublishing(true)}><Upload size={13} />发布新版本</button>}
         <span className="cl-more">
           <button className="rp-icon" title="更多" aria-label="更多操作" onClick={() => setMore((v) => !v)}><MoreHorizontal size={16} /></button>
           {more && <>
@@ -317,12 +323,12 @@ export function ChecklistPage({ api }: { api: Api }) {
         </div>
       )}
       {fullPicker && <TrialPicker source={source} onCancel={() => setFullPicker(false)} onStart={startFull}
-        full={{ needed: changed.filter((i) => trials[i.id]?.itemHash !== hashes[i.id]).length, all: draft.items.filter((i) => i.enabled).length, batchSize: Number(L.raw.judge?.batchSize) || 24, modelEnabled: !!L.model && !!L.raw.judge?.enabled }} />}
+        full={{ needed: changed.filter((i) => trials[i.id]?.itemHash !== hashes[i.id] || (legacyIds.has(i.id) && !trials[i.id]?.passed)).length, all: draft.items.filter((i) => i.enabled).length, batchSize: Number(L.raw.judge?.batchSize) || 24, modelEnabled: !!L.model && !!L.raw.judge?.enabled }} />}
       {publishing && <PublishDialog L={L} draft={draft} changed={changed} trialOf={trialOf} dirty={dirty}
         onCancel={() => setPublishing(false)}
         onTrial={supportsFull ? () => { setPublishing(false); if (runningId) setFullPanel(true); else setFullPicker(true); } : undefined}
         onPublish={async (note, override) => {
-          const rev = dirty ? await saveCurrent() : draftRev;
+          const rev = dirty || !L.draft ? await saveCurrent() : draftRev;
           const r = await source.publish(rev, note, override);
           setPublishing(false); await reload(); flash('green', `已发布为 v${r.version}，下次解析生效`);
         }} />}
