@@ -1,11 +1,14 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {ArrowDownUp,Bell,Check,ChevronLeft,ChevronRight,MoreHorizontal,Plus,Search,Sparkles,X} from 'lucide-react';
+import {ArrowDownUp,ArrowUp,Bell,Check,ChevronDown,ChevronLeft,ChevronRight,ListTodo,MessageSquare,Mic,MoreHorizontal,Paperclip,Plus,Sparkles,X} from 'lucide-react';
+
+import {dayOf,dueInfo,taskPriority,taskRelated,taskSource,taskTitle,taskOwner} from './MobileTodoPages';
 import type {Any} from './types';
-import {clock,dueLabel,todayKey,typeLabel,useQuery,weekdayCN} from './shared';
+import {avatarColor,clock,dueLabel,todayKey,typeLabel,useQuery,weekdayCN} from './shared';
 import {TodoRow} from './blocks';
 import {type Ctx} from './context';
 import {MobileHeader,PcPageHeader} from './chrome';
 import {MobileInputBar} from './CrmPages';
+import {SbSearch} from './SearchField';
 import './home-todos.css';
 
 const GROUP_COLOR: Record<string, string> = {overdue: 'var(--sb-danger)', today: 'var(--sb-primary)', week: 'var(--sb-text-2)', later: 'var(--sb-text-2)', completed: 'var(--sb-success)'};
@@ -247,63 +250,93 @@ function PcHomeTodos({ctx}: {ctx: Ctx}) {
     }
   }
 
+  const filters: [string, string, number][] = [
+    ['all', '全部', total],
+    ['today', '今天', Number(counts.today || 0)],
+    ['overdue', '逾期', Number(counts.overdue || 0)],
+    ['completed', '已完成', Number(counts.completed || 0)],
+  ];
+  const rows = groups.flatMap(group => group.records.map(task => ({task, group})));
+  /* 打开详情时只渲染详情页（pen C17.1a.1 是独立一屏），不再叠加列表 */
+  if (activeTask) return <PcTodoDetail ctx={ctx} task={activeTask} busy={busy} onBack={() => setActiveTask(null)} onToggle={() => void toggle(activeTask)}/>;
   return <>
-    <header className="sb-pcheader sb-pc-subheader sb-home-todos-header">
+    {/* Header（pen GgbCD）：56 高、pad[0,20]，返回 36 + 标题 18/700 + 说明 12 灰；右侧通知（红点）/更多 36 */}
+    <header className="sb-pcheader sb-pc-subheader sb-todo-header">
       <div className="l">
         <button type="button" className="sb-icon-btn" aria-label="返回" onClick={ctx.goBack}><ChevronLeft size={18}/></button>
         <h1>待办</h1><span className="desc">小Cue · 今天与本周要做的事</span>
       </div>
       <div className="r">
-        <button type="button" className="sb-icon-btn sb-home-todos-notice" aria-label={noticeCount ? '通知，' + noticeCount + ' 条待处理提醒' : '通知'} onClick={() => ctx.setPage('notify')}>
-          <Bell size={18}/>{noticeCount > 0 && <span aria-hidden="true">{noticeCount > 99 ? '99+' : noticeCount}</span>}
+        <button type="button" className="sb-icon-btn sb-notice" aria-label={noticeCount ? '通知，' + noticeCount + ' 条待处理提醒' : '通知'} onClick={() => ctx.setPage('notify')}>
+          <Bell size={18}/>{noticeCount > 0 && <span aria-hidden="true" className="dot">{noticeCount > 99 ? '99+' : noticeCount}</span>}
         </button>
         <button type="button" className="sb-icon-btn" aria-label="更多" onClick={ctx.openMenu}><MoreHorizontal size={18}/></button>
       </div>
     </header>
-    <div className="sb-home-todos-page">
-      <section className="sb-home-todos-stats" aria-label="待办统计">
-        {[['overdue', '逾期'], ['today', '今天到期'], ['week', '本周要完成'], ['completed', '已完成']].map(([key, label]) =>
-          <div key={key} data-group={key}><b>{counts[key] || 0}</b><span>{label}</span></div>)}
-      </section>
-      <div className="sb-home-todos-tools">
-        <div className="sb-home-todo-filters" role="group" aria-label="待办筛选">
-          {[['all', '全部', total], ['today', '今天', counts.today || 0], ['week', '本周', counts.week || 0], ['completed', '已完成', counts.completed || 0]].map(([key, label, count]) =>
-            <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(String(key))}>{label} {count}</button>)}
-        </div>
-        <div className="sb-home-todos-actions">
-          <label className="sb-home-todos-search">
-            <Search size={15}/>
-            <input type="search" ref={searchInput} aria-label="搜索待办" value={search} onChange={event => setSearch(event.target.value)} placeholder="搜索待办：标题、客户或商机"/>
-            <kbd aria-hidden="true">{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
-          </label>
-          <button type="button" className="sb-home-todos-create" onClick={() => setCreating(true)}><Plus size={14}/>新建待办</button>
-          <button type="button" className="sb-home-todos-sort" onClick={() => setSort(sort === 'due' ? 'priority' : 'due')}>
-            <ArrowDownUp size={13}/>{sort === 'due' ? '按截止时间' : '按优先级'}
-          </button>
-        </div>
+    <div className="sb-todo-body">
+      {/* 搜索行（HmoFi）：搜索框 460×40 + 右侧计数 */}
+      <div className="sb-todo-searchrow">
+        <SbSearch fieldClassName="sb-todo-search" width={460} label="搜索待办" value={search} onChange={setSearch} placeholder="搜索待办：标题、客户或商机" inputRef={searchInput}/>
+        <span className="sb-todo-count">共 {total} 条 · 今天 {counts.today || 0} · 逾期 {counts.overdue || 0}</span>
       </div>
-      <section className="sb-home-todos-card" aria-label="待办清单">
-        {groups.map(group => <section key={group.key} aria-label={group.label}>
-          <h2>{group.label}<span>{searchTerm ? group.records.length : group.total}</span></h2>
-          {group.records.map(task => {
-            const done = task.status === 'completed';
-            const title = task.name || task.title;
-            const priority = HOME_TASK_PRIORITIES.includes(task.priority) ? task.priority : 'P3';
-            return <div key={task.id} className="sb-home-todos-row" data-completed={done}>
-              <button type="button" className="sb-home-todos-check" aria-pressed={done} aria-label={(done ? '恢复待办：' : '完成待办：') + title} disabled={busy || goalData.loading} onClick={() => void toggle(task)}>{done && <Check size={11}/>}</button>
-              <button type="button" className="sb-home-todos-detail" onClick={() => setActiveTask(task)}>
-                <span className="sb-home-todos-text"><b>{title}</b><small>{taskMeta(task)}</small></span>
-                <span className="sb-home-todos-priority" data-priority={priority}>{priority}</span>
-                <span className="sb-home-todos-due">{done ? '已完成' : '截止 ' + taskDue(task, day)}</span>
-                <ChevronRight size={14}/>
-              </button>
-            </div>;
-          })}
-        </section>)}
+      {/* 待办表（QgRrz）：白卡 r16，卡头 44，表头 28，行 56，底栏 48 */}
+      <section className="sb-todo-card" aria-label="我的待办">
+        <div className="sb-todo-cardhead">
+          <div className="l">
+            <ListTodo size={14}/>
+            <b>我的待办 · {total} 项</b>
+            <span className="ai">与日报联动 · 勾选完成自动写进今日日报</span>
+          </div>
+          <div className="r">
+            {filters.map(([key, label, count]) => <button type="button" key={key} className={'sb-todo-filter' + (filter === key ? ' on' : '')} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label} {count}</button>)}
+            <button type="button" className="sb-todo-new" onClick={() => setCreating(true)}><Plus size={11}/>新建</button>
+          </div>
+        </div>
+        <div className="sb-todo-rule"/>
+        <div className="sb-todo-thead">
+          <span className="ck"/>
+          <span className="col">待办事项</span>
+          <span className="col w-source">来源</span>
+          <span className="col w-owner">负责人</span>
+          <span className="col w-due">截止</span>
+          <span className="col w-prio">优先级</span>
+          <span className="col w-act">操作</span>
+        </div>
+        {rows.map(({task}) => {
+          const done = task.status === 'completed';
+          const title = task.name || task.title;
+          const priority = HOME_TASK_PRIORITIES.includes(task.priority) ? task.priority : 'P2';
+          const due = taskDue(task, day);
+          const overdue = !done && /逾期/.test(due);
+          const today = !done && due.startsWith('今天');
+          return <div key={task.id} className={'sb-todo-row' + (done ? ' is-done' : '')}>
+            <button type="button" className="ck" aria-pressed={done} aria-label={(done ? '恢复待办：' : '完成待办：') + title} disabled={busy || goalData.loading} onClick={() => void toggle(task)}>{done && <Check size={9}/>}</button>
+            <span className="ttl">{title}</span>
+            <span className="w-source">{task.source || '我的日报'}</span>
+            <span className="w-owner">{task.ownerName || '我'}</span>
+            <span className={'w-due' + (done ? ' done' : overdue ? ' late' : today ? ' today' : '')}>{done ? '已完成' : due}</span>
+            <span className="w-prio"><i className={'prio p' + priority.slice(1)}>{priority}</i></span>
+            <span className="w-act">
+              <span className="cmt"><MessageSquare size={10}/>{task.commentCount ?? 0}</span>
+              <button type="button" className="open" aria-label={'查看详情：' + title} onClick={() => setActiveTask(task)}><ChevronRight size={12}/></button>
+            </span>
+          </div>;
+        })}
         {goalData.error && <p className="sb-empty" role="alert">{goalData.error} <button type="button" className="sb-home-todos-retry" onClick={goalData.reload}>重试</button></p>}
-        {!groups.length && !goalData.error && <p className="sb-empty" role="status">{goalData.loading || (searchTerm && objects.loading) ? '正在读取待办…' : '暂无符合筛选条件的待办。'}</p>}
-        {objects.error && searchTerm && <p className="sb-empty" role="status">关联客户与商机搜索暂不可用。</p>}
-        <div className="sb-home-todos-hint"><Sparkles size={12}/>勾选即完成，会自动写进今日日报；也在小Cue 的对话里可以「转成待办」。</div>
+        {!rows.length && !goalData.error && <p className="sb-empty" role="status">{goalData.loading ? '正在读取待办…' : '暂无符合筛选条件的待办。'}</p>}
+        <div className="sb-todo-spacer"/>
+        <div className="sb-todo-rule"/>
+        <div className="sb-todo-foot">
+          <span>共 {total} 条 · 勾选即完成，自动写进今日日报</span>
+          <span className="tools">
+            <span className="perpage">每页 <b>10</b><ChevronDown size={12}/></span>
+            <span className="pager">
+              <button type="button" className="pg" aria-label="上一页" disabled><ChevronLeft size={13}/></button>
+              <button type="button" className="pg on" aria-current="page">1</button>
+              <button type="button" className="pg" aria-label="下一页" disabled><ChevronRight size={13}/></button>
+            </span>
+          </span>
+        </div>
       </section>
     </div>
     {creating && <CreateHomeTodo ctx={ctx} onClose={() => setCreating(false)} onCreated={() => {
@@ -313,17 +346,100 @@ function PcHomeTodos({ctx}: {ctx: Ctx}) {
       goalData.reload();
       ctx.toast('待办已创建');
     }}/>}
-    {activeTask && <HomeTodoDialog title="待办详情" onClose={() => setActiveTask(null)}>
-      <h3>{activeTask.name || activeTask.title}</h3>
-      <p>{activeTask.description || activeTask.content || '暂无描述'}</p>
-      <dl>
-        <dt>关联</dt><dd>{[activeTask.customerName || activeTask.customerId, activeTask.entityName || activeTask.entityId].filter(Boolean).join(' · ') || '未关联'}</dd>
-        <dt>发起人</dt><dd>{activeTask.creatorName || '未记录'}</dd>
-        <dt>截止时间</dt><dd>{dueLabel(activeTask.dueAt)}</dd>
-        <dt>优先级</dt><dd>{activeTask.priority || 'P3'}</dd>
-      </dl>
-      <button type="button" className="sb-home-todos-create" disabled={busy || goalData.loading} onClick={() => void toggle(activeTask)}>{activeTask.status === 'completed' ? '恢复待办' : '完成待办'}</button>
-    </HomeTodoDialog>}
+  </>;
+}
+
+/** C17.1a.1 小Cue · 待办详情（pen QTgUx）：
+ * Header 56；待办信息卡（首行 pad14：勾选 20 + 标题 16/700 + 标签 20 + 优先级 22 + 完成按钮 30；字段 2×2）
+ * 完成结果卡（标题 + 状态胶囊「待完成」#FFF4E5 + 说明框 + 附件行）
+ * 评论卡（卡头 40「评论与动态 · N」+ 最新在前 + 动态行 26 头像 + 评论输入 36） */
+function PcTodoDetail({ctx, task, busy, onBack, onToggle}: {ctx: Ctx; task: Any; busy: boolean; onBack: () => void; onToggle: () => void}) {
+  const [comment, setComment] = useState('');
+  const done = task.status === 'completed';
+  const due = dueInfo(task);
+  const source = taskSource(task);
+  const related = taskRelated(task);
+  const priority = taskPriority(task);
+  const comments: Any[] = Array.isArray(task.comments) ? task.comments : [];
+  const attachment = task.attachmentName || task.attachment || '';
+  const note = task.result || task.description || task.content || '填写完成情况与结论，完成后自动回写日报与关联对象。';
+  const creator = [task.creatorName || '未记录', task.createdAt ? new Date(Date.parse(task.createdAt) + 8 * 3600e3).toISOString().slice(5, 16).replace('T', ' ') : ''].filter(Boolean).join(' · ');
+  const dueText = task.dueAt ? [dayOf(task.dueAt), clock(task.dueAt)].filter(Boolean).join(' ') : '未设置';
+  const fields: Any[] = [
+    {label: '负责人', value: taskOwner(task)},
+    {label: '截止时间', value: due.tone === 'overdue' ? dueText + ' · 已逾期' : dueText, tone: due.tone === 'overdue' ? 'danger' : ''},
+    {label: '来源', value: [source, related].filter(Boolean).join(' · ')},
+    {label: '创建人', value: creator},
+  ];
+  return <>
+    <header className="sb-pcheader sb-pc-subheader sb-todo-header">
+      <div className="l">
+        <button type="button" className="sb-icon-btn" aria-label="返回待办" onClick={onBack}><ChevronLeft size={18}/></button>
+        <h1>待办详情</h1><span className="desc">{[source, related].filter(Boolean).join(' · ')}</span>
+      </div>
+      <div className="r">
+        <button type="button" className="sb-icon-btn sb-notice" aria-label="通知" onClick={() => ctx.setPage('notify')}><Bell size={18}/></button>
+        <button type="button" className="sb-icon-btn" aria-label="更多" onClick={ctx.openMenu}><MoreHorizontal size={18}/></button>
+      </div>
+    </header>
+    <div className="sb-todo-body sb-todo-detail-body">
+      <section className="sb-td-card">
+        <div className="sb-td-head">
+          <button type="button" className="sb-td-check" aria-pressed={done} aria-label={done ? '恢复待办' : '完成待办'} disabled={busy} onClick={onToggle}>{done && <Check size={12}/>}</button>
+          <div className="sb-td-title">
+            <h2>{taskTitle(task)}</h2>
+            <div className="sb-td-tags">
+              <span className="sb-td-tag" data-tone={done ? 'success' : 'primary'}>{done ? '已完成' : '进行中'}</span>
+              {due.tone === 'overdue' && <span className="sb-td-tag" data-tone="danger">逾期 {due.days} 天</span>}
+              {related && <span className="sb-td-tag" data-tone="gray">关联 {related}</span>}
+            </div>
+          </div>
+          <span className={'prio p' + priority.slice(1)} style={{height: 22, padding: '0 7px', fontSize: 11}}>{priority}</span>
+          <button type="button" className="sb-td-complete" disabled={busy} onClick={onToggle}><Check size={13}/>{done ? '已完成' : '完成待办'}</button>
+        </div>
+        <div className="sb-todo-rule"/>
+        <div className="sb-td-grid">
+          {fields.map(field => <div className="sb-td-field" key={field.label}>
+            <span>{field.label}</span>
+            <b data-tone={field.tone || undefined}>{field.value || '未设置'}</b>
+          </div>)}
+        </div>
+      </section>
+
+      <section className="sb-td-card sb-td-result">
+        <div className="sb-td-result-head">
+          <b>完成结果</b>
+          <span className="sb-td-tag" data-tone={done ? 'success' : 'pending'}>{done ? '已完成' : '待完成'}</span>
+        </div>
+        <div className="sb-td-note">{note}</div>
+        <div className="sb-td-file"><Paperclip size={12}/><span>{attachment || '暂无附件'}</span>{attachment && <button type="button" onClick={() => ctx.toast('附件预览暂未接入')}>预览</button>}</div>
+      </section>
+
+      <section className="sb-td-card sb-td-comments">
+        <div className="sb-td-chead"><b>评论与动态 · {comments.length}</b><span>最新在前</span></div>
+        <div className="sb-todo-rule"/>
+        <div className="sb-td-dyn">
+          {comments.map((item: Any, index: number) => {
+            const name = item?.authorName || item?.userName || '我';
+            return <div className="sb-td-dynrow" key={item?.id || index}>
+              <span className="sb-td-avatar" style={{background: avatarColor(name)}}>{(name || '?').trim().charAt(0)}</span>
+              <div className="c">
+                <div className="m"><b>{name}</b><time>{item?.createdAt ? clock(item.createdAt) : ''}</time></div>
+                <p>{item?.content || item?.text || ''}</p>
+              </div>
+            </div>;
+          })}
+          {!comments.length && <p className="sb-empty">还没有评论，说一句吧。</p>}
+        </div>
+        <div className="sb-td-compose">
+          <div className="box">
+            <input value={comment} aria-label="写评论" placeholder="写评论，@ 可提醒同事…" onChange={event => setComment(event.target.value)}/>
+            <Mic size={13}/>
+          </div>
+          <button type="button" className="send" aria-label="发送评论" onClick={() => { if (!comment.trim()) return; setComment(''); ctx.toast('评论功能暂未接入'); }}><ArrowUp size={14}/></button>
+        </div>
+      </section>
+    </div>
   </>;
 }
 

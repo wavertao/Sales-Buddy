@@ -37,44 +37,15 @@
   font-size: 11px;
 }
 
-.sb-toolbox-search {
-  flex-direction: row;
-  height: 40px;
-  margin: 0;
-  padding: 0 12px;
-  border: 1px solid var(--sb-border);
-  border-radius: 10px;
-  background: var(--sb-card);
-}
 
-.sb-toolbox-search:focus-within {
-  border-color: var(--sb-primary);
-}
 
-.sb-toolbox-search input {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  box-shadow: none;
-  outline: 0;
-  background: transparent;
-  color: var(--sb-text);
-  font: inherit;
-  font-size: 12px;
-}
 
-.sb-toolbox-search > svg,
-.sb-toolbox-search kbd {
-  flex: none;
-}
 
-.sb-toolbox-search kbd {
-  background: var(--sb-bg);
-  padding: 2px 6px;
-  border-radius: 4px;
-  font: inherit;
-}
+
+
+
+
+
 
 .sb-toolbox-recent {
   min-height: 26px;
@@ -248,3 +219,87 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* 搜索框只保留页面级尺寸，外观由 .sb-search 统一提供 */
+.sb-toolbox-search { height: 40px; margin: 0; }
+
+/* ===== C13.5 移动端工具箱（pen a1KOb） =====
+ * Content：gap 12、pad[0,12,110,12]；Header 44；搜索框 40；最近使用 26；分类 28；
+ * 组：标题 12.5/700 + 计数 10.5灰，卡间距 8；工作台大卡 r14 pad12，方法手册中卡 r12 pad10，知识记忆为扁条目
+ */
+.sb-mcontent.sb-toolbox-m { gap: 12px; padding: 12px 12px 120px; }
+.sb-mcontent.sb-toolbox-m > .sb-mheader { flex: none; }
+.sb-toolbox-m > * { flex: none; }
+
+/* 搜索框 XdYzk：$crm-card + 1px $crm-border，r10，pad[0,12]，gap8 */
+.tbx-search {
+  width: 100%; height: 40px; box-sizing: border-box; padding: 0 12px; gap: 8px;
+  display: flex; align-items: center; border-radius: 10px;
+  background: var(--sb-card); border: 1px solid var(--sb-border); color: var(--sb-text-2);
+}
+.tbx-search > svg { flex: none; }
+/* 全局 input 的边框/内边距/圆角全部清掉，外框只由 .tbx-search 负责 */
+.tbx-search input, .tbx-search input:focus, .tbx-search input:focus-visible {
+  flex: 1; min-width: 0; height: 38px; margin: 0; padding: 0; border: 0; border-radius: 0;
+  background: transparent; box-shadow: none; outline: none; font: inherit;
+  font-size: 13px; color: var(--sb-text); -webkit-appearance: none; appearance: none;
+}
+.tbx-search input::placeholder { color: var(--sb-text-2); opacity: 1; }
+.tbx-search input::-webkit-search-cancel-button { display: none; }
+.tbx-search .tbx-search__mic { flex: none; width: 14px; height: 14px; display: grid; place-items: center; color: var(--sb-text-2); background: transparent; }
+
+/* 最近使用 ESyhn：26 高胶囊 pad[0,9] gap4，图标 12 / 文字 10.5 */
+.tbx-recent { width: 100%; display: flex; gap: 6px; align-items: center; overflow-x: auto; scrollbar-width: none; }
+.tbx-recent::-webkit-scrollbar { display: none; }
+.tbx-recent__chip {
+  flex: none; height: 26px; box-sizing: border-box; padding: 0 9px; gap: 4px;
+  display: inline-flex; align-items: center; border-radius: 999px;
+  background: var(--sb-card); border: 1px solid var(--sb-border);
+}
+.tbx-recent__chip svg { flex: none; color: var(--sb-text-2); }
+.tbx-recent__chip span { font-size: 10.5px; color: var(--sb-text); white-space: nowrap; }
+
+/* 分类 v1shfX：28 高胶囊 pad[0,10]，11.5；选中 $crm-primary-light + 主色 600 */
+.tbx-cats { width: 100%; display: flex; gap: 6px; align-items: center; overflow-x: auto; scrollbar-width: none; }
+.tbx-cats::-webkit-scrollbar { display: none; }
+.tbx-cat {
+  flex: none; height: 28px; box-sizing: border-box; padding: 0 10px;
+  display: inline-flex; align-items: center; border-radius: 999px;
+  background: var(--sb-bg); color: var(--sb-text-2); font-size: 11.5px; font-weight: 400;
+}
+.tbx-cat.on { background: var(--sb-primary-light); color: var(--sb-primary); font-weight: 600; }
+
+/* 组：标题行 gap6，组内卡 gap8 */
+.tbx-group { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+.tbx-group__head { display: flex; align-items: center; gap: 6px; }
+.tbx-group__head h2 { margin: 0; font-size: 12.5px; font-weight: 700; color: var(--sb-text); }
+.tbx-group__head span { font-size: 10.5px; color: var(--sb-text-2); }
+.tbx-group__body { display: flex; flex-direction: column; gap: 8px; }
+
+/* 卡头行：图标 + 名称 + 箭头（箭头推到最右） */
+.tbx-card { width: 100%; display: flex; flex-direction: column; text-align: left; background: var(--sb-card); }
+.tbx-card__head { display: flex; align-items: center; gap: 8px; }
+.tbx-card__head svg:first-child { flex: none; color: var(--sb-primary); }
+.tbx-card__head b { flex: 1; min-width: 0; color: var(--sb-text); }
+.tbx-card__head > svg:last-child { flex: none; color: var(--sb-text-2); }
+.tbx-card__desc { font-size: 11px; line-height: 1.45; color: var(--sb-text-2); }
+
+/* 工作台大卡：r14 pad12 gap6，名称 13.5/700，图标 17，箭头 14 */
+.tbx-card--lg { border-radius: 14px; padding: 12px; gap: 6px; }
+.tbx-card--lg .tbx-card__head b { font-size: 13.5px; font-weight: 700; }
+.tbx-card__meta { display: flex; gap: 6px; align-items: center; }
+.tbx-card__meta span { height: 20px; box-sizing: border-box; padding: 0 8px; display: inline-flex; align-items: center; border-radius: 999px; font-size: 10px; background: var(--sb-bg); color: var(--sb-text-2); }
+.tbx-card__meta span.on { background: var(--sb-primary-light); color: var(--sb-primary); font-weight: 600; }
+
+/* 方法手册中卡：r12 pad10 gap4，名称 13/600，图标 16，箭头 13 */
+.tbx-card--md { border-radius: 12px; padding: 10px; gap: 4px; }
+.tbx-card--md .tbx-card__head b { font-size: 13px; font-weight: 600; }
+.tbx-card--md .tbx-card__desc { font-size: 10.5px; }
+
+/* 知识与记忆条目：r12 pad[10,12] gap8，图标 16，名称 12.5/600，说明 10.5，箭头 13 */
+.tbx-item { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--sb-card); text-align: left; }
+.tbx-item > svg:first-child { flex: none; color: var(--sb-primary); }
+.tbx-item > svg:last-child { flex: none; color: var(--sb-text-2); }
+.tbx-item__txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tbx-item__txt b { font-size: 12.5px; font-weight: 600; color: var(--sb-text); }
+.tbx-item__txt small { font-size: 10.5px; color: var(--sb-text-2); }

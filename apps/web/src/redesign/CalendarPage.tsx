@@ -1,4 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {SbSearch} from './SearchField';
 import {ChevronLeft, ChevronRight, Plus, Search, X} from 'lucide-react';
 import {businessDay} from '../../../../packages/workbench';
 import {PcPageHeader} from './chrome';
@@ -372,12 +373,7 @@ export function CalendarPage({ctx, today: workbenchDay, initialDay}: {ctx: Ctx; 
           <h2 aria-live="polite">{label}</h2>
         </div>
         <div className="sb-calendar-tools">
-          <label className="sb-calendar-search">
-            <Search size={15} aria-hidden="true"/>
-            <input type="search" ref={searchInput} aria-label="搜索日程" aria-keyshortcuts="Meta+K Control+K"
-              placeholder="搜索日程" value={search} onChange={event => setSearch(event.target.value)}/>
-            <kbd aria-hidden="true">{shortcut}</kbd>
-          </label>
+          <SbSearch fieldClassName="sb-calendar-search" width={268} label="搜索日程" value={search} onChange={setSearch} placeholder="搜索日程" inputRef={searchInput}/>
           <div className="sb-calendar-view-segment" aria-label="日程视图" role="group">
             {views.map(item => <button key={item.id} type="button" aria-pressed={view === item.id} onClick={() => setView(item.id)}>{item.label}</button>)}
           </div>

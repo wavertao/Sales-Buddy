@@ -210,7 +210,49 @@ function autoGrow(el: HTMLTextAreaElement, max = 132) {
   el.style.overflowY = el.scrollHeight > max ? 'auto' : 'hidden';
 }
 
-export function VoiceComposer({onSend, placeholder = '说一句，或问点什么…'}: {onSend: (text: string) => void; placeholder?: string}) {
+/**
+ * 移动端标准对话框（全站复用）。
+ *
+ * 视觉与交互沿用客户经营页已上线的那一版：
+ *   - 默认：366×48、r999、$crm-card 底 + $crm-border 描边、pad[0,8,0,14]、gap8，固定定位（导航上方 72 / 无导航 16）
+ *   - 录音中：366×48 r24 录音条（删除 / 计时 / 波形 / 停止 / 发送）；长文本：366 r22 卡片（文本框 + 更多 / 润色 / 语音 / 发送）
+ *   - 语音：原生 SpeechRecognition → /api/asr → 提示；润色：/api/polish → 本地规则兜底
+ *
+ * 各页面不需要写样式，直接 `<MobileInputBar />` 即默认尺寸；需要时用 width/height/bottom 等覆盖：
+ *   `<MobileInputBar height={52} width={358} noNav />`
+ */
+export type VoiceComposerProps = {
+  onSend: (text: string) => void;
+  placeholder?: string;
+  /** 底部胶囊宽度：默认 min(366px, 100% − 24px) */
+  width?: number | string;
+  /** 底部胶囊高度：默认 48 */
+  height?: number;
+  /** 距底距离：默认 72px（有底部导航），noNav 时 16px */
+  bottom?: number | string;
+  /** 页面没有底部导航时使用 */
+  noNav?: boolean;
+  /** 固定定位时的层级 */
+  zIndex?: number;
+  /** 覆盖输入框圆角，默认 999 */
+  radius?: number;
+  className?: string;
+  autoFocus?: boolean;
+};
+
+function cssSize(v: number | string | undefined) {
+  return v === undefined ? undefined : typeof v === 'number' ? v + 'px' : v;
+}
+
+export function VoiceComposer({onSend, placeholder = '说一句，或问点什么…', width, height, bottom, noNav, zIndex, radius, className, autoFocus}: VoiceComposerProps) {
+  /* 用 CSS 变量把页面级尺寸传给 .sb-minput，不改默认样式 */
+  const hostStyle: React.CSSProperties = {};
+  const vars = hostStyle as React.CSSProperties & Record<string, string | number | undefined>;
+  if (width !== undefined) vars['--sb-input-w'] = cssSize(width);
+  if (height !== undefined) vars['--sb-input-h'] = cssSize(height);
+  if (bottom !== undefined) vars['--sb-input-bottom'] = cssSize(bottom);
+  if (zIndex !== undefined) vars['--sb-input-z'] = zIndex;
+  if (radius !== undefined) vars['--sb-input-r'] = cssSize(radius);
   const [text, setText] = useState('');
   const [seconds, setSeconds] = useState(0);
   const [pending, setPending] = useState<Any>(null);
@@ -275,7 +317,8 @@ export function VoiceComposer({onSend, placeholder = '说一句，或问点什�
   useEffect(() => { if (text.length >= LONG_TEXT_THRESHOLD) setExpanded(true); }, [text.length]);
   const polished = Boolean(polishedSource && text.trim() === polishedSource.trim());
   const hasText = editText.trim().length > 0;
-  return <>
+  const hostClass = ['sb-minput-host', noNav ? 'no-nav' : '', className || ''].filter(Boolean).join(' ');
+  return <div className={hostClass} style={hostStyle}>
     {/* C13.3 录音条：366×48 胶囊，替换输入栏 */}
     {voice.recording && <div className="sb-vrec-bar" role="status" aria-label="正在录音">
       <button type="button" className="del" aria-label="删除录音" onClick={() => { voice.cancel(); setPending(null); setSeconds(0); }}><Trash2 size={18}/></button>
@@ -311,7 +354,7 @@ export function VoiceComposer({onSend, placeholder = '说一句，或问点什�
     {/* 底部输入栏：常驻，录音中隐藏 */}
     {!voice.recording && !expanded && <div className="sb-minput sb-minput-voice">
       <button type="button" className="plus" aria-label="更多"><Plus size={18}/></button>
-      <input aria-label="输入内容" placeholder="发消息" value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}/>
+      <input aria-label="输入内容" placeholder={placeholder === '说一句，或问点什么…' ? '发消息' : placeholder} value={text} autoFocus={autoFocus} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}/>
       {hasText
         ? <button className="send" type="button" aria-label="发送" onClick={send}><ArrowUp size={18}/></button>
         : <button type="button" aria-label="语音输入" className="sb-voice-btn"
@@ -322,5 +365,13 @@ export function VoiceComposer({onSend, placeholder = '说一句，或问点什�
 
     {voice.error && <p className="sb-voice-error" role="alert">{voice.error}</p>}
     {polishNote && !voice.error && <p className="sb-voice-note" role="status">{polishNote}</p>}
-  </>;
+  </div>;
+}
+
+/**
+ * 全站移动端标准对话框（默认即客户经营页那套 366×48），页面只需传 onSend。
+ * 需要异形尺寸时再传 width / height / bottom / noNav。
+ */
+export function MobileInputBar(props: VoiceComposerProps) {
+  return <VoiceComposer {...props}/>;
 }

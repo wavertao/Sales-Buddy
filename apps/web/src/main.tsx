@@ -40,13 +40,14 @@ const workspacePages = [
  'home','crm','goals','toolbox','spaces','conversations','meetings','materials','advisor','crmData',
  'knowledge','stages','memory','logs','p9','tender','preferences','notify','navigatorKnowledge','settings','runs','scenarios','evaluations',
 ];
-const redesignPages = ['home','crm','goals','toolbox','preferences','notify'];
+const redesignPages = ['home','crm','goals','toolbox','preferences','notify','conversations'];
 const adminPages = ['navigatorKnowledge','settings','runs','scenarios','evaluations'];
 function pageAt(path:string){
  const slug=path.replace(/^\/+|\/+$/g,'');
  if(workspacePages.includes(slug))return slug;
  if(/^crm\/(customer|lead|opportunity|activity)$/.test(slug))return 'crmList';
  if(/^conversations\/[^/]+$/.test(slug))return 'generalChat';
+ if(slug==='new-chat'||slug==='chats')return 'conversations';
  return slug.startsWith('advisor/')?'advisor':'home';
 }
 function App(){
@@ -145,7 +146,7 @@ function App(){
 <div className="sidebar-bottom"><div className="notice mini">本地 Mock · {health.seedVersion}</div><label className="identity"><span className="avatar">{user.name[0]}</span><select aria-label="切换Mock用户" value={user.id} onChange={e=>guard(()=>login(e.target.value))}>{users.map(u=><option key={u.id} value={u.id}>{u.name} · {u.role}</option>)}</select></label></div>
    </div>,
  };
- if(redesignPages.includes(page))return <RedesignApp key={user.id+':'+page} sidebar={sidebarActions} initialPage={page==='preferences'?'settings':page} onBack={()=>guard(mobileBack)} api={api} user={user} token={token} onRecord={(r:Any)=>setDetail(r)} onLegacy={(target:string)=>{if(target==='logout'){localStorage.removeItem('sb-token');token='';location.reload();return;}guard(()=>switchPage(target));}}/>;
+ if(redesignPages.includes(page))return <RedesignApp key={user.id+':'+page} sidebar={sidebarActions} initialPage={page==='preferences'?'settings':page==='conversations'?((location.pathname==='/chat'||location.pathname==='/new-chat')?'chat':'chats'):page} onBack={()=>guard(mobileBack)} api={api} user={user} token={token} onRecord={(r:Any)=>setDetail(r)} onLegacy={(target:string)=>{if(target==='logout'){localStorage.removeItem('sb-token');token='';location.reload();return;}guard(()=>switchPage(target));}}/>;
  return <div className="app">
  {!mobile&&showConversationMenu&&<PcWorkspaceMenu onClose={()=>setShowConversationMenu(false)} onKnowledge={()=>guard(()=>switchPage('knowledge'))} onSettings={()=>guard(()=>switchPage('preferences'))} onLogout={()=>{localStorage.removeItem('sb-token');token='';location.reload();}}/>}
  {!mobile&&<WorkspaceSidebar key={user.id} api={api} user={user} page={page} historyVersion={historyVersion} chatId={page==='chat'?conv?.id:page==='generalChat'?generalId:undefined} {...sidebarActions}/>}

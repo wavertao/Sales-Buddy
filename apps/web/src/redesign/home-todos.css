@@ -57,26 +57,12 @@
   white-space: nowrap;
 }
 .sb-home-todo-filters button[aria-pressed="true"] { background: var(--sb-primary-light); color: var(--sb-primary); font-weight: 600; }
-.sb-home-todos-search {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  flex: 0 1 327px;
-  width: 327px;
-  min-width: 120px;
-  height: 40px;
-  padding: 0 12px;
-  color: var(--sb-text-2);
-  border: 1px solid var(--sb-border);
-  border-radius: 10px;
-  background: var(--sb-card);
-}
-.sb-home-todos-search svg { flex: none; }
-.sb-home-todos-search input { flex: 1; width: 0; font-size: 13px; color: var(--sb-text); }
-.sb-home-todos-search input::placeholder { color: var(--sb-text-2); }
-.sb-home-todos-search:focus-within { border-color: var(--sb-primary); }
-.sb-home-todos-search kbd { font: inherit; font-size: 10.5px; white-space: nowrap; }
+
+
+
+
+
+
 .sb-root .sb-home-todos-create,
 .sb-root .sb-home-todos-sort {
   display: inline-flex;
@@ -206,24 +192,14 @@
 @media (max-width: 1120px) {
   .sb-home-todos-tools { flex-wrap: wrap; }
   .sb-home-todos-actions { justify-content: flex-start; }
-  .sb-home-todos-search { width: min(327px, 100%); }
+  
 }
 .sb-home-todos-tools > * { align-self: center; }
 .sb-home-todo-filters, .sb-home-todos-actions { height: 40px; align-items: center; }
 
-.sb-home-todos-search { margin: 0; }
-.sb-home-todos-search input,
-.sb-home-todos-search input:focus,
-.sb-home-todos-search input:hover {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  outline: none;
-  appearance: none;
-  -webkit-appearance: none;
-}
-.sb-home-todos-search input::-webkit-search-decoration,
-.sb-home-todos-search input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+
+
+
+
+/* 搜索框只保留页面级尺寸，外观由 .sb-search 统一提供 */
+.sb-home-todos-search { flex: 0 1 327px; min-width: 120px; height: 40px; }
