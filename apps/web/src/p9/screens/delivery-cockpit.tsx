@@ -84,7 +84,7 @@ export function DeliveryCockpit({board,node}: {board:DeliveryBoard; node:number}
   const score = live?.health?.score ?? COCKPIT.health.score;
   const dims = live?.health?.dims.length ? live.health.dims : COCKPIT.dims;
   const status = score>=COCKPIT.health.safe ? '健康' : '需关注';
-  const personal = personalTaskGroups(projectTodoRows(board,todos,bid.round).todos);
+  const personal = personalTaskGroups(projectTodoRows(board,todos).todos);
   const lowest = [...dims].sort((a,b)=>a[1]-b[1]).slice(0,2);
   return <div className="p9-cockpit">
     <section className="p9-conclusion">

@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import JSZip from 'jszip';
 import type { DeliverySource } from '../../../../../packages/contracts/delivery-source';
 import { sourceDocumentHtml } from '../../../../../packages/contracts/delivery-source-examples';
-import type { DeliveryTask } from '../../../../../packages/contracts/bid-delivery';
+import { delivered, type DeliveryTask } from '../../../../../packages/contracts/bid-delivery';
+import { COMPLIANCE_LABEL, complianceNeedsNote, type Compliance } from '../../../../../packages/contracts/tender';
+import './delivery-requirements.css';
 import { useP9 } from '../store';
 
 const xmlElements = (node: Document | Element, tag: string) => Array.from(node.getElementsByTagNameNS('*',tag));
@@ -124,7 +126,32 @@ function sourceLocation(s:DeliverySource) {
   const position=!s.page ? '' : /\.pdf$/i.test(s.name) ? '第 '+s.page+' 页' : /\.xls[xm]$/i.test(s.name) ? '第 '+s.page+' 个工作表' : '文本段 '+s.page;
   return [s.version,position,s.section].filter(Boolean).join(' · ');
 }
-export function DeliveryFiles({task}:{task:DeliveryTask}) {
+/** 一条客户需求的「能否达成」：交付物主责逐条填；部分满足 / 不满足写偏差说明，需澄清写澄清问题 */
+function ComplianceEditor({src,editable,onSave}:{src:DeliverySource;editable:boolean;onSave:(body:{compliance:Compliance;deviation?:string;clarification?:string})=>Promise<void>}) {
+  const [c,setC]=useState<Compliance>(src.compliance || 'pending');
+  const [note,setNote]=useState(src.deviation || src.clarification || '');
+  const [busy,setBusy]=useState(false);
+  useEffect(()=>{setC(src.compliance || 'pending');setNote(src.deviation || src.clarification || '');},[src.id,src.compliance,src.deviation,src.clarification]);
+  const need=complianceNeedsNote(c);
+  const dirty=c!==(src.compliance || 'pending') || note!==(src.deviation || src.clarification || '');
+  const ok=c!=='pending' && (!need || !!note.trim());
+  async function save() {
+    setBusy(true);
+    try { await onSave({compliance:c, deviation:need==='deviation'?note.trim():undefined, clarification:need==='clarification'?note.trim():undefined}); }
+    finally { setBusy(false); }
+  }
+  if (!editable) return <div className="dr-comply"><span className={'dr-chip is-'+(src.compliance || 'pending')}>{COMPLIANCE_LABEL[src.compliance || 'pending']}</span>
+    {(src.deviation || src.clarification) && <small>{src.deviation ? '偏差：'+src.deviation : '澄清：'+src.clarification}</small>}</div>;
+  return <div className="dr-comply" onClick={e=>e.stopPropagation()}>
+    <div className="dr-radio" role="radiogroup" aria-label="能否达成">
+      {(['comply','partial','not_comply','clarify'] as Compliance[]).map(k=><button type="button" key={k} role="radio" aria-checked={c===k} className={'is-'+k+(c===k?' on':'')} onClick={()=>setC(k)}>{COMPLIANCE_LABEL[k]}</button>)}
+    </div>
+    {need && <input value={note} maxLength={500} onChange={e=>setNote(e.target.value)} placeholder={need==='deviation'?'偏差说明（必填）：哪里达不到、我司方案是什么':'澄清问题（必填）：要问客户什么'}/>}
+    {dirty && <button type="button" className="dr-save" disabled={!ok || busy} onClick={()=>void save()}>保存</button>}
+  </div>;
+}
+
+export function DeliveryFiles({task,onPending}:{task:DeliveryTask;onPending?:(n:number)=>void}) {
   const {bid,api,notify,online}=useP9();
   const path='/bids/'+encodeURIComponent(bid.id)+'/delivery/'+encodeURIComponent(task.id);
   const [sources,setSources]=useState<DeliverySource[]|null>(null);
@@ -140,6 +167,9 @@ export function DeliveryFiles({task}:{task:DeliveryTask}) {
     api(path+'/sources').then(data=>{if(active)setSources(data);}).catch(e=>{if(active)setError(e.message);});
     return ()=>{active=false;};
   },[api,path,attempt]);
+  const reqs=(sources || []).filter(s=>s.clauseKey);
+  const pending=reqs.filter(s=>!s.compliance || s.compliance==='pending').length;
+  useEffect(()=>{onPending?.(pending);},[pending,onPending]);
   const src=sources?.find(s=>s.id===selected) || sources?.[0];
   async function bind() {
     setBusy(true);
@@ -148,11 +178,23 @@ export function DeliveryFiles({task}:{task:DeliveryTask}) {
       else if (choice) {setSources(await api(path+'/sources',{method:'POST',body:{id:choice}}));setSelected(choice);setChoices(null);}
     } catch(e) {notify(e instanceof Error?e.message:String(e));} finally {setBusy(false);}
   }
+  /** 后端 012：PATCH …/sources/:source/compliance，交付物主责可改，返回最新需求清单 */
+  async function saveCompliance(id:string, body:{compliance:Compliance;deviation?:string;clarification?:string}) {
+    try { setSources(await api(path+'/sources/'+encodeURIComponent(id)+'/compliance',{method:'PATCH',body}));
+      notify(body.compliance==='clarify'?'已保存，澄清问题已进「待办与澄清」':'已保存'); }
+    catch(e) {notify('保存失败：'+(e instanceof Error?e.message:String(e)));}
+  }
+  const editable=online && task.mine && !delivered(task);
   const compare=task.state==='待审核' || task.state==='审核驳回';
   return <div className={'delivery-evidence'+(compare?' is-compare':'')}>
-    <section className="source-pane"><h5>要求来源 · 招标原文</h5>
+    <section className="source-pane"><h5>客户需求 · 招标原文{reqs.length>0 && <span className="dr-count">{reqs.length} 条 · 能否达成已填 {reqs.length-pending}</span>}</h5>
       {error ? <p>{error} <button type="button" onClick={()=>setAttempt(n=>n+1)}>重试</button></p> : sources===null ? <p>正在读取来源…</p> : src ? <>
-        {sources.length>1 && <label>关联条款 <select aria-label="选择关联条款" value={src.id} onChange={e=>setSelected(e.target.value)}>{sources.map(s=><option key={s.id} value={s.id}>{s.name} · {sourceLocation(s)}</option>)}</select></label>}
+        {sources.length>1 && <ol className="dr-list">{sources.map((s,i)=><li key={s.id} className={s.id===src.id?'on':''} onClick={()=>setSelected(s.id)}>
+          <div className="dr-head"><b>{i+1}. {s.refined || s.text.slice(0,80)}</b>{s.manual && <em>人工新增</em>}<small>{s.name} · {sourceLocation(s)}</small></div>
+          {s.clauseKey && <ComplianceEditor src={s} editable={editable} onSave={b=>saveCompliance(s.id,b)}/>}
+        </li>)}</ol>}
+        {sources.length===1 && src.clauseKey && <ComplianceEditor src={src} editable={editable} onSave={b=>saveCompliance(src.id,b)}/>}
+        {pending>0 && editable && <p className="dr-warn">还有 {pending} 条没填能否达成，填完才能提交审核。</p>}
         <strong>{src.name}</strong><small>{sourceLocation(src)}</small>
         <blockquote>{src.text}</blockquote>
         {src.documentKey ? <ReferenceLink key={src.id} source={src}/> :

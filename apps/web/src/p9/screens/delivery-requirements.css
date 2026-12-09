@@ -1,0 +1,26 @@
+/* 待办 · 交付物下的客户需求清单：逐条填能否达成 */
+.source-pane h5 .dr-count { margin-left: 8px; font-weight: normal; color: #536977; font-size: 12px; }
+.dr-list { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; border: 1px solid #e3ebef; border-radius: 6px; }
+.dr-list li { padding: 8px 10px; border-bottom: 1px solid #e3ebef; cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
+.dr-list li:last-child { border-bottom: 0; }
+.dr-list li.on { background: #f3f8fb; box-shadow: inset 3px 0 0 #235f87; }
+.dr-head { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.dr-head b { font-weight: 600; font-size: 13px; line-height: 1.5; }
+.dr-head em { font-style: normal; font-size: 11px; color: #8B5CF6; }
+.dr-head small { color: #536977; font-size: 11.5px; }
+.dr-comply { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dr-comply small { color: #536977; }
+.dr-comply input { flex: 1 1 240px; min-width: 0; border: 1px solid #d5e1e7; border-radius: 5px; padding: 4px 8px; font: inherit; font-size: 12px; }
+.dr-radio { display: inline-flex; gap: 4px; }
+.dr-radio button { border: 1px solid #d5e1e7; background: #fff; border-radius: 5px; padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer; color: #536977; }
+.dr-radio button.on.is-comply { border-color: #34C759; background: #EAF8EE; color: #1F9D47; font-weight: 600; }
+.dr-radio button.on.is-partial { border-color: #FF9500; background: #FFF4E5; color: #C77700; font-weight: 600; }
+.dr-radio button.on.is-not_comply { border-color: #FF3B30; background: #FFEFEE; color: #D92D20; font-weight: 600; }
+.dr-radio button.on.is-clarify { border-color: #8B5CF6; background: #F3EEFF; color: #8B5CF6; font-weight: 600; }
+.dr-save { border: 0; background: #4F6CF7; color: #fff; border-radius: 5px; padding: 4px 12px; font: inherit; font-size: 12px; cursor: pointer; }
+.dr-save:disabled { opacity: .5; cursor: default; }
+.dr-chip { font-size: 11.5px; border-radius: 10px; padding: 1px 8px; background: #F5F6FA; color: #8E8EA0; font-weight: 600; }
+.dr-chip.is-comply { background: #EAF8EE; color: #1F9D47; } .dr-chip.is-partial { background: #FFF4E5; color: #C77700; }
+.dr-chip.is-not_comply { background: #FFEFEE; color: #D92D20; } .dr-chip.is-clarify { background: #F3EEFF; color: #8B5CF6; }
+.dr-warn { margin: 0 0 8px; color: #C77700; font-size: 12px; }
+.p9-btn.is-disabled { opacity: .6; cursor: not-allowed; }

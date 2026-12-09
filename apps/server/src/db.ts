@@ -36,6 +36,11 @@ CREATE TABLE IF NOT EXISTS p9_delivery_file (
   bid TEXT NOT NULL, task TEXT NOT NULL, filename TEXT NOT NULL, content BLOB NOT NULL,
   state TEXT NOT NULL, revision INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (bid, task));
+CREATE TABLE IF NOT EXISTS p9_uploaded_file (
+  id TEXT PRIMARY KEY, bid TEXT NOT NULL, path TEXT NOT NULL, round_no INTEGER NOT NULL,
+  filename TEXT NOT NULL, version INTEGER NOT NULL, content BLOB NOT NULL, uploader TEXT NOT NULL, updated_at TEXT NOT NULL,
+  UNIQUE (bid, round_no, path, filename, version)
+);
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 `);
 export function setMeta(key:string,value:unknown){db.prepare('INSERT OR REPLACE INTO metadata VALUES (?,?)').run(key,JSON.stringify(value));}

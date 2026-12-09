@@ -11,6 +11,18 @@ import { z } from 'zod';
 export const bidNodeSchema = z.number().int().min(0).max(9);
 export type BidNode = z.infer<typeof bidNodeSchema>;
 
+const nodeReason = z.string().trim().max(2000, '节点说明不能超过 2000 字');
+export const nodeTransitionSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('advance'), fromNode: bidNodeSchema, reason: nodeReason.default('') }),
+  z.object({
+    action: z.literal('rollback'), fromNode: bidNodeSchema, toNode: bidNodeSchema.min(1),
+    reason: nodeReason.min(1, '请填写回退原因'),
+  }),
+]);
+export type NodeTransition = z.input<typeof nodeTransitionSchema>;
+export type NodeOperation = z.output<typeof nodeTransitionSchema>;
+
+
 export const NODE_META: { node: BidNode; name: string; display: string; key: string }[] = [
   { node: 0, name: '商机判断', display: '① 商机判断', key: 'assessment' },
   { node: 1, name: '投标策略', display: '② 投标策略', key: 'strategy' },
@@ -82,12 +94,17 @@ export type P9Bid = {
   [key: string]: unknown;
 };
 export type BidItem = {
+  roundNo?: number;
+  customerFolder?: string; customerFileName?: string; submissionSlot?: boolean;
+  customerNamingOverride?: { folder?: boolean; fileName?: boolean };
+  validCount?: number; tbcCount?: number; complianceDone?: number; deviationCount?: number; clarifyCount?: number;
   id: string; type: 'bid_item'; bidId: string; customerId: string; title: string;
   category: string; sourceClause: string; node: BidNode; assigneeId: string | null;
   assigneeRole: string; start: string; end: string; status: string;
   deliverable: string; createdAt: string; updatedAt: string; [key: string]: unknown;
 };
 export type BidTask = {
+  roundNo?: number; carriedFrom?: string;
   id: string; type: 'bid_task'; bidId: string; customerId: string; title: string;
   bidItemId: string | null; node: BidNode; assigneeId: string | null; assigneeRole: string;
   dueAt: string; priority: 'P0' | 'P1' | 'P2'; status: TaskStatus; source: string;
@@ -97,13 +114,16 @@ export type BidTask = {
   createdAt: string; updatedAt: string; [key: string]: unknown;
 };
 export type Clarification = {
+  roundNo?: number;
   id: string; type: 'clarification'; bidId: string; customerId: string;
   phase: 'pre-bid' | 'post-bid'; clarType: 'technical' | 'business' | 'deviation';
   question: string; answer: string; ownerId: string | null; dueAt: string | null;
-  status: 'open' | 'answered' | 'closed'; incorporated: boolean; source: string;
+  status: 'open' | 'answered' | 'closed' | 'cancelled'; incorporated: boolean; source: string;
+  clauseKey?: string; sentAt?: string;
   createdAt: string; updatedAt: string; [key: string]: unknown;
 };
 export type BidDoc = {
+  roundNo?: number;
   id: string; type: 'bid_doc'; bidId: string; customerId: string; filename: string;
   category: string; version: string; size: string; uploader: string; status: string;
   chapters: { title: string; requirements: string[] }[]; parseStatus: string; parseError: string | null;
@@ -120,6 +140,7 @@ export type ChecklistItem = {
   evidence: string; createdAt: string; updatedAt: string; [key: string]: unknown;
 };
 export type BidMeeting = {
+  roundNo?: number;
   id: string; type: 'bid_meeting'; bidId: string; customerId: string; title: string;
   meetingType: string; startsAt: string; endsAt: string | null; participants: string[];
   organizer: string; status: string; minutes: string; recording: string;
@@ -127,7 +148,9 @@ export type BidMeeting = {
 };
 export type BidRound = {
   id: string; type: 'bid_round'; bidId: string; customerId: string; roundNo: number;
-  label: string; status: string; summary: string; createdAt: string; updatedAt: string;
+  label: string; name: string; status: 'current' | 'done' | 'cancelled';
+  startedAt: string; dueAt: string | null; final: boolean; locked: boolean;
+  summary: string; cancelledReason?: string; createdAt: string; updatedAt: string;
   [key: string]: unknown;
 };
 
@@ -182,7 +205,10 @@ export const strategySchema = z.object({
   status: z.enum(['draft', 'saved', 'archived']).optional(),
   confirmVersion: z.number().int().positive().optional(),
 });
+export const roundNoSchema = z.number({ error: '请输入有效的轮次编号' })
+  .int('轮次编号必须为整数').positive('轮次编号必须大于 0');
 export const planItemSchema = z.object({
+  roundNo: roundNoSchema.optional(),
   title: z.string().min(1).max(200),
   category: z.string().max(100).optional(),
   sourceClause: z.string().max(200).optional(),
@@ -199,6 +225,7 @@ export const rescheduleSchema = z.object({
   end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
 export const docSchema = z.object({
+  roundNo: roundNoSchema.optional(),
   filename: z.string().min(1).max(300),
   category: z.string().max(100).optional(),
   version: z.string().max(50).optional(),
@@ -209,6 +236,7 @@ export const docSchema = z.object({
   })).max(20).optional(),
 });
 export const meetingSchema = z.object({
+  roundNo: roundNoSchema.optional(),
   title: z.string().min(1).max(200),
   meetingType: z.string().max(100).optional(),
   startsAt: z.string().min(1),
@@ -218,6 +246,7 @@ export const meetingSchema = z.object({
   recording: z.string().max(300).optional(),
 });
 export const todoSchema = z.object({
+  roundNo: roundNoSchema.optional(),
   title: z.string().min(1).max(200),
   assigneeId: z.string().min(1).nullable().optional(),
   assigneeRole: z.string().max(100).optional(),
@@ -233,6 +262,7 @@ export const completeTodoSchema = z.object({
 });
 export const commentSchema = z.object({ text: z.string().min(1).max(2000) });
 export const clarificationSchema = z.object({
+  roundNo: roundNoSchema.optional(),
   phase: clarificationPhaseSchema.optional(),
   clarType: clarificationTypeSchema.optional(),
   question: z.string().min(1).max(2000),
@@ -259,6 +289,34 @@ export const submitSchema = z.object({
   copies: z.string().max(200).optional(),
   credential: z.string().max(300).optional(),
 });
+const roundNameSchema = z.string({ error: '请输入轮次名称' }).trim()
+  .min(1, '请输入轮次名称').max(20, '轮次名称不能超过 20 字');
+const roundDueSchema = z.union([z.iso.date(), z.literal('')], { error: '轮次截止日格式应为 YYYY-MM-DD' });
+const roundReasonSchema = z.string({ error: '请输入轮次原因' }).trim().max(2000, '轮次原因不能超过 2000 字');
+const roundFinalSchema = z.boolean({ error: '是否最后一轮必须为布尔值' });
+export const createRoundSchema = z.object({
+  name: roundNameSchema,
+  dueAt: roundDueSchema.optional(),
+  reason: roundReasonSchema.optional(),
+  final: roundFinalSchema.optional(),
+  lockPrevious: z.boolean({ error: '是否锁定上一轮必须为布尔值' }).optional(),
+  carryDeliveryTaskIds: z.array(z.string({ error: '交付物编号必须为文本' }).trim().min(1, '交付物编号不能为空'), { error: '请选择要复制的交付物' })
+    .max(200, '最多复制 200 个交付物').optional(),
+}, { error: '请输入轮次信息' });
+export const patchRoundSchema = z.object({
+  name: roundNameSchema.optional(),
+  dueAt: roundDueSchema.optional(),
+  final: roundFinalSchema.optional(),
+  locked: z.boolean({ error: '是否锁定必须为布尔值' }).optional(),
+}, { error: '请输入轮次信息' });
+export const rollbackRoundSchema = z.object({
+  toRoundNo: roundNoSchema,
+  reason: roundReasonSchema.min(1, '请填写回退原因'),
+}, { error: '请输入回退轮次及原因' });
+export type CreateRound = z.infer<typeof createRoundSchema>;
+export type PatchRound = z.infer<typeof patchRoundSchema>;
+export type RollbackRound = z.infer<typeof rollbackRoundSchema>;
+
 export const bafoRoundSchema = z.object({
   summary: z.string().max(2000).optional(),
   fields: z.record(z.string(), z.string()).optional(),

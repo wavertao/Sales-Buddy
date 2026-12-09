@@ -1,0 +1,34 @@
+{
+  "name": "往返效率(RTE)",
+  "ask": "AC/DC 边界、辅助负荷是否纳入、测试条件与计算方法。",
+  "owner": "SC",
+  "supporters": [],
+  "typicalResponses": [
+    "确认计算边界与保证依据"
+  ],
+  "applicability": [
+    "全部"
+  ],
+  "dedupe": {
+    "role": "related",
+    "primaryItemId": "ri-00003h"
+  },
+  "terms": [
+    "round trip efficiency",
+    "RTE",
+    "roundtrip",
+    "往返效率",
+    "系统效率"
+  ],
+  "enabled": true,
+  "id": "ri-00000p",
+  "moduleId": "m-000002",
+  "subcategoryId": "sub-000002-000002",
+  "redLines": [
+    {
+      "text": "要求的往返效率超过 90%",
+      "level": "medium",
+      "id": "rl-000001"
+    }
+  ]
+}

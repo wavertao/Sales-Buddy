@@ -11,7 +11,7 @@ const { parsePackage, previewText } = await import('../apps/server/src/tender/pi
 const { getRules, saveRules, resetRules, restoreRules, upgrade } = await import('../apps/server/src/tender/rules.ts');
 import type { TenderRuleSet } from '../packages/contracts/tender.ts';
 
-const { LEGACY_DEFAULT_ITEMS } = await import('../apps/server/src/tender/default-checklist.ts');
+const { DEFAULT_CHECKLIST, LEGACY_DEFAULT_ITEMS } = await import('../apps/server/src/tender/default-checklist.ts');
 const { put: putFixture } = await import('../apps/server/src/db.ts');
 const legacyChecklist = { modules: undefined, roles: undefined, items: LEGACY_DEFAULT_ITEMS };
 const rules = (): TenderRuleSet => upgrade({
@@ -694,39 +694,119 @@ test('TENDER-22 锁定段（安全约束、适用方、输出格式）只有管�
   assert.match(next.judge.prompt, /多看付款条件/);
 });
 
-test('同源需求按原文拆解，去重归属只合并相同需求，适用范围缺省保留', async () => {
+test('容量测试和 RTE 测试按原文分别归属，同一子需求保留其他审查项标注', async () => {
   const cfg = rules();
-  const active = cfg.items.filter((item) => item.enabled);
-  const primary = { ...active[0], applicability: ['EPC' as const], dedupe: { role: 'primary' as const, topic: '验证去重' } };
-  const related = { ...active[1], applicability: ['仅供货' as const], dedupe: { role: 'related' as const, primaryItemId: primary.id } };
-  cfg.items = [primary, related];
-  const efficiency = '储能系统往返效率应不低于 88%';
-  const cycles = '电芯循环寿命不少于 8000 次循环';
-  const files = [txt('招标文件正文.txt', `第四章 技术要求\n4.1 ${efficiency}并且${cycles}。`)];
-  const parse = (sameExcerpt: boolean, projectType?: 'EPC') => {
-    const judge = makeJudge(async (_system, user) => {
-      const batch = JSON.parse(user) as { key: string; text: string }[];
-      return JSON.stringify({ results: batch.map((clause) => ({
-        key: clause.key, isRequirement: clause.text.includes(efficiency), party: 'bidder',
-        category: 'commercial', strength: 'required', reviewItem: primary.id, values: [], risks: [],
-        summary: '储能系统技术要求', quote: clause.text.slice(0, 12), reason: '', confidence: .9,
-        requirements: [{ text: efficiency, reviewItem: primary.id }, { text: sameExcerpt ? efficiency : cycles, reviewItem: related.id }],
-      })) });
-    }, 'model', `test-005-${sameExcerpt}`);
-    return parsePackage(cfg, '测试包', files, 'upload', { judge, projectType });
-  };
-  const split = await parse(false, 'EPC');
-  const byItem = new Map(split.items.map((item) => [item.reviewItem, item]));
-  assert.equal(byItem.get(primary.id)?.text, efficiency);
-  assert.equal(byItem.get(related.id)?.text, cycles);
-  assert.notEqual(byItem.get(primary.id)?.clauseKey, byItem.get(related.id)?.clauseKey);
-  assert.equal(byItem.get(related.id)?.applicable, false);
-  const unknown = await parse(false);
-  assert.equal(unknown.items.find((item) => item.reviewItem === related.id)?.text, cycles);
-  assert.equal(unknown.items.find((item) => item.reviewItem === related.id)?.applicable, undefined);
-  const consolidated = await parse(true, 'EPC');
-  assert.equal(consolidated.items.filter((item) => item.reviewItem === related.id).length, 0);
-  assert.deepEqual(consolidated.items.find((item) => item.reviewItem === primary.id)?.alsoInvolved, [related.id]);
+  cfg.modules = DEFAULT_CHECKLIST.modules;
+  const capacity = { ...DEFAULT_CHECKLIST.items.find((item) => item.id === 'ri-000021')!, applicability: ['EPC' as const] };
+  const rte = { ...DEFAULT_CHECKLIST.items.find((item) => item.id === 'ri-000022')!, applicability: ['仅供货' as const] };
+  const general = { ...capacity, id: 'ri-general', name: '测试验收', terms: ['测试'], applicability: ['全部' as const] };
+  const cross = { ...capacity, id: 'ri-cross', name: '荷电状态窗口', terms: ['SOC 窗口'] };
+  const disabled = { ...cross, id: 'ri-disabled', enabled: false };
+  cfg.items = [general, capacity, rte, cross, disabled];
+  const capacityText = '投标人应提交含 SOC 窗口的容量测试记录';
+  const rteText = '应提交 RTE 测试记录及 AC/DC 计量边界。';
+  const files = [txt('招标文件正文.txt', `第四章 技术要求\n${capacityText}并且${rteText}`)];
+  const judge = makeJudge(async (system, user) => {
+    assert.match(system, /最具体、最贴切/);
+    assert.doesNotMatch(system, /去重主条目|同一去重组/);
+    const batch = JSON.parse(user) as { key: string; text: string }[];
+    return JSON.stringify({ results: batch.map((clause) => ({
+      key: clause.key, isRequirement: true, party: 'bidder',
+      category: general.moduleId, strength: 'required', reviewItem: general.id, values: [], risks: [],
+      summary: '储能系统技术要求', quote: clause.text.slice(0, 12), reason: '', confidence: .9,
+      requirements: [
+        { text: capacityText, reviewItem: general.id },
+        { text: capacityText, reviewItem: capacity.id, alsoInvolved: [cross.id, capacity.id, disabled.id, 'unknown'] },
+        { text: rteText, reviewItem: rte.id },
+      ],
+    })) });
+  }, 'model', 'test-subrequirements');
+  const modelResult = await parsePackage(cfg, '测试包', files, 'upload', { judge, projectType: 'EPC' });
+  const ruleResult = await parsePackage(cfg, '测试包', files, 'upload');
+  for (const result of [modelResult, ruleResult]) {
+    assert.equal(result.items.length, 2);
+    const byItem = new Map(result.items.map((item) => [item.reviewItem, item]));
+    assert.equal(byItem.get(capacity.id)?.text, capacityText);
+    assert.equal(byItem.get(rte.id)?.text, rteText);
+    assert.notEqual(byItem.get(capacity.id)?.clauseKey, byItem.get(rte.id)?.clauseKey);
+    assert.deepEqual(new Set(byItem.get(capacity.id)?.alsoInvolved),
+      new Set(result === modelResult ? [cross.id, general.id] : [cross.id]));
+    assert.equal(byItem.get(rte.id)?.alsoInvolved, undefined);
+    assert.equal(byItem.get(rte.id)?.applicable, result === modelResult ? false : undefined);
+  }
+  assert.equal(modelResult.items.find((item) => item.reviewItem === capacity.id)?.applicable, true);
+  const joint = '投标人须同时提交容量测试和 RTE 测试的一份联合报告。';
+  const jointSource = [txt('招标文件正文.txt', `第四章 技术要求\n4.2 联合验收报告：${joint}`)];
+  const jointRule = await parsePackage(cfg, '联合报告', jointSource, 'upload');
+  assert.equal(jointRule.items.length, 1);
+  assert.deepEqual(new Set([jointRule.items[0].reviewItem, ...jointRule.items[0].alsoInvolved || []]),
+    new Set([capacity.id, rte.id]));
+  const jointJudge = makeJudge(async (_system, user) => {
+    const batch = JSON.parse(user) as { key: string; text: string }[];
+    return JSON.stringify({ results: batch.map(({ key, text }) => ({
+      key, isRequirement: true, party: 'bidder', category: rte.moduleId, strength: 'required',
+      reviewItem: rte.id, quote: text.slice(0, 12), confidence: .9,
+    })) });
+  }, 'model', 'test-joint-requirement');
+  const singleModel = await parsePackage(cfg, '明确选择单项的判定', files, 'upload', { judge: jointJudge });
+  assert.equal(singleModel.items.length, 1);
+  assert.equal(singleModel.items[0].reviewItem, rte.id);
+
+});
+
+test('容量测试用于验证性能保证时保留一条由容量测试负责的确认项', async () => {
+  const cfg = rules();
+  cfg.modules = DEFAULT_CHECKLIST.modules;
+  const capacity = DEFAULT_CHECKLIST.items.find((item) => item.id === 'ri-000021')!;
+  const guarantee = DEFAULT_CHECKLIST.items.find((item) => item.id === 'ri-00003h')!;
+  cfg.items = [guarantee, capacity];
+  const requirement = '4.2 联合验收报告：投标人须提交用于验证性能保证的容量测试完整原始记录。';
+  const files = [txt('招标文件正文.txt', `第四章 技术要求\n${requirement}`)];
+  const judge = makeJudge(async (_system, user) => {
+    const batch = JSON.parse(user) as { key: string; text: string }[];
+    return JSON.stringify({ results: batch.map(({ key, text }) => ({
+      key, isRequirement: true, party: 'bidder', category: capacity.moduleId, strength: 'required',
+      reviewItem: capacity.id, alsoInvolved: [guarantee.id],
+      quote: text.slice(0, 12), confidence: .9,
+    })) });
+  }, 'model', 'test-capacity-guarantee');
+
+  const byRules = await parsePackage(cfg, '容量测试验收', files, 'upload');
+  const byModel = await parsePackage(cfg, '容量测试验收', files, 'upload', { judge });
+  assert.equal(byModel.judge?.mode, 'model');
+  for (const result of [byRules, byModel]) {
+    assert.equal(result.items.length, 1, JSON.stringify({ files: result.files, judge: result.judge, warnings: result.warnings }));
+    assert.equal(result.items[0].reviewItem, capacity.id);
+    assert.equal(result.items[0].owner, capacity.owner);
+    assert.deepEqual(result.items[0].alsoInvolved, [guarantee.id]);
+  }
+});
+
+test('纯规则保留归属重复的独立子需求，并标注共享精确术语的审查项', async () => {
+  const cfg = rules();
+  cfg.modules = DEFAULT_CHECKLIST.modules;
+  const capacity = DEFAULT_CHECKLIST.items.find((item) => item.id === 'ri-000021')!;
+  const rte = DEFAULT_CHECKLIST.items.find((item) => item.id === 'ri-000022')!;
+  const reports = { ...capacity, id: 'ri-report', name: '验收资料', terms: ['容量测试'] };
+  const general = { ...capacity, id: 'ri-general', name: '测试验收', terms: ['测试'] };
+  cfg.items = [general, capacity, rte, reports];
+  const first = '投标人应提交容量测试完整原始记录';
+  const second = '应提供容量测试现场签字确认单';
+  const third = '应完成 RTE 测试并记录计量边界。';
+  const parse = (text: string) => parsePackage(cfg, '测试包', [
+    txt('招标文件正文.txt', `第四章 技术要求\n${text}`),
+  ], 'upload');
+  const result = await parse(`${first}并且${second}并且${third}`);
+  assert.equal(result.items.length, 3);
+  assert.equal(new Set(result.items.map((item) => item.clauseKey)).size, 3);
+  for (const text of [first, second]) {
+    const item = result.items.find((entry) => entry.text === text);
+    assert.equal(item?.reviewItem, capacity.id);
+    assert.deepEqual(item?.alsoInvolved, [reports.id]);
+  }
+  assert.equal(result.items.find((item) => item.text === third)?.reviewItem, rte.id);
+  const sharedAttachment = await parse('投标人须提交含容量测试记录以及供应商 RTE 测试技术应答章节的联合附件。');
+  assert.equal(sharedAttachment.items.length, 1);
 });
 
 test('007 模块快照按解析版本读取，未匹配审查项不退回历史类别', async () => {

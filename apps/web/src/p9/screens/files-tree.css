@@ -1,0 +1,15 @@
+/* 文件页目录树：多级缩进，交付物文件夹带办理状态 */
+.ft-tree { overflow: auto; }
+.ft-row { width: 100%; border: 0; background: transparent; cursor: pointer; }
+.ft-row .ft-gap { width: 10px; flex: none; }
+.ft-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ft-state { flex: none; font-size: 9px; padding: 0 5px; border-radius: 8px; background: var(--bg); color: var(--text-2); font-weight: 600; }
+.ft-state[data-status="待上传"] { background: #FFF4E5; color: #C77700; }
+.ft-state[data-status="待审核"] { background: #EEF1FF; color: #4F6CF7; }
+.ft-state[data-status="审核驳回"] { background: #FFEFEE; color: #D92D20; }
+.ft-state[data-status="已完成"], .ft-state[data-status="已归档"] { background: #EAF8EE; color: #1F9D47; }
+.ft-crumb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 520px; }
+.ft-deliverable { margin: 0 14px 8px; padding: 8px 10px; border-radius: 8px; background: var(--bg); display: flex; flex-direction: column; gap: 4px; font-size: 11px; }
+.ft-deliverable > div { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ft-custom { color: #8B5CF6; font-weight: 600; }
+.ft-sub { margin-left: 8px; color: var(--text-2); font-size: 9px; }

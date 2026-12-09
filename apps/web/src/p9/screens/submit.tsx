@@ -1,5 +1,5 @@
-// P9.8 交标与结果（AI 交标体检 + 标书清单 + 交标结果）· P9.9 BAFO 对比 · P9.10 定标复盘
-import React, { useRef, useState } from 'react';
+// P9.8 交标与结果（AI 交标体检 + 标书清单 + 交标结果）· P9.9 轮次对比 · P9.10 定标复盘
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Archive, ArrowRight, BookOpen, ChevronDown, ChevronRight, Download, FileDiff, FileText, Flag, FolderOpen, GitCompare, Loader, MessageSquare,
   NotebookPen, PenLine, Play, Plus, Send, ShieldCheck, Sparkles, Upload, Users,
@@ -8,6 +8,7 @@ import type { LucideIcon } from 'lucide-react';
 import * as D from '../demo';
 import { useP9 } from '../store';
 import { Btn, Card, Num, Pill, SectionHead, cx } from '../ui';
+import './rounds.css';
 import type { Tone } from '../ui';
 
 const SEC_TONE: Record<string, Tone> = { 偏差未闭环: 'red', 待检查: 'orange', 未复查: 'orange', 已通过: 'green' };
@@ -92,47 +93,84 @@ export function Submit() {
   );
 }
 
+/** 报价版本字段（与后端 BAFO_FIELDS 一致）。 */
+const QUOTE_FIELDS: [string, string][] = [['warrantyYears', '质保年限'], ['warrantyScope', '质保范围'], ['paymentTerms', '付款节点'], ['spareParts', '备件范围'], ['deliveryTerms', '交付条款'], ['validity', '报价有效期']];
+type Quote = { version: string; fields: Record<string, string>; status: string; createdAt?: string };
+
+/** P9.9 轮次对比：轮次不固定，列出全部轮次的报价版本，任选两轮做字段级差异（默认上一轮 → 当前轮）。 */
 export function Bafo() {
-  const { notify, live, rounds } = useP9();
+  const { notify, live, rounds, curRound, api, bid } = useP9();
+  const [quotes, setQuotes] = useState<Map<number, Quote> | null>(null);
+  const [finalDef, setFinalDef] = useState('');
+  useEffect(() => {
+    let alive = true;
+    api('/bids/' + encodeURIComponent(bid.id) + '/bafo').then((r: any) => {
+      if (!alive) return;
+      const m = new Map<number, Quote>();
+      (r?.rounds || []).forEach((x: any, i: number) => { const q = r.versions?.[i]?.quote; if (q && x.roundNo) m.set(Number(x.roundNo), q); });
+      setQuotes(m); setFinalDef(r?.finalDefinition || '');
+    }).catch(() => { if (alive) { setQuotes(new Map()); } });
+    return () => { alive = false; };
+  }, [api, bid.id, rounds.length]);
+  const list = rounds.filter(r => r.state !== 'cancelled');
+  const withQuote = list.filter(r => quotes?.has(r.roundNo));
+  const [pair, setPair] = useState<[number, number] | null>(null);
+  const toNo = pair?.[1] ?? (quotes?.has(curRound.roundNo) ? curRound.roundNo : withQuote[withQuote.length - 1]?.roundNo);
+  const fromNo = pair?.[0] ?? [...withQuote].reverse().find(r => r.roundNo < (toNo || 0))?.roundNo;
+  const from = fromNo ? quotes?.get(fromNo) : undefined, to = toNo ? quotes?.get(toNo) : undefined;
+  const diffs = from && to ? QUOTE_FIELDS.filter(([k]) => (from.fields[k] || '') !== (to.fields[k] || '')).map(([k, label]) => ({ f: label, old: from.fields[k] || '—', next: to.fields[k] || '—' })) : [];
   const [confirmed, setConfirmed] = useState<Set<string>>(new Set());
+  const pending = diffs.filter(d => !confirmed.has(`${fromNo}-${toNo}-${d.f}`)).length;
   const [submitted, setSubmitted] = useState(false);
-  const pending = D.BAFO_DIFFS.filter(d => !d.ok && !confirmed.has(d.f)).length;
-  const cur = rounds.find(r => r.state === 'now');
   // 报价单严格权限：后端 quote-visibility 不可见时只展示状态（不展示金额 / 文件）
   const locked = live?.quoteVisible === false;
+  const name = (n?: number) => { const r = list.find(x => x.roundNo === n); return r ? `${r.no} · ${r.label}` : '—'; };
+  const pick = (i: 0 | 1, v: number) => setPair([i === 0 ? v : (fromNo || v), i === 1 ? v : (toNo || v)]);
   return (
     <div className="p9-col is-gap12">
       <section className="p9-card p9-final-bar">
-        <span className="p9-final-text">最终版 = 最新技术方案 v3 + 报价单 v3（严格权限）</span><span className="p9-grow" />
-        <Btn kind="primary" size="lg" icon={Send} disabled={submitted || locked} onClick={() => { setSubmitted(true); notify('最终版已提交：技术方案 v3 + 报价单 v3，报价单按权限分发'); }}>{submitted ? '已提交最终版' : '提交最终版'}</Btn>
+        <span className="p9-final-text">{finalDef || '暂无报价版本'}</span><span className="p9-grow" />
+        <Btn kind="primary" size="lg" icon={Send} disabled={submitted || locked || !to} onClick={() => { setSubmitted(true); notify(`最终版已提交：${name(toNo)} 报价单 ${to?.version || ''}，报价单按权限分发`); }}>{submitted ? '已提交最终版' : '提交最终版'}</Btn>
       </section>
-      <Card icon={GitCompare} title="BAFO 版本差异对比" hint="AI 逐字段比对 · 只呈现差异，不给定价建议" right={<Pill tone="blue">当前 {cur?.no} · {cur?.no === 'R2' ? '短名单' : cur?.label}</Pill>}
-        footer={<><span>R1 → R2 共 3 处差异 · 版本与流程记录已归档</span><button type="button" className="p9-link" onClick={() => notify(locked ? '报价版本文件仅 SPP PM / SLS 可见' : '已打开版本文件：技术方案 v1–v3 · 报价单 v1–v3')}>查看版本文件<ChevronRight size={10} /></button></>} flush>
-        <div className="p9-table" style={{ '--cols': '90px 190px minmax(0,1fr) 64px' } as React.CSSProperties}>
-          <div className="p9-tr is-head">{['轮次', '版本', '关键差异', '结论'].map(h => <div key={h} className="p9-th">{h}</div>)}</div>
-          {D.BAFO_ROUNDS.map(r => (
-            <div key={r.r} className="p9-tr is-72 is-top">
-              <div className="p9-td-stack"><b>{r.r}</b><small>{r.time}</small></div>
-              <div className="p9-td-stack"><b>{locked && r.v !== '待提交' ? '已报价' : r.v}</b><small>{r.vNote}</small></div>
-              <div className="p9-td-c">{r.diff}</div>
-              <div><Pill tone={r.tone as Tone}>{r.concl}</Pill></div>
-            </div>
-          ))}
-        </div>
-      </Card>
-      <Card icon={FileDiff} title="AI 字段级差异 · R1 → R2" hint="仅列差异项，相同字段不展示" right={<Pill tone="orange">{D.BAFO_DIFFS.length} 处差异 · {pending} 处待确认</Pill>}
-        footer={<><span>AI 仅记录差异与流程，不评估价格影响；付款节点差异待业务确认</span><button type="button" className="p9-link" onClick={() => notify('已导出差异对比（PDF）')}>导出差对比<Download size={10} /></button></>} flush>
-        <div className="p9-diffs">
-          {D.BAFO_DIFFS.map(d => {
-            const ok = d.ok || confirmed.has(d.f);
+      <Card icon={GitCompare} title="各轮次报价版本" hint={`共 ${list.length} 轮 · 轮次不固定，在「基本信息 · 投标轮次」里进入下一轮`} right={<Pill tone="blue">当前 {curRound.no} · {curRound.label}</Pill>} flush>
+        <div className="p9-table" style={{ '--cols': '130px 120px minmax(0,1fr) 72px' } as React.CSSProperties}>
+          <div className="p9-tr is-head">{['轮次', '报价版本', '关键条款', '状态'].map(h => <div key={h} className="p9-th">{h}</div>)}</div>
+          {quotes === null && <div className="p9-empty-row">正在读取报价版本…</div>}
+          {quotes && list.map(r => {
+            const q = quotes.get(r.roundNo);
             return (
-              <div key={d.f} className="p9-diff">
-                <b>{d.f}</b><span className="p9-diff-old">{d.old}</span><ArrowRight size={11} className="ic-gray" />
-                <span className={cx('p9-diff-new', ok ? 'tone-green' : 'tone-orange')}>{d.next}</span>
-                <button type="button" className="p9-diff-state" disabled={ok} onClick={() => { setConfirmed(s => new Set(s).add(d.f)); notify(`「${d.f}」差异已确认`); }}><Pill tone={ok ? 'green' : 'orange'}>{ok ? '已确认' : '待确认'}</Pill></button>
+              <div key={r.no} className="p9-tr is-56 is-top">
+                <div className="p9-td-stack"><b>{r.no} · {r.label}{r.final ? '（最后一轮）' : ''}</b><small>{r.date ? r.date + ' 开始' : '—'}{r.due ? ` · 截止 ${r.due.slice(5)}` : ''}</small></div>
+                <div className="p9-td-stack"><b>{!q ? '未建报价' : locked ? '已报价' : `报价单 ${q.version}`}</b><small>{q?.createdAt ? q.createdAt.slice(5, 10) : ''}</small></div>
+                <div className="p9-td-c">{!q || locked ? '—' : QUOTE_FIELDS.filter(([k]) => q.fields[k]).map(([k, l]) => `${l} ${q.fields[k]}`).join('；') || '—'}</div>
+                <div><Pill tone={r.state === 'now' ? 'blue' : 'gray'}>{r.state === 'now' ? '当前轮' : '已结束'}</Pill></div>
               </div>
             );
           })}
+        </div>
+      </Card>
+      <Card icon={FileDiff} title="字段级差异" hint="仅列差异项，相同字段不展示"
+        right={<span className="p9-round-pair">
+          <select value={fromNo || ''} onChange={e => pick(0, Number(e.target.value))} aria-label="对比起点">{withQuote.map(r => <option key={r.no} value={r.roundNo}>{r.no} · {r.label}</option>)}</select>
+          <ArrowRight size={11} className="ic-gray" />
+          <select value={toNo || ''} onChange={e => pick(1, Number(e.target.value))} aria-label="对比终点">{withQuote.map(r => <option key={r.no} value={r.roundNo}>{r.no} · {r.label}</option>)}</select>
+          <Pill tone="orange">{diffs.length} 处差异 · {pending} 处待确认</Pill></span>}
+        footer={<><span>AI 仅记录差异与流程，不评估价格影响</span><button type="button" className="p9-link" onClick={() => notify('已导出差异对比（PDF）')}>导出差异对比<Download size={10} /></button></>} flush>
+        <div className="p9-diffs">
+          {locked ? <div className="p9-empty-row">报价单严格权限：仅 SPP PM / SLS 可查看差异</div>
+            : withQuote.length < 2 ? <div className="p9-empty-row">至少两轮都有报价版本才能对比</div>
+            : fromNo === toNo ? <div className="p9-empty-row">请选择两个不同的轮次</div>
+            : !diffs.length ? <div className="p9-empty-row">{name(fromNo)} 与 {name(toNo)} 的报价条款没有差异</div>
+            : diffs.map(d => {
+              const key = `${fromNo}-${toNo}-${d.f}`, ok = confirmed.has(key);
+              return (
+                <div key={d.f} className="p9-diff">
+                  <b>{d.f}</b><span className="p9-diff-old">{d.old}</span><ArrowRight size={11} className="ic-gray" />
+                  <span className={cx('p9-diff-new', ok ? 'tone-green' : 'tone-orange')}>{d.next}</span>
+                  <button type="button" className="p9-diff-state" disabled={ok} onClick={() => { setConfirmed(s => new Set(s).add(key)); notify(`「${d.f}」差异已确认`); }}><Pill tone={ok ? 'green' : 'orange'}>{ok ? '已确认' : '待确认'}</Pill></button>
+                </div>
+              );
+            })}
         </div>
       </Card>
       <section className="p9-card p9-access">

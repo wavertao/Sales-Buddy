@@ -1,0 +1,33 @@
+/* 投标轮次（不固定轮次）：轮次卡片、进入下一轮 / 回退 / 修改弹窗 */
+.p9-rounds.is-open { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.p9-round-card.is-cancelled { opacity: .55 !important; border-style: dashed; }
+.p9-round-card.is-cancelled b { text-decoration: line-through; }
+.p9-round-card.is-add { align-items: center; justify-content: center; flex-direction: row; gap: 4px; border-style: dashed; color: var(--primary); font-size: 10.5px; font-weight: 600; cursor: pointer; min-height: 52px; }
+.p9-round-card.is-add:hover { border-color: var(--primary); background: var(--primary-light); }
+.p9-round-final { font-style: normal; font-size: 8px; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: #fff3e0; color: var(--orange); }
+.p9-round-edit { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 4px; color: var(--text-2); }
+.p9-round-edit:hover { background: var(--bg); color: var(--primary); }
+.p9-round-card .p9-round-note { display: inline-flex; align-items: center; gap: 3px; }
+.p9-round-names { display: flex; flex-wrap: wrap; gap: 6px; }
+.p9-round-names button { height: 22px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--card); font-size: 9.5px; color: var(--text-2); }
+.p9-round-names button.is-on { border-color: var(--primary); background: var(--primary-light); color: var(--primary); font-weight: 600; }
+.p9-round-input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 10px; color: var(--text); }
+.p9-round-row { display: flex; align-items: flex-end; gap: 14px; }
+.p9-round-row > .p9-mf { flex: 1; }
+.p9-round-check { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; color: var(--text); cursor: pointer; height: 28px; }
+.p9-round-check.is-block { display: flex; align-items: flex-start; height: auto; padding: 9px 11px; border-radius: 8px; background: var(--bg); }
+.p9-round-check.is-block > span { display: flex; flex-direction: column; gap: 2px; }
+.p9-round-check.is-block small { font-size: 9px; color: var(--text-2); line-height: 1.5; }
+.p9-round-alert { display: flex; gap: 6px; align-items: flex-start; padding: 8px 10px; border-radius: 8px; background: #fff7e6; color: #8a5a00; font-size: 9.5px; line-height: 1.6; }
+.p9-round-alert svg { flex: none; margin-top: 3px; }
+.p9-round-alert.is-danger { background: #fdecec; color: #a12a2a; }
+.p9-round-alert ul { margin: 2px 0 4px; padding-left: 16px; }
+.p9-round-carry { display: flex; flex-direction: column; max-height: 180px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+.p9-round-carry-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 10px; cursor: pointer; border-bottom: 1px solid var(--border); }
+.p9-round-carry-row:last-child { border-bottom: 0; }
+.p9-round-carry-row small { margin-left: auto; font-size: 9px; color: var(--text-2); white-space: nowrap; }
+.p9-round-filter { display: inline-flex; align-items: center; gap: 4px; font-size: 9px; color: var(--text-2); }
+.p9-round-filter select { height: 22px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); font-size: 9.5px; padding: 0 4px; }
+.p9-round-pair { display: flex; align-items: center; gap: 6px; }
+.p9-round-pair select { height: 22px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); font-size: 9.5px; padding: 0 4px; }
+.p9-round-lock { display: inline-flex; align-items: center; gap: 2px; font-size: 8px; color: var(--text-2); }

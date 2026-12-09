@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState, createContext, useContext } from 'react';
-import { Check, ChevronDown, ChevronRight, ChevronUp, Columns2, ExternalLink, List, ListFilter, Search, Users, X } from "lucide-react";
-import type { DecompItem, Strength, TenderCategory, TenderParseResult } from "../../../../packages/contracts/tender";
+import { Check, ChevronDown, ChevronRight, ChevronUp, Columns2, ExternalLink, List, ListFilter, Lock, Plus, Search, X } from "lucide-react";
+import type { DecompItem, ManualRequirement, NaReason, RequirementValidity, Strength, TenderCategory, TenderParseResult } from "../../../../packages/contracts/tender";
+import { COMPLIANCE_LABEL, NA_REASON_LABEL, VALIDITY_LABEL, validityOf } from "../../../../packages/contracts/tender";
 import { catLabel, categoryCatalog, categoryOptions, clauseLocation, clauseTags, learnCategoryLabel, LEGACY_HINT, STRENGTH_LABEL, type ReviewFn } from "./TenderResult";
 import "./tender-breakdown.css";
 
 /**
- * 标书拆解 · 拆标分解表：两种视图共用一条工具栏（类别、筛选、搜索）。
- * 列表下拉：工作项 → 要求 → 条款详情逐级展开；左右清单：左边要求清单，右边条款详情。复核都在条款详情里完成。
+ * 标书拆解 · 拆标分解表：交付物 → 客户需求。
+ * 每条需求确认两件事：有效性（拆解阶段，BSPD 确认）和能否达成（执行阶段，交付物主责在待办里填）。
+ * 原文只读；人可改的是「整理后的要求」。交付物下可人工新增需求，出处必填。
+ * 两种视图共用一条工具栏：列表下拉（交付物 → 需求 → 详情）；左右清单（左需求清单，右详情）。
  */
 export type WorkItem = {
   id: string; title: string; category: string; sourceClause: string; assigneeRole: string; ownerReason?: string; reviewerRole?: string; end: string; status: string;
@@ -15,14 +18,20 @@ export type WorkItem = {
   amended?: boolean; deliverable?: string; grouping?: 'model' | 'fallback'; tenderKey?: string;
 };
 export type BreakdownMode = 'list' | 'split';
+/** 人工新增一条需求；不传时不显示「新增需求」 */
+export type AddRequirementFn = (body: ManualRequirement) => Promise<void>;
 /** 「其他 X 要求」和兜底分组排在本类最后 */
 const tailOf = (w: WorkItem) => (w.grouping === 'fallback' || /^其他.+要求$/.test(w.title) ? 1 : 0);
+/** 交付物名称：模型归纳的交付物优先，没有时用工作项标题 */
+export const deliverableName = (w: WorkItem) => w.deliverable?.trim() || w.title;
 
 const STATUS: Record<string, string> = { pending: '待开始', in_progress: '进行中', done: '已完成', blocked: '阻塞' };
-const PARTY: [string, string][] = [['bidder', '我方'], ['owner', '业主'], ['other', '其他承包商']];
 const strong = (s?: Strength) => s === 'mandatory' || s === 'prohibited';
-const sourceLabel = (it: DecompItem) => (it.source === 'human' ? '人工' : it.source === 'rule' ? '规则' : 'AI');
+const sourceLabel = (it: DecompItem) => (it.manual ? '人工新增' : it.source === 'human' ? '人工' : it.source === 'rule' ? '规则' : 'AI');
 const where = (it: DecompItem) => `${it.fileName.replace(/\.[^.]+$/, '').slice(0, 28)} · ${it.location || 'p' + it.page}`;
+/** 需求的一句话：整理后的要求 → 模型中文要点 → 标题 */
+export const reqText = (it: DecompItem) => it.refined?.trim() || it.summary || it.title;
+const hasDeviation = (it: DecompItem) => it.compliance === 'partial' || it.compliance === 'not_comply' || it.compliance === 'clarify';
 
 /** 表头：上面是列名，下面一行灰色小字说明这一列是什么 */
 const Th = ({ label, hint, w }: { label: string; hint: string; w?: number }) => (
@@ -31,11 +40,18 @@ const Th = ({ label, hint, w }: { label: string; hint: string; w?: number }) => 
 
 function TodoLink({work}: {work: WorkItem}) {
   return <button type="button" className="breakdown-state todo-state-link" data-status={work.status} onClick={work.openTodo}
-    aria-label={work.title+'，'+work.status}>{work.status}</button>;
+    aria-label={deliverableName(work)+'，'+work.status}>{work.status}</button>;
 }
 
 function Dot({ label }: { label: string }) {
   return <span className="tb-dot"><i />{label}</span>;
+}
+export function ValidityChip({ v }: { v: RequirementValidity }) {
+  return <span className={'tb-chip is-v-' + v}>{VALIDITY_LABEL[v]}</span>;
+}
+export function ComplianceChip({ it }: { it: Pick<DecompItem, 'compliance'> }) {
+  const c = it.compliance || 'pending';
+  return <span className={'tb-chip is-c-' + c}>{COMPLIANCE_LABEL[c]}</span>;
 }
 
 /** 审查项名称：解析结果带审查项快照，Breakdown 渲染时注入 */
@@ -47,7 +63,7 @@ export type WordKind = 'prohibited' | 'mandatory' | 'required' | 'risk';
 export type AddWordFn = (kind: WordKind, word: string) => Promise<void>;
 const AddWord = createContext<AddWordFn | undefined>(undefined);
 
-/** 原文：模型引用的依据句加左侧黄条，前后文淡显；对不上就整段显示 */
+/** 原文（只读）：模型引用的依据句加左侧黄条，前后文淡显；对不上就整段显示 */
 function Source({ it }: { it: DecompItem }) {
   const addWord = useContext(AddWord);
   const [pick, setPick] = useState('');
@@ -73,54 +89,62 @@ function Source({ it }: { it: DecompItem }) {
   );
 }
 
-/** 条款详情：左原文，右判断。改了任一字段再确认即为改判，结论会记入改进库。 */
+/** 能否达成：拆解阶段只读，执行阶段由交付物主责在待办里填 */
+function ComplianceView({ it }: { it: DecompItem }) {
+  return (
+    <div className="tb-comply">
+      <div className="tb-comply-head"><span>能否达成</span><ComplianceChip it={it} /></div>
+      {it.deviation && <p><b>偏差说明</b>{it.deviation}</p>}
+      {it.clarification && <p><b>澄清问题</b>{it.clarification}</p>}
+      {it.complianceBy && <small>{it.complianceBy}{it.complianceAt ? ' · ' + it.complianceAt.slice(5, 16).replace('T', ' ') : ''}</small>}
+      {!it.compliance || it.compliance === 'pending' ? <small>执行阶段由交付物主责在待办里逐条填写</small> : null}
+    </div>
+  );
+}
+
+/**
+ * 需求详情：左原文（只读）+ 整理后的要求，右有效性确认。
+ * 类别、强度这类改判字段收在「更多」里，改了再保存即为改判，会记入改进库。
+ */
 export function ClauseDetail({ it, workItems, current, onReview, onDone, layout }: {
   it: DecompItem; workItems: WorkItem[]; current?: WorkItem; onReview?: ReviewFn; onDone?: () => void; layout: 'inline' | 'panel';
 }) {
+  const v0 = validityOf(it);
+  const [validity, setValidity] = useState<RequirementValidity>(v0);
+  const [naReason, setNaReason] = useState<NaReason>(it.naReason || 'not_requirement');
+  const [refined, setRefined] = useState(it.refined || '');
   const [category, setCategory] = useState<TenderCategory>(it.category);
   const [strength, setStrength] = useState<Strength | ''>(it.strength || '');
-  const [party, setParty] = useState('bidder');
   const [wi, setWi] = useState(current?.tenderKey || '');
+  const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { setCategory(it.category); setStrength(it.strength || ''); setParty('bidder'); setWi(current?.tenderKey || ''); }, [it.id, it.category, it.strength, current?.tenderKey]);
-  const changed = category !== it.category || strength !== (it.strength || '') || (wi && wi !== current?.tenderKey) || party !== 'bidder';
-  const submit = async (body: Parameters<ReviewFn>[1]) => {
-    if (!onReview || !it.clauseKey) return;
-    setBusy(true);
-    try { await onReview(it.clauseKey, body); onDone?.(); } finally { setBusy(false); }
-  };
-  const confirm = () => submit({
-    isRequirement: true, category, strength: strength || undefined,
-    party: party === 'bidder' ? undefined : party as 'owner' | 'other',
-    workItemKey: wi && wi !== current?.tenderKey ? wi : undefined,
-  });
+  useEffect(() => {
+    setValidity(validityOf(it)); setNaReason(it.naReason || 'not_requirement'); setRefined(it.refined || '');
+    setCategory(it.category); setStrength(it.strength || ''); setWi(current?.tenderKey || ''); setMore(false);
+  }, [it.id, it.category, it.strength, it.validity, it.refined, current?.tenderKey]);
   const ro = !onReview;
-  const sameCat = workItems.filter((w) => w.category === catLabel(null, category) || w.tenderKey === current?.tenderKey);
-  const fields = (
-    <div className="tb-fields">
-      <label><span>类别{it.ruleCategory && it.source !== 'rule' && <em>规则：{catLabel(null, it.ruleCategory)}</em>}</span>
-        <select disabled={ro} value={category} onChange={(e) => setCategory(e.target.value as TenderCategory)}>{categoryOptions(null, category).map((c) => <option key={c.key} value={c.key}>{c.label}{c.legacy ? '（旧类别）' : ''}</option>)}</select></label>
-      <label><span>强度{it.source !== 'rule' && <em>规则：{it.ruleStrength ? STRENGTH_LABEL[it.ruleStrength] : '无'}</em>}</span>
-        <select disabled={ro} value={strength} onChange={(e) => setStrength(e.target.value as Strength | '')}><option value="">无强度</option>{Object.entries(STRENGTH_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-      <label><span>适用方</span>
-        <select disabled={ro} value={party} onChange={(e) => setParty(e.target.value)}>{PARTY.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-      <label><span>所属工作项</span>
-        <select disabled={ro} value={wi} onChange={(e) => setWi(e.target.value)}>{sameCat.map((w) => <option key={w.id} value={w.tenderKey}>{w.title}</option>)}</select></label>
-    </div>
-  );
-  const actions = !ro && (
-    <div className="tb-actions">
-      <button type="button" className="tb-btn primary" disabled={busy} onClick={() => void confirm()}><Check size={13} />{changed ? '保存改判' : layout === 'panel' ? '确认，下一条' : '确认'}</button>
-      <button type="button" className="tb-btn" disabled={busy} onClick={() => void submit({ isRequirement: true, category, strength: strength || undefined, party: 'other' })}><Users size={13} />归他方</button>
-      <button type="button" className="tb-btn" disabled={busy} onClick={() => void submit({ isRequirement: false })}><X size={13} />不是要求</button>
-      {layout === 'inline' && <span className="tb-hint">改了字段再确认即为改判，会记入改进库</span>}
-    </div>
-  );
-  const why = it.needsReview && it.reviewReasons?.length ? <div className="tb-why"><Dot label={it.reviewReasons.join('；')} /></div> : null;
-  const tags = clauseTags(it).map((tag) => <span className="tb-src-tag is-purple" key={tag}>{tag}</span>);
+  const save = async () => {
+    if (!onReview || !it.clauseKey) return;
+    const na = validity === 'na';
+    setBusy(true);
+    try {
+      await onReview(it.clauseKey, {
+        validity, naReason: na ? naReason : undefined, refined: refined.trim() !== (it.refined || '') ? refined.trim() : undefined,
+        // 兼容旧接口：不是要求 = 排除，业主 / 其他承包商 = 归他方，其余不适用记 applicable=false
+        isRequirement: !(na && naReason === 'not_requirement'),
+        party: na && naReason === 'owner' ? 'owner' : na && naReason === 'other_contractor' ? 'other' : undefined,
+        applicable: na ? false : undefined,
+        category, strength: strength || undefined,
+        workItemKey: wi && wi !== current?.tenderKey ? wi : undefined,
+      });
+      onDone?.();
+    } finally { setBusy(false); }
+  };
+  const sameCat = workItems.filter((w) => w.tenderKey && (w.category === catLabel(null, category) || w.tenderKey === current?.tenderKey));
+  const tags = [...(it.manual ? ['人工新增'] : []), ...(it.refined ? ['人工整理'] : []), ...clauseTags(it)].map((tag) => <span className="tb-src-tag is-purple" key={tag}>{tag}</span>);
+  const why = v0 === 'tbc' && it.reviewReasons?.length ? <div className="tb-why"><Dot label={it.reviewReasons.join('；')} /></div> : null;
   const evidence = it.evidence && <p className="tb-reason"><span>依据</span>{it.evidence}</p>;
   const reason = it.reason && <p className="tb-reason"><span>{it.source === 'human' ? '复核说明' : '模型理由'}</span>{it.reason}</p>;
-  // 审查项和程序校验：和 AI 结论并排，标明来源
   const itemName = it.reviewItem ? reviewItemName(it.reviewItem) : '';
   const checks = (itemName || it.checks?.length) ? (
     <div className="tb-checks">
@@ -129,79 +153,182 @@ export function ClauseDetail({ it, workItems, current, onReview, onDone, layout 
     </div>
   ) : null;
 
+  const original = (
+    <>
+      <div className="tb-meta tb-ro"><Lock size={11} />原文只读 · {it.fileName} · {clauseLocation(it)}</div>
+      <Source it={it} />
+    </>
+  );
+  const refinedBox = (
+    <label className="tb-refined">
+      <span>整理后的要求{it.refinedBy ? <em>{it.refinedBy} 整理</em> : <em>默认用 AI 中文要点，可改</em>}</span>
+      <textarea disabled={ro} rows={3} value={refined} placeholder={it.summary || it.title} onChange={(e) => setRefined(e.target.value)} maxLength={1000} />
+    </label>
+  );
+  const validityBox = (
+    <div className="tb-confirm">
+      <span className="tb-confirm-label">有效性<em>BSPD 确认</em></span>
+      <div className="tb-radio">
+        {(['valid', 'na', 'tbc'] as RequirementValidity[]).map((k) => (
+          <button type="button" key={k} disabled={ro} className={'is-v-' + k + (validity === k ? ' on' : '')} onClick={() => setValidity(k)}>{VALIDITY_LABEL[k]}</button>
+        ))}
+      </div>
+      {validity === 'na' && (
+        <select disabled={ro} value={naReason} onChange={(e) => setNaReason(e.target.value as NaReason)} aria-label="不适用原因">
+          {Object.entries(NA_REASON_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+      )}
+      {validity === 'na' && <small className="tb-muted">保存后移到「已排除」，需要时可以捞回</small>}
+    </div>
+  );
+  const fields = (
+    <div className="tb-fields">
+      <label><span>所属交付物</span>
+        <select disabled={ro} value={wi} onChange={(e) => setWi(e.target.value)}>{sameCat.map((w) => <option key={w.id} value={w.tenderKey}>{deliverableName(w)}</option>)}</select></label>
+      {more && <>
+        <label><span>类别{it.ruleCategory && it.source !== 'rule' && <em>规则：{catLabel(null, it.ruleCategory)}</em>}</span>
+          <select disabled={ro} value={category} onChange={(e) => setCategory(e.target.value as TenderCategory)}>{categoryOptions(null, category).map((c) => <option key={c.key} value={c.key}>{c.label}{c.legacy ? '（旧类别）' : ''}</option>)}</select></label>
+        <label><span>强度{it.source !== 'rule' && <em>规则：{it.ruleStrength ? STRENGTH_LABEL[it.ruleStrength] : '无'}</em>}</span>
+          <select disabled={ro} value={strength} onChange={(e) => setStrength(e.target.value as Strength | '')}><option value="">无强度</option>{Object.entries(STRENGTH_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+      </>}
+      <button type="button" className="tb-linkbtn tb-more" onClick={() => setMore(!more)}>{more ? '收起' : '更多：类别、强度'}</button>
+    </div>
+  );
+  const actions = !ro && (
+    <div className="tb-actions">
+      <button type="button" className="tb-btn primary" disabled={busy} onClick={() => void save()}><Check size={13} />{layout === 'panel' ? '保存，下一条' : '保存'}</button>
+      {layout === 'inline' && <span className="tb-hint">改了类别或强度即为改判，会记入改进库</span>}
+    </div>
+  );
+
   if (layout === 'inline') {
     return (
       <div className="tb-inline">
-        <div className="tb-inline-src">
-          <div className="tb-meta">{it.fileName} · {clauseLocation(it)}</div>
-          <Source it={it} />
-          {it.summary && <p className="tb-zh"><span>中文要点</span>{it.summary}</p>}
-        </div>
-        <div className="tb-inline-judge">{tags}{why}{evidence}{checks}{fields}{reason}{actions}</div>
+        <div className="tb-inline-src">{original}{refinedBox}{evidence}{reason}</div>
+        <div className="tb-inline-judge">{tags.length > 0 && <div>{tags}</div>}{why}{validityBox}<ComplianceView it={it} />{checks}{fields}{actions}</div>
       </div>
     );
   }
   return (
     <>
       <div className="tb-panel-body">
-        <section><h5>原文<span className="tb-meta">{it.fileName} · {clauseLocation(it)}</span></h5><Source it={it} /></section>
-        {it.summary && <section><h5>中文要点</h5><p className="tb-zh-p">{it.summary}</p></section>}
-        <section><h5>判断<span className="tb-meta">{sourceLabel(it)}{it.confidence !== undefined ? ` · 置信度 ${it.confidence}` : ''}</span></h5>{tags}{why}{evidence}{checks}{fields}{reason}</section>
+        <section><h5>原文<span className="tb-meta"><Lock size={11} /> 只读 · {it.fileName} · {clauseLocation(it)}</span></h5><Source it={it} /></section>
+        <section>{refinedBox}</section>
+        <section><h5>确认<span className="tb-meta">{sourceLabel(it)}{it.confidence !== undefined ? ` · 置信度 ${it.confidence}` : ''}</span></h5>
+          {tags.length > 0 && <div>{tags}</div>}{why}<div className="tb-confirm-row">{validityBox}<ComplianceView it={it} /></div>{evidence}{checks}{fields}{reason}</section>
       </div>
-      {actions && <div className="tb-panel-foot">{actions}<span className="tb-hint">改了字段再确认即为改判，会记入改进库</span></div>}
+      {actions && <div className="tb-panel-foot">{actions}<span className="tb-hint">改了类别或强度即为改判，会记入改进库</span></div>}
     </>
   );
 }
 
-export function TenderBreakdown(props: { result: TenderParseResult; items: WorkItem[]; onReview?: ReviewFn; excludedCount: number; onAddWord?: AddWordFn }) {
+/** 人工新增需求：出处（文件、页码）和要求内容必填 */
+function AddRequirement({ w, files, onAdd, onClose }: { w: WorkItem; files: string[]; onAdd: AddRequirementFn; onClose: () => void }) {
+  const [fileName, setFileName] = useState(files[0] || '');
+  const [page, setPage] = useState('');
+  const [section, setSection] = useState('');
+  const [text, setText] = useState('');
+  const [refined, setRefined] = useState('');
+  const [busy, setBusy] = useState(false);
+  const ok = !!fileName.trim() && Number(page) > 0 && !!text.trim();
+  const submit = async () => {
+    if (!ok || !w.tenderKey) return;
+    setBusy(true);
+    try { await onAdd({ workItemKey: w.tenderKey, fileName: fileName.trim(), page: Number(page), section: section.trim() || undefined, text: text.trim(), refined: refined.trim() || undefined }); onClose(); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="tb-addreq">
+      <b>新增需求 · {deliverableName(w)}</b>
+      <div className="tb-addreq-row">
+        <label><span>出处文件 *</span>
+          <input list="tb-files" value={fileName} onChange={(e) => setFileName(e.target.value)} placeholder="选择或填写文件名" />
+          <datalist id="tb-files">{files.map((f) => <option key={f} value={f} />)}</datalist></label>
+        <label className="is-narrow"><span>页码 *</span><input type="number" min={1} value={page} onChange={(e) => setPage(e.target.value)} /></label>
+        <label><span>章节 / 条款号</span><input value={section} onChange={(e) => setSection(e.target.value)} placeholder="如 5.3.2" /></label>
+      </div>
+      <label><span>原文 *</span><textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="照招标文件原样粘贴" maxLength={4000} /></label>
+      <label><span>整理后的要求</span><textarea rows={2} value={refined} onChange={(e) => setRefined(e.target.value)} placeholder="可选，用自己的话写清要做什么" maxLength={1000} /></label>
+      <div className="tb-actions">
+        <button type="button" className="tb-btn primary" disabled={!ok || busy} onClick={() => void submit()}><Check size={13} />添加</button>
+        <button type="button" className="tb-btn" onClick={onClose}>取消</button>
+        {!ok && <span className="tb-muted">出处文件、页码、原文必填</span>}
+      </div>
+    </div>
+  );
+}
+
+export function TenderBreakdown(props: { result: TenderParseResult; items: WorkItem[]; onReview?: ReviewFn; onAddRequirement?: AddRequirementFn; excludedCount: number; onAddWord?: AddWordFn; unparsed?: React.ReactNode }) {
   ITEM_NAMES = new Map((props.result.reviewItems || []).map((i) => [i.id, i.name]));
   // 工作项上记的是模块名称，解析结果里记的是模块编号：用 tenderKey 对上，记下编号 → 名称
   const byKey = new Map(props.items.filter((w) => w.tenderKey).map((w) => [w.tenderKey!, w.category]));
   for (const w of props.result.workItems || []) { const label = byKey.get(w.key); if (label) learnCategoryLabel(w.category, label); }
   return <AddWord.Provider value={props.onAddWord}><Breakdown {...props} /></AddWord.Provider>;
 }
-function Breakdown({ result, items, onReview, excludedCount }: {
-  result: TenderParseResult; items: WorkItem[]; onReview?: ReviewFn; excludedCount: number;
+type Flags = { tbc: boolean; strong: boolean; deviation: boolean; risk: boolean };
+function Breakdown({ result, items, onReview, onAddRequirement, excludedCount, unparsed }: {
+  result: TenderParseResult; items: WorkItem[]; onReview?: ReviewFn; onAddRequirement?: AddRequirementFn; excludedCount: number; unparsed?: React.ReactNode;
 }) {
   const [mode, setMode] = useState<BreakdownMode>(() => (localStorage.getItem('tb-mode') === 'split' ? 'split' : 'list'));
   const [cat, setCat] = useState<string>('all');
-  const [flags, setFlags] = useState({ review: false, strong: false, risk: false });
+  const [flags, setFlags] = useState<Flags>({ tbc: false, strong: false, deviation: false, risk: false });
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [openReq, setOpenReq] = useState<string | null>(null);
   const [activeWork, setActiveWork] = useState<string | null>(null);
   const [sel, setSel] = useState<string | null>(null);
+  const [adding, setAdding] = useState<string | null>(null);
+  const [batching, setBatching] = useState(false);
   useEffect(() => { try { localStorage.setItem('tb-mode', mode); } catch { /* 存不了就算了 */ } }, [mode]);
 
   const byId = useMemo(() => new Map(result.items.map((i) => [i.id, i])), [result]);
   const itemOf = useMemo(() => { const m = new Map<string, WorkItem>(); for (const w of items) for (const id of w.requirementIds || []) m.set(id, w); return m; }, [items]);
-  const pass = (it: DecompItem, w: WorkItem) => (!flags.review || it.needsReview) && (!flags.strong || strong(it.strength)) && (!flags.risk || it.risks.length > 0)
-    && (!q || (w.title + it.text + (it.summary || '') + it.title).toLowerCase().includes(q.toLowerCase()));
-  const filtering = flags.review || flags.strong || flags.risk || !!q;
+  const files = useMemo(() => [...new Set([...(result.files || []).map((f) => f.name), ...result.items.map((i) => i.fileName)])], [result]);
+  const pass = (it: DecompItem, w: WorkItem) => (!flags.tbc || validityOf(it) === 'tbc') && (!flags.strong || strong(it.strength)) && (!flags.risk || it.risks.length > 0)
+    && (!flags.deviation || hasDeviation(it))
+    && (!q || (deliverableName(w) + w.title + it.text + reqText(it) + it.title).toLowerCase().includes(q.toLowerCase()));
+  const anyFlag = flags.tbc || flags.strong || flags.risk || flags.deviation;
+  const filtering = anyFlag || !!q;
   // 分组顺序：12 个模块按编号在前，没对上审查项、按旧类别兜底的放最后；目录里没有的名称也照样成组
   const cats = useMemo(() => {
     const known = categoryCatalog(result).map((c) => ({ label: c.label, legacy: c.legacy }));
     for (const w of items) if (!known.some((c) => c.label === w.category)) known.push({ label: w.category, legacy: false });
     return known;
   }, [result, items]);
+  const reqsOf = (w: WorkItem) => (w.requirementIds || []).map((id) => byId.get(id)).filter((x): x is DecompItem => !!x);
   const groups = useMemo(() => cats.map((c) => ({
     label: c.label, legacy: c.legacy,
-    rows: items.filter((w) => w.category === c.label && (cat === 'all' || cat === c.label)).sort((a, b) => tailOf(a) - tailOf(b)).map((w) => ({ w, reqs: (w.requirementIds || []).map((id) => byId.get(id)).filter((x): x is DecompItem => !!x).filter((it) => pass(it, w)) }))
-      .filter((r) => !filtering || r.reqs.length || (r.w.openTodo && !flags.strong && !flags.risk && !flags.review && [r.w.title, r.w.deliverable, r.w.sourceClause, r.w.assigneeRole, r.w.status].join(' ').toLowerCase().includes(q.toLowerCase()))),
+    rows: items.filter((w) => w.category === c.label && (cat === 'all' || cat === c.label)).sort((a, b) => tailOf(a) - tailOf(b)).map((w) => ({ w, all: reqsOf(w), reqs: reqsOf(w).filter((it) => pass(it, w)) }))
+      .filter((r) => !filtering || r.reqs.length || (r.w.openTodo && !anyFlag && [deliverableName(r.w), r.w.title, r.w.sourceClause, r.w.assigneeRole, r.w.status].join(' ').toLowerCase().includes(q.toLowerCase()))),
   })).filter((g) => g.rows.length), [cats, items, byId, cat, flags, q]);
   const visible = groups.flatMap((g) => g.rows.flatMap((r) => r.reqs));
-  const all = result.items;
-  const counts = { review: all.filter((i) => i.needsReview).length, strong: all.filter((i) => strong(i.strength)).length, risk: all.filter((i) => i.risks.length).length };
-  const reviewed = all.filter((i) => i.source === 'human').length;
+  const all = result.items.filter((i) => validityOf(i) !== 'na');
+  const counts = {
+    tbc: all.filter((i) => validityOf(i) === 'tbc').length, valid: all.filter((i) => validityOf(i) === 'valid').length,
+    strong: all.filter((i) => strong(i.strength)).length, risk: all.filter((i) => i.risks.length).length,
+    deviation: all.filter((i) => i.compliance === 'partial' || i.compliance === 'not_comply').length, clarify: all.filter((i) => i.compliance === 'clarify').length,
+  };
   const selected = (sel && byId.get(sel)) || visible[0];
 
   const next = () => {
     const at = visible.findIndex((v) => v.id === selected?.id);
     const after = [...visible.slice(at + 1), ...visible.slice(0, Math.max(0, at))];
-    setSel((after.find((v) => v.needsReview) || after[0])?.id || null);
+    setSel((after.find((v) => validityOf(v) === 'tbc') || after[0])?.id || null);
   };
   const toggle = (id: string) => setOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const isOpen = (id: string) => open.has(id) || (filtering && !items.find(w => w.id===id)?.openTodo);
+  /** 批量设为有效：只动待确认的，逐条提交 */
+  const allValid = async (reqs: DecompItem[]) => {
+    if (!onReview) return;
+    setBatching(true);
+    try { for (const it of reqs.filter((r) => validityOf(r) === 'tbc' && r.clauseKey)) await onReview(it.clauseKey!, { isRequirement: true, validity: 'valid', category: it.category, strength: it.strength }); }
+    finally { setBatching(false); }
+  };
+  const progress = (reqs: DecompItem[]) => {
+    const tbc = reqs.filter((i) => validityOf(i) === 'tbc').length;
+    const dev = reqs.filter(hasDeviation).length;
+    return { tbc, dev, valid: reqs.length - tbc };
+  };
 
   const toolbar = (
     <>
@@ -217,16 +344,19 @@ function Breakdown({ result, items, onReview, excludedCount }: {
         </div>
         <span className="tb-grow" />
         <span className="tb-filter-label"><ListFilter size={12} />筛选</span>
-        {([['review', `待确认 ${counts.review}`], ['strong', `强制 / 否决 ${counts.strong}`], ['risk', `有风险 ${counts.risk}`]] as const).map(([k, l]) => (
+        {([['tbc', `有效性待确认 ${counts.tbc}`], ['deviation', `偏差 / 澄清 ${counts.deviation + counts.clarify}`], ['strong', `强制 / 否决 ${counts.strong}`], ['risk', `有风险 ${counts.risk}`]] as const).map(([k, l]) => (
           <label key={k} className={'tb-check' + (flags[k] ? ' on' : '')}><input type="checkbox" checked={flags[k]} onChange={(e) => setFlags({ ...flags, [k]: e.target.checked })} />{l}</label>
         ))}
-        <label className="tb-search"><Search size={12} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜工作项、要求、原文" /></label>
+        <label className="tb-search"><Search size={12} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜交付物、需求、原文" /></label>
       </div>
-      <div className="tb-status">
-        <b>{all.length} 条要求</b><span>强制 / 否决 {counts.strong}</span><span className="is-red">高风险 {result.stats.risks.high}</span>
-        <span className="is-green">已复核 {reviewed}</span><span className="is-orange">待确认 {counts.review}</span>
-        {excludedCount > 0 && <em>· 业主、其他承包商的责任和非要求条款共 {excludedCount} 条，在「已排除」</em>}
-      </div>
+      {unparsed || (
+        <div className="tb-status">
+          <b>{items.length} 个交付物 · {all.length} 条客户需求</b>
+          <span className="is-green">有效 {counts.valid}</span><span className="is-orange">待确认 {counts.tbc}</span>
+          <span>强制 / 否决 {counts.strong}</span><span className="is-red">偏差 {counts.deviation}</span><span className="is-purple">需澄清 {counts.clarify}</span>
+          {excludedCount > 0 && <em>· 不适用的需求共 {excludedCount} 条，在「已排除」</em>}
+        </div>
+      )}
     </>
   );
 
@@ -237,60 +367,73 @@ function Breakdown({ result, items, onReview, excludedCount }: {
         <div className="tb-table">
           <div className="tb-tr is-head">
             <span className="tb-chev" />
-            <Th label="工作项 / 交付物" hint="工作项与对应交付物" />
-            <Th label="要求" hint="条数 / 强制" w={110} />
-            <Th label="待确认" hint="待确认条数" w={70} />
-            <Th label="负责 / 复核" hint="主责 + 复核角色" w={100} />
+            <Th label="交付物" hint="要交出去的东西；下面挂客户需求" />
+            <Th label="客户需求" hint="条数 / 强制" w={110} />
+            <Th label="有效性" hint="BSPD 确认" w={90} />
+            <Th label="偏差 / 澄清" hint="执行阶段填" w={84} />
+            <Th label="主责 / 复核" hint="一个主责" w={100} />
             <Th label="截止" hint="响应截止日" w={64} />
-            <Th label="状态" hint="推进状态" w={64} />
+            <Th label="状态" hint="办理状态" w={64} />
           </div>
           {groups.map((g) => (
             <React.Fragment key={g.label}>
-              <div className={'tb-group' + (g.legacy ? ' is-legacy' : '')}><b>{g.label}{g.legacy ? '（未归类）' : ''}</b><span>{g.rows.length} 个工作项 · {g.rows.reduce((n, r) => n + r.reqs.length, 0)} 条要求{g.legacy ? ` · ${LEGACY_HINT}` : ''}</span></div>
-              {g.rows.map(({ w, reqs }) => (
+              <div className={'tb-group' + (g.legacy ? ' is-legacy' : '')}><b>{g.label}{g.legacy ? '（未归类）' : ''}</b><span>{g.rows.length} 个交付物 · {g.rows.reduce((n, r) => n + r.reqs.length, 0)} 条需求{g.legacy ? ` · ${LEGACY_HINT}` : ''}</span></div>
+              {g.rows.map(({ w, reqs, all: mine }) => {
+                const p = progress(mine);
+                const name = deliverableName(w);
+                return (
                 <React.Fragment key={w.id}>
                   <div className="tb-workline" data-task-row={w.id}><button type="button" className="tb-tr tb-wi" aria-expanded={isOpen(w.id)} onClick={() => toggle(w.id)}>
                     <span className="tb-chev">{isOpen(w.id) ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
-                    <span className="tb-td tb-wi-main"><b>{w.title}{w.amended && <em className="tb-tag">含修订</em>}</b><small>{w.side && w.side+' 侧 · '+w.stage+' · '}{w.deliverable ? `交付：${w.deliverable}` : w.sourceClause}</small></span>
-                    <span className="tb-td" style={{ width: 110 }}>{w.requirementCount != null ? w.requirementCount+' 条 · 强制 '+(w.mandatoryCount || 0) : '见交付要求'}</span>
-                    <span className="tb-td" style={{ width: 70 }}>{w.reviewCount ? <Dot label={String(w.reviewCount)} /> : <span className="tb-muted">—</span>}</span>
+                    <span className="tb-td tb-wi-main"><b>{name}{w.amended && <em className="tb-tag">含修订</em>}</b><small>{w.side && w.side+' 侧 · '+w.stage+' · '}{name !== w.title ? `工作：${w.title}` : w.sourceClause}</small></span>
+                    <span className="tb-td" style={{ width: 110 }}>{w.requirementCount != null ? mine.length+' 条 · 强制 '+(w.mandatoryCount || 0) : <span className="tb-muted">无招标需求</span>}</span>
+                    <span className="tb-td" style={{ width: 90 }}>{!mine.length ? <span className="tb-muted">—</span> : p.tbc ? <Dot label={`${p.tbc} 待确认`} /> : <span className="is-green">全部有效</span>}</span>
+                    <span className="tb-td" style={{ width: 84 }}>{p.dev ? <span className="is-red">{p.dev}</span> : <span className="tb-muted">—</span>}</span>
                     <span className="tb-td" style={{ width: 100 }} title={w.ownerReason}>{w.assigneeRole}{w.reviewerRole ? ' / ' + w.reviewerRole : ''}</span>
                     <span className="tb-td tb-muted" style={{ width: 64 }}>{w.end?.slice(5)}</span>
                     <span className="tb-td tb-muted" style={{ width: 64 }}>{!w.openTodo && (STATUS[w.status] || w.status)}</span>
                   </button>{w.openTodo && <TodoLink work={w}/>}</div>
                   {isOpen(w.id) && (
                     <div className="tb-sub">
-                      {w.openTodo && <p className="tb-work-requirement">{w.sourceClause}</p>}
+                      {w.openTodo && !mine.length && <p className="tb-work-requirement">{w.sourceClause}</p>}
                       {!!reqs.length && <div className="tb-subtable">
                         <div className="tb-tr is-head is-sub">
-                          <Th label="编号" hint="要求编号" w={60} />
-                          <Th label="要求" hint="要求要点" />
-                          <Th label="强度" hint="否决 / 强制 / 一般" w={96} />
-                          <Th label="待确认" hint="原因" w={110} />
-                          <Th label="判断来源" hint="AI / 规则 / 人工" w={96} />
+                          <Th label="编号" hint="需求编号" w={60} />
+                          <Th label="客户需求" hint="整理后的要求" />
+                          <Th label="强度" hint="否决 / 强制 / 一般" w={84} />
+                          <Th label="有效性" hint="BSPD 确认" w={78} />
+                          <Th label="能否达成" hint="主责在待办里填" w={84} />
                           <Th label="出处" hint="文件 / 页码" w={170} />
                         </div>
                         {reqs.map((it) => (
                           <React.Fragment key={it.id}>
                             <button type="button" className={'tb-tr tb-req' + (openReq === it.id ? ' open' : '')} onClick={() => setOpenReq(openReq === it.id ? null : it.id)}>
                               <span className="tb-td tb-muted" style={{ width: 60 }}>{openReq === it.id ? <ChevronDown size={11} /> : <ChevronRight size={11} />}{it.id.slice(1)}</span>
-                              <span className="tb-td tb-req-text">{it.summary || it.title}</span>
-                              <span className={'tb-td' + (strong(it.strength) ? ' is-bold' : ' tb-muted')} style={{ width: 96 }}>{it.strength ? STRENGTH_LABEL[it.strength] : '—'}</span>
-                              <span className="tb-td" style={{ width: 110 }}>{it.needsReview ? <Dot label={(it.reviewReasons?.[0] || '待确认').replace(/（.*/, '').slice(0, 8)} /> : <span className="tb-muted">—</span>}</span>
-                              <span className={'tb-td tb-src-' + (it.source || 'rule')} style={{ width: 96 }}>{sourceLabel(it)}</span>
+                              <span className="tb-td tb-req-text">{it.manual && <em className="tb-tag is-manual">人工新增</em>}{reqText(it)}</span>
+                              <span className={'tb-td' + (strong(it.strength) ? ' is-bold' : ' tb-muted')} style={{ width: 84 }}>{it.strength ? STRENGTH_LABEL[it.strength] : '—'}</span>
+                              <span className="tb-td" style={{ width: 78 }}><ValidityChip v={validityOf(it)} /></span>
+                              <span className="tb-td" style={{ width: 84 }}><ComplianceChip it={it} /></span>
                               <span className="tb-td tb-muted" style={{ width: 170 }}>{where(it)}</span>
                             </button>
                             {openReq === it.id && <ClauseDetail it={it} workItems={items} current={w} onReview={onReview} layout="inline" />}
                           </React.Fragment>
                         ))}
                       </div>}
+                      {(onAddRequirement && w.tenderKey) || (onReview && p.tbc) ? (
+                        <div className="tb-sub-actions">
+                          {onAddRequirement && w.tenderKey && adding !== w.id && <button type="button" className="tb-btn" onClick={() => setAdding(w.id)}><Plus size={13} />新增需求</button>}
+                          {onReview && p.tbc > 0 && <button type="button" className="tb-btn" disabled={batching} onClick={() => void allValid(mine)}><Check size={13} />{p.tbc} 条待确认全部设为有效</button>}
+                        </div>
+                      ) : null}
+                      {adding === w.id && onAddRequirement && <AddRequirement w={w} files={files} onAdd={onAddRequirement} onClose={() => setAdding(null)} />}
                     </div>
                   )}
                 </React.Fragment>
-              ))}
+                );
+              })}
             </React.Fragment>
           ))}
-          {!groups.length && <div className="tb-empty">没有符合条件的要求</div>}
+          {!groups.length && <div className="tb-empty">没有符合条件的需求</div>}
         </div>
       </div>
     );
@@ -307,18 +450,19 @@ function Breakdown({ result, items, onReview, excludedCount }: {
           {groups.map((g) => (
             <React.Fragment key={g.label}>
               <div className={"tb-list-cat" + (g.legacy ? " is-legacy" : "")} title={g.legacy ? LEGACY_HINT : undefined}>{g.label}{g.legacy ? "（未归类）" : ""}</div>
-              {g.rows.map(({ w, reqs }) => {
+              {g.rows.map(({ w, reqs, all: mine }) => {
                 const o = isOpen(w.id) || reqs.some((r) => r.id === selected?.id);
+                const p = progress(mine);
                 return (
                   <React.Fragment key={w.id}>
-                    <div className="tb-workline" data-task-row={w.id}><button type="button" className="tb-list-wi" onClick={() => {toggle(w.id); setActiveWork(w.openTodo ? w.id : null);}}>
-                      {o ? <ChevronDown size={13} /> : <ChevronRight size={13} />}<b>{w.title}</b><span>{w.openTodo ? null : reqs.length+" 条"}</span>
-                      <span className="tb-grow" />{!!w.reviewCount && <Dot label={`${w.reviewCount} 待确认`} />}
+                    <div className="tb-workline" data-task-row={w.id}><button type="button" className="tb-list-wi" onClick={() => {toggle(w.id); setActiveWork(w.openTodo || onAddRequirement ? w.id : null);}}>
+                      {o ? <ChevronDown size={13} /> : <ChevronRight size={13} />}<b>{deliverableName(w)}</b><span>{mine.length ? reqs.length+" 条" : "无招标需求"}</span>
+                      <span className="tb-grow" />{p.tbc > 0 && <Dot label={`${p.tbc} 待确认`} />}
                     </button>{w.openTodo && <TodoLink work={w}/>}</div>
                     {o && reqs.map((it) => (
-                      <button type="button" key={it.id} className={'tb-list-req' + (selected?.id === it.id ? ' on' : '')} onClick={() => {setSel(it.id);setActiveWork(null);}}>
-                        <span><b>{it.summary || it.title}</b><small>{it.strength ? STRENGTH_LABEL[it.strength] : '无强度'} · {where(it)}{it.source === 'human' ? ' · 已复核' : ''}</small></span>
-                        {it.needsReview && <i className="tb-dot-only" />}
+                      <button type="button" key={it.id} className={'tb-list-req' + (selected?.id === it.id && !active ? ' on' : '')} onClick={() => {setSel(it.id);setActiveWork(null);}}>
+                        <span><b>{reqText(it)}</b><small>{VALIDITY_LABEL[validityOf(it)]} · {COMPLIANCE_LABEL[it.compliance || 'pending']} · {where(it)}</small></span>
+                        {validityOf(it) === 'tbc' && <i className="tb-dot-only" />}
                       </button>
                     ))}
                   </React.Fragment>
@@ -326,24 +470,31 @@ function Breakdown({ result, items, onReview, excludedCount }: {
               })}
             </React.Fragment>
           ))}
-          {!groups.length && <div className="tb-empty">没有符合条件的要求</div>}
+          {!groups.length && <div className="tb-empty">没有符合条件的需求</div>}
         </div>
         <div className="tb-panel">
-          {active?.openTodo ? <div className="tb-panel-head" data-task-row={active.id}><h4>{active.title}</h4><p>{active.sourceClause}</p><TodoLink work={active}/></div> : selected ? (
+          {active ? (
+            <div className="tb-panel-head" data-task-row={active.id}>
+              <h4>{deliverableName(active)}</h4><p>{active.sourceClause}</p>{active.openTodo && <TodoLink work={active}/>}
+              {onAddRequirement && active.tenderKey && (adding === active.id
+                ? <AddRequirement w={active} files={files} onAdd={onAddRequirement} onClose={() => setAdding(null)} />
+                : <div><button type="button" className="tb-btn" onClick={() => setAdding(active.id)}><Plus size={13} />新增需求</button></div>)}
+            </div>
+          ) : selected ? (
             <>
               <div className="tb-panel-head">
-                <div className="tb-crumb"><span>{catLabel(result, selected.category)}  /  {cur?.title || '—'}  /  {selected.id}</span>
+                <div className="tb-crumb"><span>{catLabel(result, selected.category)}  /  {cur ? deliverableName(cur) : '—'}  /  {selected.id}</span>
                   <span className="tb-nav"><span>{pos + 1} / {visible.length}</span>
                     <button type="button" aria-label="上一条" disabled={pos <= 0} onClick={() => setSel(visible[pos - 1]?.id || null)}><ChevronUp size={15} /></button>
                     <button type="button" aria-label="下一条" disabled={pos >= visible.length - 1} onClick={() => setSel(visible[pos + 1]?.id || null)}><ChevronDown size={15} /></button></span></div>
-                <h4>{selected.summary || selected.title}</h4>
-                <div className="tb-panel-state">{selected.needsReview ? <Dot label={`待确认${selected.confidence !== undefined ? ` · 模型置信度 ${selected.confidence}` : ''}`} /> : selected.source === 'human' ? <span className="is-green">已复核</span> : <span className="tb-muted">无需确认</span>}
-                  {cur && <span className="tb-muted" title={cur.ownerReason}>负责 {cur.assigneeRole}</span>}{cur?.end && <span className="tb-muted">截止 {cur.end.slice(5)}</span>}
+                <h4>{reqText(selected)}</h4>
+                <div className="tb-panel-state"><ValidityChip v={validityOf(selected)} /><ComplianceChip it={selected} />
+                  {cur && <span className="tb-muted" title={cur.ownerReason}>主责 {cur.assigneeRole}</span>}{cur?.end && <span className="tb-muted">截止 {cur.end.slice(5)}</span>}
                   <a className="tb-link" title={selected.fileName}><ExternalLink size={11} />{selected.fileName.slice(0, 32)}</a></div>
               </div>
               <ClauseDetail it={selected} workItems={items} current={cur} onReview={onReview} onDone={next} layout="panel" />
             </>
-          ) : <div className="tb-empty">在左侧选择工作项或要求</div>}
+          ) : <div className="tb-empty">在左侧选择交付物或需求</div>}
         </div>
       </div>
     </div>

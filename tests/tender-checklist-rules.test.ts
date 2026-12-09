@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ReviewItem, TenderRuleSet } from '../packages/contracts/tender.ts';
@@ -12,7 +12,7 @@ const { get, put } = await import('../apps/server/src/db.ts');
 const { DEFAULT_RULES } = await import('../apps/server/src/tender/default-rules.ts');
 const { LEGACY_DEFAULT_ITEMS } = await import('../apps/server/src/tender/default-checklist.ts');
 const { defaultModules, upgradeChecklist } = await import('../apps/server/src/tender/checklist-migration.ts');
-const { getRules, upgrade, getChecklistDraft, saveChecklistDraft, publishChecklistDraft, resetRules, ruleSnapshot, ruleHistory, publishRules, checklistUnverifiedItems, ChecklistTrialConflict } = await import('../apps/server/src/tender/rules.ts');
+const { getRules, upgrade, getChecklistDraft, saveChecklistDraft, publishChecklistDraft, resetRules, ruleSnapshot, ruleHistory, publishRules, checklistUnverifiedItems, checklistTrialSummaries, ChecklistTrialConflict } = await import('../apps/server/src/tender/rules.ts');
 const { checklistItemHash, compileChecklistItem } = await import('../apps/server/src/tender/checklist-redlines.ts');
 const { programChecks } = await import('../apps/server/src/tender/checks.ts');
 const { itemsSection } = await import('../apps/server/src/tender/judge.ts');
@@ -125,14 +125,16 @@ test('保存红线不接受传入的执行方式，数值由程序比较，其�
 
 test('试跑摘要与浏览器的规则内容指纹一致', async () => {
   const item = structuredClone(getRules().items[0]);
-  const raw = JSON.stringify([item.moduleId, item.name, item.ask, item.redLines.map((line) => [line.text, line.level]), item.terms, item.enabled]);
-  const encoded = new TextEncoder().encode(raw);
+  const input = [item.moduleId, item.name, item.ask, item.redLines.map((line) => [line.text, line.level]), item.terms, item.enabled];
+  const encoded = new TextEncoder().encode(JSON.stringify(input));
   const browserHash = Buffer.from(await crypto.subtle.digest('SHA-256', encoded)).toString('hex').slice(0, 12);
   assert.equal(checklistItemHash(item), browserHash);
   item.supporters.push('BSPD');
   assert.equal(checklistItemHash(item), browserHash);
-  assert.notEqual(checklistItemHash({ ...item, applicability: ['EPC'] }), browserHash);
-  assert.notEqual(checklistItemHash({ ...item, dedupe: { role: 'primary', topic: '合同' } }), browserHash);
+  const scopedInput = JSON.stringify([...input, ['EPC'], null]);
+  const scopedHash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(scopedInput))).toString('hex').slice(0, 12);
+  assert.equal(checklistItemHash({ ...item, applicability: ['EPC'] }), scopedHash);
+  assert.notEqual(scopedHash, browserHash);
 });
 
 test('共享草稿阻止并发覆盖，发布校验承接、重名、试跑及例外理由', async () => {
@@ -175,7 +177,7 @@ test('只允许替换导入明确移除历史审查项，发布仍须试跑且�
   const active = getRules();
   const prior = getChecklistDraft();
   const next = structuredClone(active);
-  const removed = next.items.find((item) => !item.dedupe)!;
+  const [removed] = next.items;
   next.items = next.items.filter(({ id }) => id !== removed.id);
   next.items[0].ask += ' 核对适用要求。';
   const save = (draftRev: number, mode?: 'replace') =>
@@ -261,6 +263,45 @@ test('草稿、发布规则和历史快照迁移跨模块重复的子类别编�
     assert.notEqual(newId, duplicateId);
     for (const item of movedItems) assert.equal(active.items.find(({ id }) => id === item.id)?.subcategoryId, newId);
     assert.deepEqual(get('tender_rules_history', 'v700'), JSON.parse(JSON.stringify(saved)));
+  } finally {
+    put('tender_rules', 'active', activeBefore);
+    put('tender_rules', 'draft', draftBefore);
+  }
+});
+
+test('旧版 DOR 条目的活动规则、草稿和历史快照读取时清理，旧试跑结果仍使用原指纹', async () => {
+  const legacyItem: ReviewItem = JSON.parse(readFileSync(new URL('../fixtures/p9/legacy-checklist-item.json', import.meta.url), 'utf8'));
+  const activeBefore = get('tender_rules', 'active');
+  const draftBefore = get('tender_rules', 'draft');
+  const expectedItem = DEFAULT_RULES.items.find(({ id }) => id === legacyItem.id)!;
+  const stored = { ...DEFAULT_RULES, version: 701, updatedAt: '', updatedBy: '旧维护者', items: [legacyItem] };
+  const oldTrial = { itemId: legacyItem.id, itemHash: 'dfc2cd80ba9a', passed: true };
+  const storedDraft = { draftRev: 3, draft: stored };
+  try {
+    put('tender_rules', 'active', stored);
+    put('tender_rules', 'draft', storedDraft);
+    put('tender_rules_history', 'v701', stored);
+    put('tender_item_trials', legacyItem.id, oldTrial);
+    assert.deepEqual(getRules().items, [expectedItem]);
+    assert.deepEqual(getChecklistDraft().draft?.items, [expectedItem]);
+    assert.deepEqual(ruleSnapshot(701)?.items, [expectedItem]);
+    assert.deepEqual(get('tender_rules', 'active'), JSON.parse(JSON.stringify(stored)));
+    assert.deepEqual(get('tender_rules', 'draft'), JSON.parse(JSON.stringify(storedDraft)));
+    assert.equal(checklistItemHash(expectedItem), 'caeaade40892');
+    assert.notEqual(checklistItemHash(expectedItem), oldTrial.itemHash);
+    assert.deepEqual(checklistTrialSummaries(getRules().items), {});
+    assert.deepEqual(checklistTrialSummaries(getChecklistDraft().draft!.items), {});
+    const saved = await saveChecklistDraft(admin, { baseVersion: 701, draftRev: 3, rules: stored });
+    assert.deepEqual(Object.keys(saved.draft.items[0]!).sort(), Object.keys(expectedItem).sort());
+    const published = publishChecklistDraft(admin, { draftRev: saved.draftRev });
+    assert.deepEqual(get('tender_rules', 'active'), JSON.parse(JSON.stringify(published)));
+    assert.deepEqual(get('tender_rules_history', 'v701'), JSON.parse(JSON.stringify(stored)));
+    assert.deepEqual(get('tender_item_trials', legacyItem.id), oldTrial);
+    const currentTrial = { itemHash: checklistItemHash(expectedItem), passed: true, at: '2026-12-08T08:00:00Z', noSample: false };
+    put('tender_item_trials', legacyItem.id, { itemId: legacyItem.id, ...currentTrial });
+    assert.deepEqual(checklistTrialSummaries(getRules().items), { [legacyItem.id]: currentTrial });
+    const changed = { ...expectedItem, ask: expectedItem.ask + ' 核对测试边界。' };
+    assert.deepEqual(checklistTrialSummaries([changed]), {});
   } finally {
     put('tender_rules', 'active', activeBefore);
     put('tender_rules', 'draft', draftBefore);

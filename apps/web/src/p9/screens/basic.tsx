@@ -1,9 +1,11 @@
 // P9.2.1 基本信息（ATB 评审表 + 投标轮次）· P9.2.2 投标策略 · P9.2.3 节点推进确认弹窗
-import React, { useLayoutEffect, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, ChevronsRight, ClipboardList, Mic, RefreshCw, Sparkles, Target, ArrowRight, Undo2, TriangleAlert, PenLine } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useState } from 'react';
+import { Check, ChevronDown, ChevronRight, ChevronsRight, ClipboardList, Mic, RefreshCw, Sparkles, Target, ArrowRight, Undo2, TriangleAlert, PenLine, Plus, Lock } from 'lucide-react';
+import type { DeliveryBoard, DeliveryTask } from '../../../../../packages/contracts/bid-delivery';
+import './rounds.css';
 import * as D from '../demo';
 import { useP9 } from '../store';
-import { Btn, Card, Modal, Pill, SectionHead, cx } from '../ui';
+import { Btn, Card, Check as Checkbox, Modal, Pill, SectionHead, cx } from '../ui';
 
 function YesNo({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
   return (
@@ -28,21 +30,25 @@ function JudgeRows({ rows, initial = true }: { rows: [string, string][]; initial
   );
 }
 
+/** 投标轮次：不固定个数。只显示已发生的轮次（含回退撤销的留痕）+ 「进入下一轮」入口。 */
 function Rounds() {
-  const { rounds, setModal } = useP9();
-  const cur = rounds.findIndex(r => r.state === 'now');
+  const { rounds, curRound, setModal } = useP9();
+  const live = rounds.filter(r => r.state !== 'cancelled');
   return (
     <div className="p9-sec">
-      <SectionHead name="投标轮次" summary={`当前 ${rounds[cur]?.no} · ${rounds[cur]?.label}｜共 4 轮（首轮 / 次轮 / 短名单 / 终审），推进后历史轮次保留只读`}
-        badge={<><Pill tone="blue">{rounds[cur]?.no} / 4</Pill><Btn kind="outline" size="sm" icon={Undo2} disabled={cur <= 0} onClick={() => setModal({ kind: 'round', dir: 'back' })}>回退上一轮</Btn><Btn kind="primary" size="sm" iconRight={ChevronRight} disabled={cur >= rounds.length - 1} onClick={() => setModal({ kind: 'round', dir: 'next' })}>推进下一轮</Btn></>} />
-      <div className="p9-rounds">
-        {rounds.map((r, i) => (
-          <button type="button" key={r.no} className={cx('p9-round-card', 'is-' + r.state)} disabled={r.state !== 'todo' || i !== cur + 1} onClick={() => setModal({ kind: 'round', dir: 'next' })}>
-            <span className="p9-round-top"><b>{r.no} · {r.label}</b><span className="p9-grow" /><i>{r.state === 'done' ? '已结束' : r.state === 'now' ? '当前轮次' : '待开始'}</i></span>
-            <small>{r.date}</small>
-            <small className="p9-round-note">{r.note}</small>
-          </button>
+      <SectionHead name="投标轮次" summary={`当前 ${curRound.no} · ${curRound.label}${curRound.final ? '（最后一轮）' : ''}｜轮次不固定，按客户要求逐轮推进；名称可改`}
+        badge={<><Pill tone="blue">第 {live.findIndex(r => r.state === 'now') + 1} 轮</Pill><Btn kind="outline" size="sm" icon={Undo2} disabled={live.length <= 1} onClick={() => setModal({ kind: 'round', dir: 'back' })}>回退到之前轮次</Btn><Btn kind="primary" size="sm" iconRight={ChevronRight} onClick={() => setModal({ kind: 'round', dir: 'next' })}>进入下一轮</Btn></>} />
+      <div className="p9-rounds is-open">
+        {rounds.map(r => (
+          <div key={r.no} className={cx('p9-round-card', 'is-' + r.state)}>
+            <span className="p9-round-top"><b>{r.no} · {r.label}</b>{r.final && <em className="p9-round-final">最后一轮</em>}<span className="p9-grow" />
+              {r.state !== 'cancelled' && <button type="button" className="p9-round-edit" aria-label={`修改 ${r.no}`} onClick={() => setModal({ kind: 'roundEdit', roundNo: r.roundNo })}><PenLine size={10} /></button>}
+              <i>{r.state === 'done' ? '已结束' : r.state === 'now' ? '当前轮次' : '已撤销'}</i></span>
+            <small>{r.date ? r.date + ' 开始' : '—'}{r.due ? ` · 截止 ${r.due.slice(5)}` : ''}</small>
+            <small className="p9-round-note">{r.locked && <Lock size={9} />}{r.note}</small>
+          </div>
         ))}
+        <button type="button" className="p9-round-card is-add" onClick={() => setModal({ kind: 'round', dir: 'next' })}><Plus size={12} />进入下一轮</button>
       </div>
     </div>
   );
@@ -178,13 +184,28 @@ function usePopPos(index: number, width: number) {
 
 /** P9.2.3：点节点条当前阶段弹出，贴在节点条下方、无遮罩。 */
 export function AdvanceModal() {
-  const { node, setModal, advanceNode } = useP9();
+  const { node, setModal, advanceNode, curRound, online } = useP9();
+  const [from] = useState(node);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  const close = () => { if (!pending) setModal(null); };
+  const confirm = async () => {
+    setPending(true);
+    setError('');
+    try {
+      if (await advanceNode(from, note)) setModal(null);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '节点保存失败，请重试');
+    } finally {
+      setPending(false);
+    }
+  };
   const next = Math.min(9, node + 1);
   return (
-    <div className="p9-pop-layer" onClick={() => setModal(null)}>
+    <div className="p9-pop-layer" onClick={close}>
       <div className="p9-modal is-pop" style={{ width: 520, ...usePopPos(node, 520) }} onClick={e => e.stopPropagation()} role="dialog" aria-label="推进到下一节点">
-        <header className="p9-modal-head"><ChevronsRight size={15} className="ic-blue" /><h3>推进到下一节点</h3><span className="p9-grow" /><button type="button" className="p9-modal-x" onClick={() => setModal(null)} aria-label="关闭">×</button></header>
+        <header className="p9-modal-head"><ChevronsRight size={15} className="ic-blue" /><h3>推进到下一节点</h3><span className="p9-grow" /><button type="button" className="p9-modal-x" onClick={close} aria-label="关闭">×</button></header>
         <div className="p9-modal-body is-gap12">
           <div className="p9-flow">
             <div className="p9-flow-card is-now"><b>{D.NODE_NO[node]} {D.NODES[node]}</b><small>进行中 · 10-20 14:20 起</small></div>
@@ -192,16 +213,17 @@ export function AdvanceModal() {
             <div className="p9-flow-card"><b>{D.NODE_NO[next]} {D.NODES[next]}</b><small>待开始 · 推进后转为进行中</small></div>
           </div>
           <div className="p9-precheck">
-            <div className="p9-precheck-head"><Sparkles size={12} /><b>AI 前置检查</b><span className="p9-grow" /><Pill tone="green">3 / 3 通过</Pill></div>
-            {D.ADVANCE_CHECKS.map(c => <div key={c} className="p9-precheck-item"><Check size={10} />{c}</div>)}
+            <div className="p9-precheck-head"><Sparkles size={12} /><b>AI 前置检查</b><span className="p9-grow" />{!online && <Pill tone="green">3 / 3 通过</Pill>}</div>
+            {online ? <div className="p9-precheck-item">确认时核验当前节点的推进条件</div> : D.ADVANCE_CHECKS.map(c => <div key={c} className="p9-precheck-item"><Check size={10} />{c}</div>)}
           </div>
           <div className="p9-mf">
             <span className="p9-mf-label">推进说明<small>（选填）会写进节点日志</small></span>
-            <span className="p9-textarea"><textarea value={note} onChange={e => setNote(e.target.value)} placeholder="例如：拆标分解表已通过 BSD 审核，责任人已确认；开工会安排 10-22 14:00" /><Mic size={13} /></span>
+            <span className="p9-textarea"><textarea maxLength={2000} value={note} onChange={e => setNote(e.target.value)} placeholder="例如：拆标分解表已通过 BSD 审核，责任人已确认；开工会安排 10-22 14:00" /><Mic size={13} /></span>
           </div>
-          <p className="p9-modal-tip">推进后 {D.NODE_NO[node]} {D.NODES[node]} 转为「已完成 · 只读」；{D.NODE_NO[next]} {D.NODES[next]} 转为「进行中」，其待办 / 会议 / 澄清自动继承当前轮次 R2</p>
+          <p className="p9-modal-tip">推进后 {D.NODE_NO[node]} {D.NODES[node]} 转为「已完成 · 只读」；{D.NODE_NO[next]} {D.NODES[next]} 转为「进行中」，其待办 / 会议 / 澄清自动继承当前轮次 {curRound.no}</p>
+          {error && <p className="p9-modal-tip" role="alert">{error}</p>}
         </div>
-        <footer className="p9-modal-foot"><span className="p9-grow" /><Btn kind="outline" size="lg" onClick={() => setModal(null)}>取消</Btn><Btn kind="primary" size="lg" icon={Check} onClick={() => { advanceNode(note); setModal(null); }}>确认推进</Btn></footer>
+        <footer className="p9-modal-foot"><span className="p9-grow" /><Btn kind="outline" size="lg" onClick={close}>取消</Btn><Btn kind="primary" size="lg" icon={Check} disabled={pending || node !== from || node >= 9} onClick={confirm}>确认推进</Btn></footer>
       </div>
     </div>
   );
@@ -210,12 +232,27 @@ export function AdvanceModal() {
 /** 阶段回退确认：点节点条上已完成的节点触发，贴在节点条下方、无遮罩（与推进弹窗同一套样式）。 */
 export function RollbackModal({ to }: { to: number }) {
   const { node, setModal, rollbackNode } = useP9();
+  const [from] = useState(node);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
   const [reason, setReason] = useState('');
+  const close = () => { if (!pending) setModal(null); };
+  const confirm = async () => {
+    setPending(true);
+    setError('');
+    try {
+      if (await rollbackNode(from, to, reason)) setModal(null);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '节点保存失败，请重试');
+    } finally {
+      setPending(false);
+    }
+  };
   const lost = D.NODES.slice(to + 1, node + 1);
   return (
-    <div className="p9-pop-layer" onClick={() => setModal(null)}>
+    <div className="p9-pop-layer" onClick={close}>
       <div className="p9-modal is-pop" style={{ width: 520, ...usePopPos(to, 520) }} onClick={e => e.stopPropagation()} role="dialog" aria-label="回退到此节点">
-        <header className="p9-modal-head"><Undo2 size={15} className="ic-orange" /><h3>回退到「{D.NODE_NO[to]} {D.NODES[to]}」</h3><span className="p9-grow" /><button type="button" className="p9-modal-x" onClick={() => setModal(null)} aria-label="关闭">×</button></header>
+        <header className="p9-modal-head"><Undo2 size={15} className="ic-orange" /><h3>回退到「{D.NODE_NO[to]} {D.NODES[to]}」</h3><span className="p9-grow" /><button type="button" className="p9-modal-x" onClick={close} aria-label="关闭">×</button></header>
         <div className="p9-modal-body is-gap12">
           <div className="p9-flow">
             <div className="p9-flow-card is-now"><b>{D.NODE_NO[node]} {D.NODES[node]}</b><small>当前节点 · 进行中</small></div>
@@ -226,42 +263,155 @@ export function RollbackModal({ to }: { to: number }) {
             <div className="p9-precheck-head"><TriangleAlert size={12} /><b>回退影响</b></div>
             <div className="p9-precheck-item">「{lost.join('、')}」将转为待开始，节点完成时间清空</div>
             <div className="p9-precheck-item">这些节点下已建的待办 / 会议 / 澄清保留，不会删除</div>
-            <div className="p9-precheck-item">回退会写入节点日志，并通知 SPP 团队</div>
+            <div className="p9-precheck-item">回退会写入节点日志</div>
           </div>
           <div className="p9-mf">
             <span className="p9-mf-label is-strong">回退原因<i className="p9-req">*</i></span>
-            <span className="p9-textarea"><textarea value={reason} onChange={e => setReason(e.target.value)} placeholder="例如：BSD 审核退回，拆标分解表需按新版招标文件重新拆解" /><Mic size={13} /></span>
+            <span className="p9-textarea"><textarea maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} placeholder="例如：BSD 审核退回，拆标分解表需按新版招标文件重新拆解" /><Mic size={13} /></span>
           </div>
+          {error && <p className="p9-modal-tip" role="alert">{error}</p>}
         </div>
-        <footer className="p9-modal-foot"><span className="p9-grow" /><Btn kind="outline" size="lg" onClick={() => setModal(null)}>取消</Btn><Btn kind="danger" size="lg" icon={Undo2} disabled={!reason.trim()} onClick={() => { rollbackNode(to, reason); setModal(null); }}>确认回退</Btn></footer>
+        <footer className="p9-modal-foot"><span className="p9-grow" /><Btn kind="outline" size="lg" onClick={close}>取消</Btn><Btn kind="danger" size="lg" icon={Undo2} disabled={pending || node !== from || to >= node || !reason.trim()} onClick={confirm}>确认回退</Btn></footer>
       </div>
     </div>
   );
 }
 
-/** 轮次推进 / 回退确认（居中弹窗）。 */
+/** 当前项目的交付物看板（进入下一轮时选择要重新提交的交付物、回退时统计影响）。 */
+function useDeliveryTasks() {
+  const { api, bid } = useP9();
+  const [tasks, setTasks] = useState<(DeliveryTask & { roundNo?: number; stageName: string })[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api('/bids/' + encodeURIComponent(bid.id) + '/delivery')
+      .then((b: DeliveryBoard) => { if (alive) setTasks(b.stages.flatMap(st => st.tasks.map(t => ({ ...t, stageName: st.name })))); })
+      .catch(() => { if (alive) setTasks([]); });
+    return () => { alive = false; };
+  }, [api, bid.id]);
+  return tasks;
+}
+const RESUBMIT = /报价|价格|商务|偏差/;
+
+/** 进入下一轮 / 回退到之前轮次（居中弹窗）。 */
 export function RoundModal({ dir }: { dir: 'next' | 'back' }) {
-  const { rounds, setModal, advanceRound, rollbackRound } = useP9();
+  return dir === 'next' ? <NextRoundModal /> : <RollbackRoundModal />;
+}
+
+function NextRoundModal() {
+  const { rounds, curRound, node, setModal, advanceRound } = useP9();
+  const nextNo = Math.max(...rounds.map(r => r.roundNo)) + 1;
+  const [name, setName] = useState(D.defaultRoundName(nextNo));
+  const [dueAt, setDueAt] = useState('');
   const [reason, setReason] = useState('');
-  const i = rounds.findIndex(r => r.state === 'now');
-  const cur = rounds[i], target = rounds[dir === 'next' ? i + 1 : i - 1];
-  if (!cur || !target) return null;
-  const back = dir === 'back';
+  const [final, setFinal] = useState(false);
+  const [lock, setLock] = useState(false);
+  const tasks = useDeliveryTasks();
+  const curTasks = (tasks || []).filter(t => (t.roundNo || 1) === curRound.roundNo);
+  const [carry, setCarry] = useState<Set<string> | null>(null);
+  const picked = carry ?? new Set(curTasks.filter(t => RESUBMIT.test(t.category + t.output + t.title)).map(t => t.id));
+  const toggle = (id: string) => setCarry(() => { const s = new Set(picked); s.has(id) ? s.delete(id) : s.add(id); return s; });
+  const minNode = final ? D.FINAL_ROUND_MIN_NODE : D.ROUND_MIN_NODE;
+  const early = node < minNode;
+  const [busy, setBusy] = useState(false);
   return (
-    <Modal icon={back ? Undo2 : ChevronsRight} title={back ? '回退到上一轮' : '推进到下一轮'} width={460} onClose={() => setModal(null)} footer={<>
+    <Modal icon={ChevronsRight} title={`进入下一轮 · R${nextNo}`} width={560} onClose={() => setModal(null)} footer={<>
       <span className="p9-grow" />
       <Btn kind="outline" size="lg" onClick={() => setModal(null)}>取消</Btn>
-      <Btn kind={back ? 'danger' : 'primary'} size="lg" icon={back ? Undo2 : Check} disabled={back && !reason.trim()} onClick={() => { back ? rollbackRound(reason) : advanceRound(); setModal(null); }}>{back ? '确认回退' : '确认推进'}</Btn>
+      <Btn kind="primary" size="lg" icon={Check} disabled={busy || !name.trim()} onClick={async () => { setBusy(true); await advanceRound({ name, dueAt, reason, final, lockPrevious: lock, carryDeliveryTaskIds: [...picked] }); setModal(null); }}>{early ? '仍然进入下一轮' : '确认进入'}</Btn>
     </>}>
       <div className="p9-flow">
-        <div className="p9-flow-card is-now"><b>{cur.no} · {cur.label}</b><small>当前轮次</small></div>
+        <div className="p9-flow-card is-now"><b>{curRound.no} · {curRound.label}</b><small>当前轮次 · 推进后结束</small></div>
         <ArrowRight size={16} className="ic-gray" />
-        <div className={cx('p9-flow-card', back && 'is-back')}><b>{target.no} · {target.label}</b><small>{back ? '回退后恢复为当前轮次、可编辑' : '推进后成为当前轮次'}</small></div>
+        <div className="p9-flow-card"><b>R{nextNo} · {name || '…'}</b><small>推进后成为当前轮次，新建记录自动挂此轮</small></div>
       </div>
-      <p className="p9-modal-tip">{back
-        ? `${cur.no} 下新建的会议 / 待办 / 澄清保留在 ${cur.no}（快照不回写）；${target.no} 解除只读。回退写入操作日志。`
-        : `${cur.no} 下所有对象转为「已结束 · 只读」；新建记录自动挂 ${target.no}。`}</p>
-      {back && <div className="p9-mf"><span className="p9-mf-label is-strong">回退原因<i className="p9-req">*</i></span><span className="p9-textarea"><textarea value={reason} onChange={e => setReason(e.target.value)} placeholder="例如：客户撤回短名单通知，回到次轮补充澄清" /></span></div>}
+      {early && <div className="p9-round-alert"><TriangleAlert size={12} /><span>当前节点是「{D.NODE_NO[node]} {D.NODES[node]}」。{final ? '进入最后一轮' : '进入下一轮'}一般至少要到「{D.NODE_NO[minNode]} {D.NODES[minNode]}」。请确认是否继续；节点需要你在节点条上手动推进。</span></div>}
+      <div className="p9-mf"><span className="p9-mf-label is-strong">轮次名称<i className="p9-req">*</i></span>
+        <span className="p9-round-names">{[D.defaultRoundName(nextNo), ...D.ROUND_NAME_CHOICES].map(n => <button type="button" key={n} className={cx(name === n && 'is-on')} onClick={() => setName(n)}>{n}</button>)}</span>
+        <span className="p9-field-box"><input className="p9-round-input" value={name} maxLength={20} onChange={e => setName(e.target.value)} placeholder="也可以自己输入，如：第二次澄清后报价" /></span>
+      </div>
+      <div className="p9-round-row">
+        <label className="p9-mf"><span className="p9-mf-label">本轮截止日<small>选填</small></span><span className="p9-field-box"><input className="p9-round-input" type="date" value={dueAt} onChange={e => setDueAt(e.target.value)} /></span></label>
+        <label className="p9-round-check"><Checkbox checked={final} onChange={() => setFinal(!final)} label="这是最后一轮" />这是最后一轮</label>
+      </div>
+      <div className="p9-mf"><span className="p9-mf-label">进入原因 / 客户要求<small>选填，写入操作日志</small></span><span className="p9-textarea"><textarea value={reason} onChange={e => setReason(e.target.value)} placeholder="例如：客户发来第二轮报价邀请，要求 11-20 前重新提交报价与商务偏差" /></span></div>
+      <div className="p9-mf"><span className="p9-mf-label is-strong">本轮需要重新提交的交付物<small>勾选的在 R{nextNo} 各复制一份（状态清零、待重新上传），不勾的不复制</small></span>
+        <div className="p9-round-carry">
+          {tasks === null ? <div className="p9-empty-row">正在读取交付物…</div> : !curTasks.length ? <div className="p9-empty-row">{curRound.no} 还没有交付物</div> : curTasks.map(t => (
+            <label key={t.id} className="p9-round-carry-row"><Checkbox checked={picked.has(t.id)} onChange={() => toggle(t.id)} label={t.output || t.title} /><b>{t.output || t.title}</b><small>{t.side} 侧 · {t.stageName} · {t.owner || '未派'}</small></label>
+          ))}
+        </div>
+      </div>
+      <label className="p9-round-check is-block"><Checkbox checked={lock} onChange={() => setLock(!lock)} label="锁定上一轮" /><span><b>锁定 {curRound.no} 的任务和待办</b><small>锁定后 {curRound.no} 的任务、待办只能查看，不能再办理或修改；不锁定则可以继续办理（例如上一轮的澄清拖到本轮才答复）。之后也可以在轮次卡片上修改。</small></span></label>
+    </Modal>
+  );
+}
+
+function RollbackRoundModal() {
+  const { rounds, todos, setModal, rollbackRound } = useP9();
+  const options = rounds.filter(r => r.state === 'done');
+  const [to, setTo] = useState(options[options.length - 1]?.roundNo || 0);
+  const [reason, setReason] = useState('');
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  const tasks = useDeliveryTasks();
+  const target = rounds.find(r => r.roundNo === to);
+  if (!target) return null;
+  const after = (n?: number) => (n || 1) > to;
+  const doneish = ['已完成', '已归档', '已取消'];
+  const cancelTodos = todos.filter(t => after(t.roundNo) && !doneish.includes(t.status));
+  const later = (tasks || []).filter(t => after(t.roundNo));
+  const cancelTasks = later.filter(t => !['已完成', '已归档'].includes(t.state));
+  const keptFiles = later.filter(t => t.filename).length;
+  const dropped = rounds.filter(r => r.roundNo > to && r.state !== 'cancelled');
+  const ok = !!reason.trim() && typed.trim().toUpperCase() === target.no && !busy;
+  return (
+    <Modal icon={Undo2} title="回退到之前轮次" width={540} onClose={() => setModal(null)} footer={<>
+      <span className="p9-grow" />
+      <Btn kind="outline" size="lg" onClick={() => setModal(null)}>取消</Btn>
+      <Btn kind="danger" size="lg" icon={Undo2} disabled={!ok} onClick={async () => { setBusy(true); await rollbackRound(to, reason); setModal(null); }}>确认回退到 {target.no}</Btn>
+    </>}>
+      <div className="p9-mf"><span className="p9-mf-label is-strong">回退到</span>
+        <span className="p9-round-names">{options.map(r => <button type="button" key={r.no} className={cx(to === r.roundNo && 'is-on')} onClick={() => { setTo(r.roundNo); setTyped(''); }}>{r.no} · {r.label}</button>)}</span>
+      </div>
+      <div className="p9-round-alert is-danger"><TriangleAlert size={12} /><div>
+        <b>回退后以下内容会被取消，不能自动恢复：</b>
+        <ul>
+          <li>撤销轮次：{dropped.map(r => `${r.no} · ${r.label}`).join('、')}（保留记录，标记为已撤销）</li>
+          <li>取消待办：{cancelTodos.length} 项未完成的待办</li>
+          <li>取消任务：{tasks === null ? '统计中…' : `${cancelTasks.length} 项未完成的交付任务`}</li>
+        </ul>
+        <b>会保留：</b>已上传的交付物文件{tasks === null ? '' : `（${keptFiles} 份）`}、标书及招标文件、报价版本、澄清和会议记录。{target.no} 恢复为当前轮次{target.locked ? '并解除锁定' : ''}。
+      </div></div>
+      <div className="p9-mf"><span className="p9-mf-label is-strong">回退原因<i className="p9-req">*</i></span><span className="p9-textarea"><textarea value={reason} onChange={e => setReason(e.target.value)} placeholder="例如：客户撤回 BAFO 邀请，回到第二轮补充澄清" /></span></div>
+      <div className="p9-mf"><span className="p9-mf-label is-strong">请输入 {target.no} 确认回退<i className="p9-req">*</i></span><span className="p9-field-box"><input className="p9-round-input" value={typed} onChange={e => setTyped(e.target.value)} placeholder={target.no} /></span></div>
+    </Modal>
+  );
+}
+
+/** 修改轮次：名称、截止日、是否最后一轮、是否锁定（只对已结束轮次）。 */
+export function RoundEditModal({ roundNo }: { roundNo: number }) {
+  const { rounds, setModal, updateRound } = useP9();
+  const r = rounds.find(x => x.roundNo === roundNo);
+  const [name, setName] = useState(r?.label || '');
+  const [dueAt, setDueAt] = useState(r?.due || '');
+  const [final, setFinal] = useState(!!r?.final);
+  const [locked, setLocked] = useState(!!r?.locked);
+  if (!r) return null;
+  return (
+    <Modal icon={PenLine} title={`修改轮次 · ${r.no}`} width={440} onClose={() => setModal(null)} footer={<>
+      <span className="p9-grow" />
+      <Btn kind="outline" size="lg" onClick={() => setModal(null)}>取消</Btn>
+      <Btn kind="primary" size="lg" icon={Check} disabled={!name.trim()} onClick={() => { void updateRound(roundNo, { name: name.trim(), dueAt, final, ...(r.state === 'done' ? { locked } : {}) }); setModal(null); }}>保存</Btn>
+    </>}>
+      <div className="p9-mf"><span className="p9-mf-label is-strong">轮次名称<i className="p9-req">*</i></span>
+        <span className="p9-round-names">{[D.defaultRoundName(roundNo), ...D.ROUND_NAME_CHOICES].map(n => <button type="button" key={n} className={cx(name === n && 'is-on')} onClick={() => setName(n)}>{n}</button>)}</span>
+        <span className="p9-field-box"><input className="p9-round-input" value={name} maxLength={20} onChange={e => setName(e.target.value)} /></span>
+      </div>
+      <div className="p9-round-row">
+        <label className="p9-mf"><span className="p9-mf-label">本轮截止日</span><span className="p9-field-box"><input className="p9-round-input" type="date" value={dueAt} onChange={e => setDueAt(e.target.value)} /></span></label>
+        <label className="p9-round-check"><Checkbox checked={final} onChange={() => setFinal(!final)} label="最后一轮" />这是最后一轮</label>
+      </div>
+      {r.state === 'done' && <label className="p9-round-check is-block"><Checkbox checked={locked} onChange={() => setLocked(!locked)} label="锁定本轮" /><span><b>锁定 {r.no} 的任务和待办</b><small>锁定后只能查看，不能再办理或修改。</small></span></label>}
     </Modal>
   );
 }

@@ -6,7 +6,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { CircleCheck, Download, FileArchive, FileUp, FolderInput, FolderOpen, Globe, HardDrive, Info, Loader, Send, Upload } from 'lucide-react';
 import type { ExcludedClause, TenderJob, TenderParseResult, TenderProgress } from '../../../../../packages/contracts/tender';
 import { Coverage, ExcludedCard, FieldsCard, FilesCard, JudgeNote, ReviewSummary, Kpi, OverridesCard, fmtSize, type ReviewFn } from '../../tender/TenderResult';
-import { TenderBreakdown, type WorkItem } from '../../tender/TenderBreakdown';
+import { TenderBreakdown, type AddRequirementFn, type WorkItem } from '../../tender/TenderBreakdown';
 import { exportBreakdownXlsx } from '../../tender/export-xlsx';
 import { openTenderFile } from '../../tender/open-file';
 import { mapPlan } from '../live';
@@ -17,7 +17,7 @@ type Sample = { id: string; name: string; kind: 'single' | 'package'; files: num
 type Bundle = { doc: { filename: string; version: string; size: string } | null; result: TenderParseResult | null; items: WorkItem[]; job?: TenderJob | null; canReview?: boolean; canBsd?: boolean; bsd?: Bsd | null };
 type Bsd = { status: 'pending' | 'approved' | 'rejected'; version: string; submittedBy: string; submittedAt: string; reviewedBy?: string; reviewedAt?: string; notes?: string; dispatched?: number };
 const at = (s?: string) => (s ? s.slice(5, 16).replace('T', ' ') : '');
-const STEPS: [TenderProgress['stage'], string, string][] = [['extract', '文件抽取', '读取正文 / 规范 / 修订 / 澄清 / 报价表 / 图纸'], ['judge', '条款判断', '配置了模型时逐批判断，否则按规则打标'], ['summary', '归纳工作项', '模型按工作项归纳，写回投标']];
+const STEPS: [TenderProgress['stage'], string, string][] = [['extract', '文件抽取', '读取正文 / 规范 / 修订 / 澄清 / 报价表 / 图纸'], ['judge', '条款判断', '配置了模型时逐批判断，否则按规则打标'], ['summary', '归纳交付物', '模型把需求归到交付物下，写回投标']];
 const POLL_MS = 1500;
 type Sub = 'breakdown' | 'overview' | 'excluded';
 const token = () => localStorage.getItem('sb-token') || '';
@@ -134,8 +134,16 @@ export function LiveDocs({ delivery }: {delivery: DeliveryEditor}) {
       setData(b);
       if (sub === 'excluded') setExcluded(await api(base + '/tender/excluded'));
       void api(base + '/plan').then((p: { items?: Record<string, unknown>[] }) => { if (p?.items?.length) setPlan(mapPlan(p.items, today)); }).catch(() => undefined);
-      notify(!body.isRequirement || (body.party && body.party !== 'bidder') ? '已移到「已排除」，需要时可以捞回' : '已保存复核结果');
+      notify(body.validity === 'na' || !body.isRequirement || (body.party && body.party !== 'bidder') ? '已标为不适用，移到「已排除」，需要时可以捞回' : '已保存');
     } catch (e) { notify('保存失败：' + (e as Error).message); }
+  };
+  /** 人工新增需求（出处必填）：后端 012 提供 POST /bids/:id/tender/requirements */
+  const addRequirement: AddRequirementFn = async (body) => {
+    try {
+      const b: Bundle = await api(`${base}/tender/requirements`, { method: 'POST', body });
+      setData(b);
+      notify('已新增需求，有效性待 BSPD 确认');
+    } catch (e) { notify('新增失败：' + (e as Error).message); throw e; }
   };
   async function parseSample(s: Sample) {
     try { setJob(await api(base + '/tender/parse', { method: 'POST', body: { sample: s.id } })); }
@@ -215,15 +223,15 @@ export function LiveDocs({ delivery }: {delivery: DeliveryEditor}) {
         </div>
       )}
       <div className="tb-tabbody">
-        {sub === 'breakdown' && <TenderBreakdown result={r} items={workItems} onReview={onReview} excludedCount={excludedCount} onAddWord={data.canBsd ? addWord : undefined} />}
+        {sub === 'breakdown' && <TenderBreakdown result={r} items={workItems} onReview={onReview} onAddRequirement={onReview && bsd?.status !== 'pending' ? addRequirement : undefined} excludedCount={excludedCount} onAddWord={data.canBsd ? addWord : undefined} />}
         {sub === 'overview' && (
           <div className="tb-overview">
             <section className="p9-card">
               <header className="p9-card-head"><div className="p9-card-head-left"><FileUp size={14} className="ic-blue" /><h3>解析总结</h3><span className="p9-card-hint">规则 v{r.ruleVersion} · 用时 {(r.durationMs / 1000).toFixed(1)} 秒</span></div></header>
               <div className="tp-kpis p9-docs-kpis">
                 <Kpi label="文件 / 页" value={`${s.files} / ${s.pages}`} />
-                <Kpi label="我方要求" value={s.items} tone="blue" />
-                <Kpi label="工作项" value={data.items.length} tone="blue" />
+                <Kpi label="客户需求" value={s.items} tone="blue" />
+                <Kpi label="交付物" value={data.items.length} tone="blue" />
                 <Kpi label="强制 / 否决" value={s.mandatory} />
                 <Kpi label="高风险" value={s.risks.high} tone={s.risks.high ? 'red' : undefined} />
                 <Kpi label="修订 / 澄清引用" value={r.overrides.length} />

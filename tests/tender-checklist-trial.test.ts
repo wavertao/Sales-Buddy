@@ -104,7 +104,7 @@ test('试跑选已审核版本，晚于审核的新版改判不改历史答案�
     writeFileSync(join(folder, '标书.txt'), runId);
     put('tender_runs', runId, {
       id: runId, source: 'upload', files: [{ id: history.fileId, name: '标书.txt', ext: 'txt' }],
-      items: runId === bid.runId ? [{ ...history, reviewItem: item.id, strength: 'prohibited', risks: [] }] : [],
+      items: runId === bid.runId ? [{ ...history, reviewItem: 'ri-other', alsoInvolved: [item.id], strength: 'prohibited', risks: [] }] : [],
     });
   }
   put('tender_feedback', `${bid.bidId}:old`, {
@@ -136,24 +136,35 @@ test('试跑选已审核版本，晚于审核的新版改判不改历史答案�
   assert.equal(marked.passed, true);
 });
 
-test('试跑发现同一需求仍归主条目时，没有额外的关联确认项', async () => {
-  const primary = { ...item, id: 'ri-trial-primary', name: '质保主条目', dedupe: { role: 'primary' as const } };
-  const related = { ...item, dedupe: { role: 'related' as const, primaryItemId: primary.id } };
-  const current = { ...getRules(), items: [primary, related] };
-  const source = clause('related', '4.1 质保是五年');
-  const pools = [{ bid, clauses: [{ source, gold: 'none' as const, marked: false }] }];
-  const run = (isRelated: boolean) => compareItemTrial(related, current, pools, progress, async (_candidates, _config, _progress, _risk, items) => {
-    assert.deepEqual(items?.map(({ id }) => id), [related.id, primary.id]);
+test('单项试跑只送当前审查项，并比较新判定的跨项命中', async () => {
+  const other = { ...item, id: 'ri-other', name: '质保范围' };
+  const current = { ...getRules(), items: [other, item] };
+  const pools = [{ bid, clauses: [
+    { source: clause('covered', '4.1 五年服务承诺'), gold: 'normal' as const, marked: false },
+    { source: clause('covered-at-verdict', '4.6 质保覆盖备件'), gold: 'normal' as const, marked: false },
+    { source: clause('cross-reference-only', '4.2 质保是五年'), gold: 'none' as const, marked: false },
+    { source: clause('missing', '4.3 质保包含上门服务'), gold: 'normal' as const, marked: false },
+    { source: clause('direct', '4.5 质保十年'), gold: 'none' as const, marked: false },
+    { source: clause('owner', '4.4 质保验收方是业主'), gold: 'normal' as const, marked: false },
+  ] }];
+  const report = await compareItemTrial(item, current, pools, progress, async (candidates, _config, _progress, _risk, items) => {
+    assert.deepEqual(items, [item]);
+    assert.deepEqual(candidates.map(({ key }) => key), ['covered', 'covered-at-verdict', 'cross-reference-only', 'missing', 'direct', 'owner']);
     return {
       source: 'model', model: 'fake', batches: 1, failedBatches: 0, cached: 0,
-      verdicts: new Map([[source.clauseKey, {
-        isRequirement: true, party: 'bidder', category: related.moduleId, risks: [],
-        quote: source.text, summary: '', reason: '', confidence: 1, reviewItem: isRelated ? primary.id : related.id,
-        requirements: [{ text: source.text, reviewItem: isRelated ? primary.id : related.id,
-          alsoInvolved: isRelated ? [related.id] : [] }],
-      }]]),
+      verdicts: new Map(candidates.map(({ key, text }) => [key, {
+        isRequirement: true, party: key === 'owner' ? 'owner' : 'bidder', category: item.moduleId, risks: [],
+        quote: text, summary: '', reason: '', confidence: 1, reviewItem: other.id,
+        alsoInvolved: key === 'covered-at-verdict' ? [item.id] : undefined,
+        requirements: key === 'covered-at-verdict' ? undefined : [
+          { text, reviewItem: key === 'direct' ? item.id : other.id, alsoInvolved: key === 'missing' ? [] : [item.id] },
+        ],
+      }])),
     };
   });
-  assert.equal((await run(true)).bids[0].counts.extra, 0);
-  assert.equal((await run(false)).bids[0].counts.extra, 1);
+  const comparison = report.bids[0];
+  assert.deepEqual(comparison.counts, { same: 3, extra: 1, missing: 2, wrong: 0 });
+  assert.deepEqual(Object.fromEntries(comparison.rows.map(({ clauseKey, kind }) => [clauseKey, kind])), {
+    covered: 'same', 'covered-at-verdict': 'same', 'cross-reference-only': 'same', missing: 'missing', direct: 'extra', owner: 'missing',
+  });
 });

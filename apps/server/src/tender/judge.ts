@@ -24,7 +24,7 @@ export type Verdict = {
   summary: string; quote: string; reason: string; confidence: number;
   /** 归到哪个审查项，和要求 AI 抽出的数值（程序拿去比阈值） */
   requirements?: { text: string; category?: TenderCategory | null; reviewItem?: string | null; alsoInvolved?: string[] }[];
-  redLines?: string[]; reviewItem?: string; values?: { field: string; value: number | null; unit?: string | null }[];
+  alsoInvolved?: string[]; redLines?: string[]; reviewItem?: string; values?: { field: string; value: number | null; unit?: string | null }[];
 };
 export type JudgeOutcome = {
   verdicts: Map<string, Verdict>; source: JudgeSource; model: string | null;
@@ -34,7 +34,7 @@ export type JudgeRunner = (cands: Candidate[], cfg: JudgeConfig, onProgress: (p:
 export type ModelCall = (system: string, user: string) => Promise<string>;
 export type Party = 'bidder' | 'owner' | 'other';
 /** 下面固定指令改动时加一，旧缓存随之失效 */
-const PROMPT_VERSION = 7;
+const PROMPT_VERSION = 9;
 
 /** 连续这么多批调用失败就停（密钥错、服务挂了），不再把整包发一遍 */
 const MAX_CONSECUTIVE_FAILURES = 3;
@@ -43,11 +43,19 @@ const compact = (s: string) => s.replace(/\s+/g, '').toLowerCase();
 
 export const clauseKey = (text: string) => createHash('sha256').update(compact(text)).digest('hex').slice(0, 16);
 
+const relatedItemsSchema = z.array(z.string().max(60)).max(20).optional().catch(undefined);
+const requirementsSchema = z.array(z.object({
+  text: z.string().trim().min(1).max(3000), category: z.string().max(60).nullish(), reviewItem: z.string().max(60).nullish(),
+  alsoInvolved: relatedItemsSchema,
+})).max(16).optional().catch(undefined);
+
 const matchSchema = z.object({
   key: z.string(),
   category: z.string().min(1).max(60),
   reviewItem: z.string().max(60).nullish(),
   summary: z.string().max(200).default(''),
+  requirements: requirementsSchema,
+  alsoInvolved: relatedItemsSchema,
 });
 
 const verdictSchema = z.object({
@@ -62,10 +70,8 @@ const verdictSchema = z.object({
   reason: z.string().max(300).default(''),
   confidence: z.number().min(0).max(1),
   reviewItem: z.string().max(60).nullish().catch(null),
-  requirements: z.array(z.object({
-    text: z.string().trim().min(1).max(3000), category: z.string().max(60).nullish(), reviewItem: z.string().max(60).nullish(),
-    alsoInvolved: z.array(z.string().max(60)).max(20).optional(),
-  })).max(16).optional().catch(undefined),
+  requirements: requirementsSchema,
+  alsoInvolved: relatedItemsSchema,
   redLines: z.array(z.string().min(1).max(60)).max(50).default([]),
   values: z.array(z.object({ field: z.string().max(60), value: z.number().nullable().catch(null), unit: z.string().max(10).nullish() })).max(10).default([]).catch([]),
 }).refine((v) => !v.isRequirement || !!v.category, '要求必须有类别');
@@ -96,18 +102,15 @@ export function itemsSection(batch: Candidate[], items: ReviewItem[]) {
   const hit = new Set(batch.flatMap((c) => c.hint.items || []));
   const LV = { veto: '否决', high: '高风险', medium: '中风险', low: '低风险' } as const;
   const included = items.filter((i) => i.enabled && (hit.has(i.id) || cats.has(i.moduleId) || !cats.size));
-  const primaryIds = new Set(included.map((item) => item.dedupe?.primaryItemId));
-  const rel = items.filter((item) => included.includes(item) || (item.enabled && primaryIds.has(item.id)));
-  if (!rel.length) return '';
-  const lines = rel.map((i) => [
+  if (!included.length) return '';
+  const lines = included.map((i) => [
     `- [${i.id}] ${i.name}（${i.moduleId}）：${i.ask}`,
-    i.dedupe?.role === 'related' ? '  去重主条目：' + i.dedupe.primaryItemId : '',
     ...i.redLines.map((line) => '  红线 [' + line.id + '] ' + line.text + ' → ' + LV[line.level] + (line.compiled?.mode === 'check' ? '（程序比较）' : '')),
     ...i.redLines.flatMap((line) => line.compiled?.mode === 'check' ? ['  需要抽取的数值：' + line.compiled.field] : []),
   ].filter(Boolean).join('\n'));
   return `## 审查清单（本批相关）
 下述审查项括号中的编号是所属模块。要求属于下面某个审查项时，category 填其模块编号，reviewItem 填其编号，将命中的非程序比较红线编号填进 redLines；程序比较的红线由程序决定是否命中，只从原文抽出对应数值填进 values。不属于任何审查项时，reviewItem 填 null。
-同一条款命中多个审查项时，先拆为可独立验收的原文子需求，在 requirements 中各填原文片段 text、category 和 reviewItem。一个不可再拆的子需求命中同一去重组时只返回一次，reviewItem 填主条目编号，alsoInvolved 填确实命中的关联条目编号。不能把不同子需求都写成整条原文。
+同一条款命中多个审查项时，先拆为可独立验收的子需求，在 requirements 数组中逐条填写连续原文 text、category 和 reviewItem。每个子需求只返回一次，reviewItem 填最具体、最贴切的审查项编号。确实也适用于同一子需求的其他审查项编号填入该子需求的 alsoInvolved 数组。未拆分的单条要求也可在条款结论的 alsoInvolved 中填入其他确实适用的审查项。检索词重叠或命中其他子需求的审查项无需标注。
 ${lines.join('\n')}`;
 }
 
@@ -120,7 +123,7 @@ export function buildPrompt(batch: Candidate[], cfg: JudgeConfig, riskLabels: st
     itemsSection(batch, items),
     lockedInstructions(riskLabels, cfg.locked || DEFAULT_LOCKED),
     '普通条款：summary 不超过 40 个汉字，reason 不超过 35 个汉字，quote 只摘 4–80 字的最短连续依据，单条风险 advice 不超过 35 个汉字。可选数组为空时省略。',
-    batch.some((c) => c.matchOnly) ? 'matchOnly=true 的结构化表格行已有规则结论，仅返回 key、category、reviewItem、summary（40 字以内），无需强度、原文引用、理由、子需求、数值或红线。' : '',
+    batch.some((c) => c.matchOnly) ? 'matchOnly=true 的结构化表格行已有规则结论，返回 key、category、reviewItem、summary（40 字以内），按同一口径填写 requirements。无需强度、quote、理由、数值或红线。' : '',
     `## 当前模块\n以下是 category 可用的模块编号和名称。每条要求和每个 requirements 子需求都选择一个模块。适用审查项时，用该审查项所属模块。没有合适的审查项时，reviewItem 填 null，仍按要求内容选择模块。模块也不确定时，category 填 unassigned。前文示例中的类别只在这里列出时才可用。\n${modules.map(({ id, name }) => `- [${id}] ${name}`).join('\n')}`,
   ].filter(Boolean).join('\n\n');
   const user = JSON.stringify(batch.map((c) => ({ key: c.key, file: c.fileName, fileRole: c.fileRole, section: c.section, matchOnly: c.matchOnly || undefined, hint: c.hint, text: c.text })));
@@ -140,10 +143,10 @@ export function parseVerdicts(raw: string, batch: Candidate[]): { ok: Map<string
     const match = matchSchema.safeParse(r);
     const candidate = match.success ? byKey.get(match.data.key) : undefined;
     if (match.success && candidate?.matchOnly) {
-      const { category, reviewItem, summary } = match.data;
+      const { category, reviewItem, summary, requirements, alsoInvolved } = match.data;
       ok.set(candidate.key, {
         isRequirement: true, party: 'bidder', category, reviewItem: reviewItem || undefined,
-        risks: [], summary, quote: '', reason: '', confidence: 1,
+        risks: [], summary, requirements, alsoInvolved, quote: '', reason: '', confidence: 1,
       });
       continue;
     }

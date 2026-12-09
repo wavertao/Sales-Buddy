@@ -1,5 +1,4 @@
 import type { Response, Router } from 'express';
-import JSZip from 'jszip';
 import multer from 'multer';
 import { z } from 'zod';
 import { AppError, type User } from '../../../../packages/contracts/index.ts';
@@ -14,6 +13,7 @@ import { extractFile, extOf, readXlsxRows } from './extract.ts';
 import { defaultModelCall } from './judge.ts';
 import { getRules, getChecklistDraft, ruleSetSchema, saveChecklistDraft } from './rules.ts';
 import { getJob, startJob } from './service.ts';
+import { writeSingleSheetXlsx } from './write-xlsx.ts';
 
 type ModelCall = typeof defaultModelCall;
 const parseReply = (raw: string): unknown => JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim());
@@ -62,7 +62,6 @@ const importedItem = checklistItemFields.extend({
   terms: checklistItemFields.shape.terms.default([]),
   enabled: z.boolean().default(true),
   redLines: z.array(checklistItemFields.shape.redLines.element.omit({ id: true })).max(100).default([]),
-  primaryName: z.string().optional(),
 });
 type ImportedItem = z.infer<typeof importedItem>;
 type ImportChanges = {
@@ -78,7 +77,6 @@ export function reconcileChecklistImport<T extends ChecklistDraft>(current: T, i
   const draft = upgradeSubcategoryIds(structuredClone(current));
   const changes: ImportChanges = { added: [], updated: [], disabled: [], deleted: [], addedRoles: [] };
   const seen = new Set<string>();
-  const references = new Map<string, string>();
   const previousById = new Map(current.items.map((item) => [item.id, item]));
   for (const entry of incoming) {
     const key = checklistNameKey(entry.moduleName);
@@ -103,8 +101,7 @@ export function reconcileChecklistImport<T extends ChecklistDraft>(current: T, i
     const itemId = previous?.id ?? nextChecklistId('ri', draft.items);
     if (seen.has(itemId)) throw new AppError('INVALID_CHECKLIST', '导入清单中有同一模块内重名的审查项，请修改后重新上传。', 400);
     seen.add(itemId);
-    const { moduleName: _module, subcategoryName: _sub, redLines, primaryName, ...fields } = entry;
-    if (primaryName) references.set(itemId, primaryName);
+    const { moduleName: _module, subcategoryName: _sub, redLines, ...fields } = entry;
     const available = [...(previous?.redLines ?? [])];
     const reserved = [...available];
     const item: ReviewItem = {
@@ -139,22 +136,7 @@ export function reconcileChecklistImport<T extends ChecklistDraft>(current: T, i
       changes.disabled.push({ itemId: item.id, name: item.name, reason: '导入清单里没有，已停用' });
     }
   }
-  const names = new Map(draft.modules.map(({ id, name }) => [id, name]));
-  const primaryItems = new Map<string, ReviewItem>();
   for (const item of draft.items) {
-    if (item.dedupe?.role !== 'primary') continue;
-    const module = names.get(item.moduleId)!;
-    const number = /^\d{2}/.exec(module)?.[0];
-    primaryItems.set(checklistNameKey(module + ' ' + item.name), item);
-    if (number) primaryItems.set(checklistNameKey(number + ' ' + item.name), item);
-  }
-  for (const item of draft.items) {
-    const reference = references.get(item.id);
-    if (reference) {
-      const target = primaryItems.get(checklistNameKey(reference));
-      if (!target || target.id === item.id) throw new AppError('INVALID_CHECKLIST', '找不到去重主条目「' + reference + '」', 400);
-      item.dedupe = { role: 'related', primaryItemId: target.id };
-    }
     const previous = previousById.get(item.id);
     if (previous && seen.has(item.id) && JSON.stringify(Object.entries({ ...previous, applicability: previous.applicability ?? ['全部'] }).filter(([, value]) => value !== undefined).sort())
       !== JSON.stringify(Object.entries({ ...item, applicability: item.applicability ?? ['全部'] }).filter(([, value]) => value !== undefined).sort())) {
@@ -175,46 +157,21 @@ export function reconcileChecklistImport<T extends ChecklistDraft>(current: T, i
 }
 
 const columns = ['模块', '子类别', '审查项', '要审什么', '建议主责人', '支持人', '典型所需应答', '红线', '检索词', '启用'];
-const optionalColumns = ['适用项目类型', '去重归属'];
+const optionalColumns = ['适用项目类型'];
 const riskLabels = { veto: '否决', high: '高风险', medium: '中风险', low: '低风险' } as const;
 const riskByLabel = { 否决: 'veto', 高: 'high', 中: 'medium', 低: 'low', 高风险: 'high', 中风险: 'medium', 低风险: 'low' } as const;
 const formatRedLines = (lines: ReviewItem['redLines']) => lines.map((line) => line.text + '｜' + riskLabels[line.level]).join('\n');
-const escapeXml = (value: string) => value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
-  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r/g, '&#13;');
-const xmlNs = 'http://schemas.openxmlformats.org/';
-const spreadsheetNs = xmlNs + 'spreadsheetml/2006/main';
-const officeRels = xmlNs + 'officeDocument/2006/relationships';
-const packageRels = xmlNs + 'package/2006/relationships';
-
 export async function exportChecklist(rules: ChecklistDraft) {
   const rows = [[...columns, ...optionalColumns], ...rules.items.map((item) => {
     const module = rules.modules.find((entry) => entry.id === item.moduleId);
-    const primary = rules.items.find(({ id }) => id === item.dedupe?.primaryItemId);
-    const primaryModule = primary && rules.modules.find(({ id }) => id === primary.moduleId);
-    const dedupe = item.dedupe?.role === 'primary' ? '主条目（' + (item.dedupe.topic ?? '') + '）'
-      : primary && primaryModule ? '也涉及 → ' + primaryModule.name + ' ' + primary.name : '';
     return [
       module?.name ?? item.moduleId, module?.subcategories.find((sub) => sub.id === item.subcategoryId)?.name ?? '—',
       item.name, item.ask, item.owner ?? '—', item.supporters.join('、') || '—', item.typicalResponses.join('、') || '—',
       formatRedLines(item.redLines) || '—', item.terms.join('、') || '—', item.enabled ? '是' : '否',
-      (item.applicability ?? ['全部']).join('、'), dedupe,
+      (item.applicability ?? ['全部']).join('、'),
     ];
   })];
-  const zip = new JSZip();
-  zip.file('[Content_Types].xml',
-    '<Types xmlns="' + xmlNs + 'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
-    '<Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
-    '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
-  const relationships = (kind: string, target: string) =>
-    '<Relationships xmlns="' + packageRels + '"><Relationship Id="rId1" Type="' + officeRels + '/' + kind + '" Target="' + target + '"/></Relationships>';
-  zip.file('_rels/.rels', relationships('officeDocument', 'xl/workbook.xml'));
-  zip.file('xl/_rels/workbook.xml.rels', relationships('worksheet', 'worksheets/sheet1.xml'));
-  zip.file('xl/workbook.xml', '<workbook xmlns="' + spreadsheetNs + '" xmlns:r="' + officeRels + '"><sheets><sheet name="审查清单" sheetId="1" r:id="rId1"/></sheets></workbook>');
-  const sheetRows = rows.map((cells, index) => '<row r="' + (index + 1) + '">' + cells.map((value, columnIndex) =>
-    '<c r="' + String.fromCharCode(65 + columnIndex) + (index + 1) + '" t="inlineStr"><is><t xml:space="preserve">' +
-    escapeXml(value) + '</t></is></c>').join('') + '</row>').join('');
-  zip.file('xl/worksheets/sheet1.xml', '<worksheet xmlns="' + spreadsheetNs + '"><sheetData>' + sheetRows + '</sheetData></worksheet>');
-  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+  return writeSingleSheetXlsx('审查清单', rows);
 }
 
 function csvRows(bytes: Buffer) {
@@ -263,8 +220,10 @@ export async function readTemplate(name: string, bytes: Buffer, current: Checkli
   const items: ImportedItem[] = [];
   const roleTable = tables.find(([header]) => header?.[0] === '角色代码' && header[1] === '说明');
   const roles = (roleTable?.slice(1) ?? []).map(([code, label]) => checklistRoleEntrySchema.parse({ code, label: label ?? '' }));
-  for (const [header, ...rows] of matched) {
-    const indexes = new Map(header!.flatMap((label, index) => [[label.trim(), index] as const]));
+  for (const [header, ...data] of matched) {
+    const indexes = new Map(header!.map((label, index) => [label.trim(), index]));
+    const importedColumns = [...columns, ...optionalColumns].map((column) => indexes.get(column));
+    const rows = data.filter((row) => importedColumns.some((index) => index !== undefined && row[index]?.trim()));
     if (items.length + rows.length > 200) throw new AppError('INVALID_CHECKLIST', '每次最多导入 200 个审查项，请减少表格中的审查项后重新上传。', 400);
     for (const row of rows) {
       const value = (column: string) => row[indexes.get(column)!] ?? '';
@@ -285,10 +244,6 @@ export async function readTemplate(name: string, bytes: Buffer, current: Checkli
       try {
         if (enabled !== '是' && enabled !== '否') throw new Error('启用需要填写是或否');
         const applicability = optional('适用项目类型').replace(/^EPC[（(].*[）)]$/u, 'EPC');
-        const dedupeText = optional('去重归属');
-        const primary = /^主条目(?:[（(](.*)[）)])?$/u.exec(dedupeText);
-        const related = /^也涉及\s*→\s*(.+)$/u.exec(dedupeText);
-        if (dedupeText && !primary && !related) throw new Error('去重归属格式不正确');
         const response = optional('典型所需应答');
         items.push(importedItem.parse({
           moduleName, name, subcategoryName: optional('子类别') || undefined, ask: value('要审什么'),
@@ -296,8 +251,6 @@ export async function readTemplate(name: string, bytes: Buffer, current: Checkli
           typicalResponses: previous?.typicalResponses.join('、') === response ? previous.typicalResponses : response ? [response] : [],
           terms: list('检索词', previous?.terms),
           applicability: applicability ? applicability.split(/[、,，]/u).map((value) => value.trim()) : undefined,
-          dedupe: primary ? { role: 'primary', topic: primary[1] || undefined } : undefined,
-          primaryName: related?.[1],
           redLines: previous && formatRedLines(previous.redLines) === redLines ? previous.redLines : parseTemplateRedLines(redLines),
           enabled: enabled === '是',
         }));
