@@ -83,6 +83,7 @@ export type P9Bid = {
 };
 export type BidItem = {
   roundNo?: number;
+  validCount?: number; tbcCount?: number; complianceDone?: number; deviationCount?: number; clarifyCount?: number;
   id: string; type: 'bid_item'; bidId: string; customerId: string; title: string;
   category: string; sourceClause: string; node: BidNode; assigneeId: string | null;
   assigneeRole: string; start: string; end: string; status: string;
@@ -103,7 +104,8 @@ export type Clarification = {
   id: string; type: 'clarification'; bidId: string; customerId: string;
   phase: 'pre-bid' | 'post-bid'; clarType: 'technical' | 'business' | 'deviation';
   question: string; answer: string; ownerId: string | null; dueAt: string | null;
-  status: 'open' | 'answered' | 'closed'; incorporated: boolean; source: string;
+  status: 'open' | 'answered' | 'closed' | 'cancelled'; incorporated: boolean; source: string;
+  clauseKey?: string; sentAt?: string;
   createdAt: string; updatedAt: string; [key: string]: unknown;
 };
 export type BidDoc = {

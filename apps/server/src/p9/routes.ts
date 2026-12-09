@@ -82,25 +82,44 @@ r.post('/bids/:id/assistant/chat', async (req, res) => res.json(await S.assistan
 r.post('/bids/:id/ai/plan', async (req, res) => res.json(await S.aiPlanRoute(u(req, res), req.params.id)));
 // 招标文件解析：选样本（JSON {sample}）或上传整包（multipart files）→ 后台跑标书解析流水线 → 写回分解条目；这两个接口返回任务，进度查 /tender/jobs/:id
 r.get('/bids/:id/tender', (req, res) => res.json(S.tenderForBid(u(req, res), req.params.id)));
-r.post('/bids/:id/tender/parse', (req, res) => res.json(S.startTenderJobForBid(u(req, res), req.params.id, z.object({ sample: z.string().min(1).max(400), projectType: z.enum(TENDER_PROJECT_TYPES).optional() }).parse(req.body))));
+r.post('/bids/:id/tender/parse', (req, res) => res.json(S.startTenderJobForBid(u(req, res), req.params.id, z.object({ sample: z.string().min(1).max(400), projectType: z.enum(TENDER_PROJECT_TYPES).optional(), roundNo: roundNoSchema.optional() }).parse(req.body))));
 r.post('/bids/:id/tender/upload', upload.array('files', 60), (req, res) => {
   const files = ((req.files as Express.Multer.File[]) || []).map((f) => {
     const name = Buffer.from(f.originalname, 'latin1').toString('utf8');
     return { name: name.split(/[\\/]/).pop()!, path: name, bytes: new Uint8Array(f.buffer) };
   });
-  const { name, projectType } = z.object({ name: z.string().optional(), projectType: z.enum(TENDER_PROJECT_TYPES).optional() }).parse(req.body ?? {});
-  res.json(S.startTenderJobForBid(u(req, res), String(req.params.id), { projectType, upload: { name: name || '', files } }));
+  const { name, projectType, roundNo } = z.object({
+    name: z.string().optional(), projectType: z.enum(TENDER_PROJECT_TYPES).optional(),
+    roundNo: z.preprocess((value) => typeof value === 'string' ? Number(value) : value, roundNoSchema).optional(),
+  }).parse(req.body ?? {});
+  res.json(S.startTenderJobForBid(u(req, res), String(req.params.id), { projectType, roundNo, upload: { name: name || '', files } }));
 });
-// 人工复核：改判 / 确认 / 排除 / 捞回都走这一个接口，只给主管和管理员
+// 人工复核：改判、确认、排除和捞回共用同一接口。
+const requirementStrength = z.enum(['prohibited', 'mandatory', 'required', 'recommended'], { error: '请选择有效的要求强度' });
+const refinedRequirement = z.string({ error: '整理后的要求必须是文字' }).max(1000, '整理后的要求不能超过 1000 字');
 const clauseReviewSchema = z.object({
-  isRequirement: z.boolean(),
-  applicable: z.boolean().optional(),
-  category: z.string().trim().min(1).max(80).optional(),
-  strength: z.enum(['prohibited', 'mandatory', 'required', 'recommended']).optional(),
-  note: z.string().max(300).optional(),
-  party: z.enum(['bidder', 'owner', 'other']).optional(),
-  workItemKey: z.string().max(200).optional(),
+  isRequirement: z.boolean({ error: '请确认是否属于客户需求' }),
+  applicable: z.boolean({ error: '请确认是否适用' }).optional(),
+  category: z.string({ error: '请选择交付物类别' }).trim().min(1, '请选择交付物类别').max(80, '交付物类别不能超过 80 字').optional(),
+  strength: requirementStrength.optional(),
+  note: z.string({ error: '备注必须是文字' }).max(300, '备注不能超过 300 字').optional(),
+  party: z.enum(['bidder', 'owner', 'other'], { error: '请选择有效的责任方' }).optional(),
+  workItemKey: z.string({ error: '交付物编号无效' }).max(200, '交付物编号过长').optional(),
+  validity: z.enum(['valid', 'na', 'tbc'], { error: '请选择有效的需求状态' }).optional(),
+  naReason: z.enum(['not_requirement', 'owner', 'other_contractor', 'superseded', 'out_of_scope'], { error: '请选择有效的不适用原因' }).optional(),
+  refined: refinedRequirement.optional(),
+}, { error: '请填写需求复核信息' }).refine(body => body.validity !== 'na' || body.naReason !== undefined, {
+  path: ['naReason'], message: '请选择不适用原因',
 });
+const manualRequirementSchema = z.object({
+  workItemKey: z.string({ error: '请选择交付物' }).trim().min(1, '请选择交付物').max(200, '交付物编号过长'),
+  fileName: z.string({ error: '请填写来源文件名' }).trim().min(1, '请填写来源文件名').max(400, '来源文件名不能超过 400 字'),
+  page: z.number({ error: '请填写来源页码' }).int('页码必须是正整数').positive('页码必须是正整数'),
+  section: z.string({ error: '章节必须是文字' }).trim().max(400, '章节不能超过 400 字').optional(),
+  text: z.string({ error: '请填写需求原文' }).max(4000, '需求原文不能超过 4000 字').refine(text => !!text.trim(), '请填写需求原文'),
+  refined: refinedRequirement.optional(),
+  strength: requirementStrength.optional(),
+}, { error: '请填写人工新增需求的信息' });
 r.get('/bids/:id/tender/files/:fileId', async (req, res) => {
   const f = await S.tenderFile(u(req, res), req.params.id, req.params.fileId);
   res.setHeader('Content-Type', f.mime);
@@ -112,6 +131,7 @@ r.post('/bids/:id/tender/bsd/submit', (req, res) => res.json(S.submitTenderBsd(u
 r.post('/bids/:id/tender/bsd/review', (req, res) => res.json(S.reviewTenderBsd(u(req, res), req.params.id, z.object({ decision: z.enum(['approve', 'reject']), notes: z.string().max(500).optional() }).parse(req.body))));
 r.get('/bids/:id/tender/excluded', (req, res) => res.json(S.tenderExcluded(u(req, res), req.params.id)));
 r.patch('/bids/:id/tender/clauses/:key', (req, res) => res.json(S.reviewTenderClause(u(req, res), req.params.id, req.params.key, parse(clauseReviewSchema, req.body))));
+r.post('/bids/:id/tender/requirements', (req, res) => res.status(201).json(S.addManualRequirement(u(req, res), req.params.id, parse(manualRequirementSchema, req.body))));
 r.post('/bids/:id/ai/decompose', async (req, res) => res.json(await S.aiDecomposeRoute(u(req, res), req.params.id, ((req.body as { documentId?: string } | undefined)?.documentId) || undefined)));
 r.post('/bids/:id/ai/dispatch', (req, res) => res.json(S.aiDispatch(u(req, res), req.params.id)));
 r.get('/bids/:id/ai/status', (req, res) => res.json(S.aiStatus(u(req, res), req.params.id)));

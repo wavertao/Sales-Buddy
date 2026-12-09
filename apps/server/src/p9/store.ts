@@ -106,7 +106,7 @@ export function collections(bidId: string): BidCollections {
   return {
     items: children<BidItem>(bidId, 'bid_item'),
     tasks: children<BidTask>(bidId, 'bid_task'),
-    clarifications: children<Clarification>(bidId, 'clarification'),
+    clarifications: children<Clarification>(bidId, 'clarification').filter((c) => c.status !== 'cancelled'),
     docs: children<BidDoc>(bidId, 'bid_doc'),
     quotes: children<QuoteVersion>(bidId, 'quote_version'),
     checklist: children<ChecklistItem>(bidId, 'checklist_item'),

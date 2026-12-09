@@ -346,6 +346,7 @@ export interface TenderFeedback extends ClauseReview {
   bidId: string; clauseKey: string; text: string; fileName: string; section: string;
   before: { isRequirement: boolean; category?: TenderCategory; strength?: Strength; source?: JudgeSource };
   by: string; at: string;
+  validityBy?: string; validityAt?: string; refinedBy?: string;
   /** 改判时那次解析用的规则版本和解析编号，按版本统计改判率用；早期记录没有 */
   ruleVersion?: number; runId?: string;
 }
@@ -354,7 +355,8 @@ export interface JudgeSummary {
   cached: number; unverified: number; excluded: number; needsReview: number; note?: string;
 }
 /** 没进分解表的条款（模型判定不是要求、规则没选中、人工排除），留着供核对和捞回。 */
-export interface ExcludedClause extends ClauseTableDetails {
+export interface ExcludedClause extends ClauseTableDetails, RequirementConfirm {
+  workItemKey?: string;
   clauseKey: string; text: string; fileId: string; fileName: string; fileRole: FileRole; section: string; page: number; reason: string;
   score: number; amended: boolean; ruleCategory?: TenderCategory; ruleStrength?: Strength;
 }

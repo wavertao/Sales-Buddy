@@ -1,13 +1,15 @@
 import { settingsForBid, persistSchedule } from './milestone-plan.ts';
 import { archiveEntries, archiveName } from '../../../../packages/contracts/delivery-archive.ts';
 import { extractFile } from '../tender/extract.ts';
-import { deliverySources, sourceOptions, linkSource, deliveryOriginal } from './delivery-source.ts';
+import { deliverySources, sourceOptions, linkSource, deliveryOriginal, pendingDeliveryRequirements, setDeliveryCompliance } from './delivery-source.ts';
 import express from 'express';
 import JSZip from 'jszip';
+import { z } from 'zod';
+import { complianceNeedsNote } from '../../../../packages/contracts/tender.ts';
 import { db, get, put } from '../db.ts';
 import { AppError, type User } from '../../../../packages/contracts/index.ts';
 import { type BidItem, type BidTask } from '../../../../packages/contracts/p9.ts';
-import { type DeliveryTask, type DeliveryBoard, type DeliveryStage } from '../../../../packages/contracts/bid-delivery.ts';
+import { delivered, type DeliveryTask, type DeliveryBoard, type DeliveryStage } from '../../../../packages/contracts/bid-delivery.ts';
 import { assertRoundWritable, children, loadBid, roundsForBid, saveChild } from './store.ts';
 import { tenderPackages, packageDates, type TenderSide, validPlanDate } from '../../../../packages/contracts/tender-milestones.ts';
 import { completeTodo, todayStr } from './service.ts';
@@ -169,6 +171,28 @@ deliveryRoutes.post(root + '/:task/sources', (req,res) => {
   linkSource(bid,task.id,String(req.body?.id || ''));
   res.json(deliverySources(bid,task));
 });
+const complianceSchema = z.object({
+  compliance: z.enum(['comply', 'partial', 'not_comply', 'clarify', 'pending'], { error: '请选择有效的达成状态' }),
+  deviation: z.string({ error: '偏差说明必须是文字' }).trim().max(2000, '偏差说明不能超过 2000 字').optional(),
+  clarification: z.string({ error: '澄清问题必须是文字' }).trim().max(2000, '澄清问题不能超过 2000 字').optional(),
+}, { error: '请填写能否达成的信息' }).superRefine((body, ctx) => {
+  const required = complianceNeedsNote(body.compliance);
+  if (required && !body[required]) {
+    ctx.addIssue({ code: 'custom', path: [required], message: required === 'deviation' ? '请填写偏差说明' : '请填写澄清问题' });
+  }
+});
+
+deliveryRoutes.patch(root + '/:task/sources/:source/compliance', (req, res) => {
+  const user = res.locals.user as User;
+  const bid = String(req.params.bid);
+  const task = taskFor(user, bid, String(req.params.task));
+  assertRoundWritable(bid, task.roundNo);
+  if (!task.mine && user.role !== 'admin' && user.role !== 'manager') {
+    throw new AppError('FORBIDDEN', '仅交付物主责、主管或管理员可修改能否达成', 403);
+  }
+  if (delivered(task)) throw new AppError('CONFLICT', '交付物已完成或已归档，不能修改能否达成', 409);
+  res.json(setDeliveryCompliance(user, bid, task, String(req.params.source), complianceSchema.parse(req.body)));
+});
 deliveryRoutes.get(root + '/:task/sources/:source/file', async (req,res) => {
   const bid=String(req.params.bid), task=taskFor(res.locals.user,bid,String(req.params.task));
   const f=await deliveryOriginal(bid,task,String(req.params.source));
@@ -220,6 +244,8 @@ deliveryRoutes.post(root + '/:task/file', express.raw({ type: 'application/octet
   const bid = String(req.params.bid), task = String(req.params.task);
   const t = taskFor(res.locals.user, bid, task);
   assertRoundWritable(bid, t.roundNo);
+  const pending = pendingDeliveryRequirements(bid, t);
+  if (pending) throw new AppError('CONFLICT', `还有 ${pending} 条需求未填能否达成`, 409);
   if (!Buffer.isBuffer(req.body) || !req.body.length) throw new AppError('INVALID_ARGUMENT', '请选择非空文件', 400);
   if (Number(req.get('X-Delivery-Revision')) !== t.revision || (t.filename && t.state !== '审核驳回')) throw new AppError('CONFLICT','交付状态已变化，请刷新',409);
   db.prepare(`INSERT INTO p9_delivery_file VALUES (?,?,?,?,'待审核',?,'')
