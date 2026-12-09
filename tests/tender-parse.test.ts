@@ -796,6 +796,131 @@ test('模型拆分后按原文子句独立标注强度和风险', async () => {
   }
 });
 
+test('模型漏掉或改写否决原文时保留规则复核行，并采纳有效子项', async () => {
+  const cfg = rules();
+  cfg.options.minCharsPerPage = 8;
+  cfg.options.clauseMinLength = 8;
+  const veto = '不得在容量测试中承担无限责任';
+  const records = '必须提交原始计量记录';
+  const liability = cfg.risks.find((risk) => risk.id === 'r-unlimited')!.label;
+  for (const [mode, childTexts] of [
+    ['omitted', [records]],
+    ['paraphrased', ['不得承担无上限的赔偿责任', records]],
+    ['all-paraphrased', ['不得承担无上限的赔偿责任', '应当提交原始记录']],
+    ['covered', [veto, records]],
+    ['no-boundary', [records]],
+  ] as const) {
+    const text = veto + (mode === 'no-boundary' ? '但仍' : '，并且') + records;
+    const judge = makeJudge(async (_system, user) => JSON.stringify({
+      results: (JSON.parse(user) as { key: string; text: string }[]).filter((clause) => clause.text === text).map(({ key }) => ({
+        key, isRequirement: true, party: 'bidder', category: 'technical', strength: 'mandatory',
+        risks: [{ label: liability, severity: 'high', advice: '' }], quote: text, confidence: .9,
+        requirements: childTexts.map((text) => ({ text, category: 'technical' })),
+      })),
+    }), 'model', 'test-guard-coverage-' + mode);
+    const result = await parsePackage(cfg, '拆分复核', [
+      txt('招标文件正文.txt', '第四章 储能系统容量验收和技术要求\n' + text),
+    ], 'upload', { judge });
+    assert.equal(result.items.length, mode === 'all-paraphrased' ? 1 : 2);
+    const guarded = result.items.find((item) => item.strength === 'prohibited');
+    assert.equal(guarded?.text, mode === 'all-paraphrased' || mode === 'no-boundary' ? text : veto);
+    assert.equal(guarded?.quote, guarded?.text);
+    assert.equal(guarded?.source, mode === 'covered' ? 'model' : 'rule');
+    assert.ok(guarded?.risks.some((risk) => risk.label === liability && risk.severity === 'high'));
+    if (mode !== 'covered') assert.ok(guarded?.needsReview);
+    if (mode !== 'all-paraphrased') {
+      const accepted = result.items.find((item) => item.text === records);
+      assert.equal(accepted?.source, 'model');
+      assert.equal(accepted?.strength, 'mandatory');
+      assert.deepEqual(accepted?.risks, []);
+    }
+  }
+});
+
+test('子项覆盖一处高风险原文时，另一处命中同一规则仍需复核', async () => {
+  const cfg = rules();
+  cfg.options.minCharsPerPage = 8;
+  cfg.options.clauseMinLength = 8;
+  const covered = '请说明是否承担无限责任';
+  const omitted = '请评估无限责任的金额';
+  const text = covered + '，并且' + omitted;
+  const label = cfg.risks.find((risk) => risk.id === 'r-unlimited')!.label;
+  const judge = makeJudge(async (_system, user) => JSON.stringify({
+    results: (JSON.parse(user) as { key: string; text: string }[]).filter((clause) => clause.text === text).map(({ key }) => ({
+      key, isRequirement: true, party: 'bidder', category: 'technical', strength: 'required',
+      risks: [], quote: text, confidence: .9,
+      requirements: [{ text: covered, category: 'technical' }],
+    })),
+  }), 'model', 'test-repeated-guard');
+  const { items } = await parsePackage(cfg, '重复风险', [
+    txt('招标文件正文.txt', '第四章 储能系统容量验收和技术要求\n' + text),
+  ], 'upload', { judge });
+  assert.equal(items.length, 2);
+  assert.equal(items.find(({ text }) => text === covered)?.source, 'model');
+  const recovered = items.find(({ text }) => text === omitted);
+  assert.equal(recovered?.source, 'rule');
+  assert.equal(recovered?.strength, undefined);
+  assert.ok(recovered?.needsReview);
+  assert.ok(recovered?.risks.some((risk) => risk.label === label && risk.severity === 'high'));
+});
+
+test('整句兜底和同一起点的独立风险片段各自保留', async () => {
+  const cfg = rules();
+  const veto = '不得在容量测试中承担无限责任';
+  const records = '必须提交原始计量记录';
+  const text = veto + '，并且' + records;
+  const cross = { id: 'cross-part-risk', label: '跨段核对', pattern: '无限责任.*原始计量记录',
+    severity: 'high' as const, category: 'technical' as const, advice: '', enabled: true };
+  cfg.risks.push(cross);
+  const judge = makeJudge(async (_system, user) => JSON.stringify({
+    results: (JSON.parse(user) as { key: string; text: string }[]).filter((clause) => clause.text === text).map(({ key }) => ({
+      key, isRequirement: true, party: 'bidder', category: 'technical', strength: 'required',
+      risks: [], quote: text, confidence: .9,
+      requirements: [{ text: records, category: 'technical' }],
+    })),
+  }), 'model', 'test-cross-part-guard');
+  const { items } = await parsePackage(cfg, '跨段风险复核', [
+    txt('招标文件正文.txt', '第四章 储能系统容量验收和技术要求\n' + text),
+  ], 'upload', { judge });
+  assert.equal(items.length, 3);
+  assert.equal(new Set(items.map((item) => item.clauseKey)).size, 3);
+  const recoveredVeto = items.find((item) => item.text === veto);
+  assert.equal(recoveredVeto?.source, 'rule');
+  assert.equal(recoveredVeto?.strength, 'prohibited');
+  const recoveredCross = items.find((item) => item.text === text);
+  assert.equal(recoveredCross?.source, 'rule');
+  assert.equal(recoveredCross?.strength, undefined);
+  assert.deepEqual(recoveredCross?.risks.map((risk) => risk.label), [cross.label]);
+  const accepted = items.find((item) => item.text === records);
+  assert.equal(accepted?.source, 'model');
+  assert.deepEqual(accepted?.risks, []);
+});
+
+test('唯一同文子项按自己的强度和风险判定，并保留规则命中的高风险', async () => {
+  const cfg = rules();
+  cfg.options.minCharsPerPage = 8;
+  cfg.options.clauseMinLength = 8;
+  const text = '投标人必须说明是否承担无限责任';
+  const label = cfg.risks.find((risk) => risk.id === 'r-unlimited')!.label;
+  const childRisk = { label: '子项模型风险', severity: 'high', advice: '' };
+  const parentRisk = { label: '顶层模型风险', severity: 'high', advice: '' };
+  const judge = makeJudge(async (_system, user) => JSON.stringify({
+    results: (JSON.parse(user) as { key: string; text: string }[]).filter((clause) => clause.text === text).map(({ key }) => ({
+      key, isRequirement: true, party: 'bidder', category: 'technical', strength: 'mandatory',
+      risks: [parentRisk], quote: text, confidence: .9,
+      requirements: [{ text, category: 'technical', strength: 'prohibited', risks: [childRisk] }],
+    })),
+  }), 'model', 'test-whole-text-child');
+  const { items } = await parsePackage(cfg, '同文子项', [
+    txt('招标文件正文.txt', '第四章 储能系统容量验收和技术要求\n' + text),
+  ], 'upload', { judge });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].ruleStrength, 'mandatory');
+  assert.equal(items[0].strength, 'prohibited');
+  assert.deepEqual(new Set(items[0].risks.map((risk) => risk.label)), new Set([childRisk.label, label]));
+  assert.equal(items[0].source, 'model');
+});
+
 test('纯规则保留归属重复的独立子需求，并标注共享精确术语的审查项', async () => {
   const cfg = rules();
   cfg.modules = DEFAULT_CHECKLIST.modules;

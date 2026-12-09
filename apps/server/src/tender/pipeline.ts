@@ -87,10 +87,14 @@ function ruleRequirement(text: string, hits: ReturnType<typeof reviewHits>): Req
   };
 }
 
+function requirementParts(text: string) {
+  return text.split(SENTENCE_SPLIT).flatMap((sentence) => sentence.split(/[，,]\s*|并且|以及|同时|\s+and\s+/iu))
+    .map((part) => part.trim()).filter(Boolean);
+}
+
 /** 各片段都有义务线索、且至少涉及两种审查项归属时，才在规则兜底中拆开。 */
 function splitRuleRequirements(items: Compiled['items'], text: string) {
-  const parts = text.split(SENTENCE_SPLIT).flatMap((sentence) => sentence.split(/[，,]\s*|并且|以及|同时|\s+and\s+/iu))
-    .map((part) => part.trim()).filter(Boolean);
+  const parts = requirementParts(text);
   const requirementCue = /须|[应需](?:当|确保|满足|具备|包括|达到|采用|符合|记录|校准|检查|核对|复核|验收)|提交|提供|完成|使用|不少于|不低于|不得|\b(must|shall|required|submit|provide|complete|perform|conduct)\b/iu;
   if (parts.length < 2 || parts.some((part) => !requirementCue.test(part))) return [];
   const requirements = parts.map((part) => ruleRequirement(part, reviewHits(items, part)));
@@ -134,6 +138,44 @@ function groupRequirements(
       alsoInvolved: selectedId ? [...ids].filter((id) => id !== selectedId) : [],
     };
   });
+}
+
+function omittedRuleGuards(c: Compiled, text: string, modelTexts: string[]) {
+  let cursor = 0;
+  const parts = requirementParts(text).map((part) => {
+    const start = text.indexOf(part, cursor);
+    cursor = start + part.length;
+    return { text: part, start, end: cursor };
+  });
+  // 模型只提供原文，没有位置。重复文本只能确认覆盖一处。
+  const spans = modelTexts.map((fragment) => {
+    const start = text.indexOf(fragment);
+    return { text: fragment, start, end: start + fragment.length };
+  });
+  const whole = { text, start: 0, end: text.length };
+  type Risk = Merged['risks'][number];
+  const omitted = new Map<typeof whole, { prohibited: boolean; risks: Risk[] }>();
+  const collect = (re: RegExp, risk?: Risk) => {
+    const covering = spans.filter((span) => re.test(span.text));
+    for (const hit of text.matchAll(new RegExp(re.source, re.flags + 'g'))) {
+      const start = hit.index!;
+      const end = start + hit[0].length;
+      if (covering.some((span) => start >= span.start && end <= span.end)) continue;
+      const part = spans.length
+        ? parts.find((part) => start >= part.start && end <= part.end && re.test(part.text)) ?? whole
+        : whole;
+      const missing = omitted.get(part) ?? { prohibited: false, risks: [] };
+      if (!risk) missing.prohibited = true;
+      else if (!missing.risks.some((entry) => entry.label === risk.label)) missing.risks.push(risk);
+      omitted.set(part, missing);
+    }
+  };
+  for (const { rule, re } of c.mandatory) if (rule.strength === 'prohibited') collect(re);
+  for (const { rule, re } of c.risks) {
+    const { label, severity, advice } = rule;
+    if (severity === 'high') collect(re, { label, severity, advice });
+  }
+  return [...omitted].map(([part, missing]) => ({ ...part, ...missing }));
 }
 
 // ---------- 2 文件角色 ----------
@@ -664,22 +706,38 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
     const requirements = matched.length ? matched : [verdict?.isRequirement && (!decision || selectedId)
       ? { text: cl.text, reviewItem: selectedId }
       : fallback];
-    const groups = groupRequirements(requirements, reviewById, c.items, selectedId);
-    for (const { text, category, reviewItem, alsoInvolved, strength, risks } of groups) {
-      const itemKey = groups.length > 1 ? key + ':req:' + clauseKey((reviewItem?.id || asModule(category) || '') + ':' + text) : key;
+    const missing = verdict?.isRequirement && verdict.requirements?.length
+      && !modelRequirements.some(({ text }) => text === cl.text)
+      && (tag.strength === 'prohibited' || ruleRisks.some((risk) => risk.severity === 'high'))
+      ? omittedRuleGuards(c, cl.text, [...new Set(modelRequirements.map(({ text }) => text))]) : [];
+    const groups = missing.length && !modelRequirements.length ? []
+      : groupRequirements(requirements, reviewById, c.items, selectedId);
+    const emissions = [
+      ...groups.map((group) => ({ ...group, recovered: undefined })),
+      ...missing.map((recovered) => {
+        const inferred = recovered.text === cl.text && groups.length ? { text: recovered.text }
+          : ruleRequirement(recovered.text, reviewHits(c.items, recovered.text));
+        const [group] = groupRequirements([inferred], reviewById, c.items);
+        return { ...group, recovered };
+      }),
+    ];
+    for (const { text, category, reviewItem, alsoInvolved, strength, risks, recovered } of emissions) {
+      const itemKey = recovered && emissions.length > 1 ? key + ':rule:' + recovered.start + ':' + recovered.end
+        : groups.length > 1 ? key + ':req:' + clauseKey((reviewItem?.id || asModule(category) || '') + ':' + text) : key;
       const sourceFragment = text !== cl.text;
-      const fragmentTag = sourceFragment || groups.length > 1 ? tagClause(c, text, cl.section.title) : undefined;
+      const fragmentTag = sourceFragment || groups.length > 1 || (!decision && modelRequirements.length > 0) || recovered
+        ? tagClause(c, text, cl.section.title) : undefined;
       const fragmentRisks = fragmentTag?.risks.map(({ label, severity, advice }) => ({ label, severity, advice }));
-      const fragmentVerdict = fragmentTag && verdict && outcome && !decision
+      const fragmentVerdict = !recovered && fragmentTag && verdict && outcome && !decision
         ? mergeVerdict({ keep: true, strength: fragmentTag.strength, risks: fragmentRisks || [] }, {
           ...verdict,
           party: 'bidder', // 适用方已在条款级确认，子句只复核强度和风险。
-          strength: strength ?? fragmentTag.strength,
-          risks: risks ?? fragmentRisks ?? [],
+          strength: strength ?? (sourceFragment ? undefined : verdict.strength) ?? fragmentTag.strength,
+          risks: risks ?? (sourceFragment ? undefined : verdict.risks) ?? fragmentRisks ?? [],
         }, rules.judge.minConfidence, outcome.source)
         : undefined;
       if (fragmentVerdict) {
-        if (fragmentTag?.strength === 'mandatory'
+        if (sourceFragment && fragmentTag?.strength === 'mandatory'
           && (!fragmentVerdict.strength || STRENGTH_RANK[fragmentVerdict.strength] < STRENGTH_RANK.mandatory)) {
           fragmentVerdict.strength = 'mandatory';
         }
@@ -698,14 +756,25 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
           fragmentVerdict.reviewReasons = [...new Set([...fragmentVerdict.reviewReasons, '规则判为高风险，模型没有标，先保留'])];
         }
       }
-      const m = {
+      const recoveredStrength = recovered?.prohibited ? 'prohibited'
+        : recovered && sourceFragment && fragmentTag?.strength !== 'prohibited' ? fragmentTag?.strength : undefined;
+      const m: Merged & { category: TenderCategory } = recovered ? {
+        include: true,
+        category: asModule(reviewItem?.moduleId ?? fragmentTag?.category) || 'unassigned',
+        strength: recoveredStrength,
+        risks: recovered.risks,
+        source: 'rule',
+        needsReview: true,
+        reviewReasons: ['模型拆分未覆盖规则判为否决或高风险的原文，请人工核对'],
+        quote: text,
+      } : {
         ...(fragmentVerdict ?? merged),
         category: asModule(reviewItem?.moduleId) || asModule(category ?? merged.category) || 'unassigned',
         strength: fragmentVerdict ? fragmentVerdict.strength
           : fragmentTag && !decision?.requirementType && !decision?.tags?.includes('配合') ? fragmentTag.strength ?? (decision ? 'required' : undefined) : merged.strength,
         risks: fragmentVerdict?.risks ?? fragmentRisks ?? merged.risks,
       };
-      const dedupe = cl.location ? itemKey : matched.length
+      const dedupe = cl.location || recovered ? itemKey : matched.length
         ? JSON.stringify([text.trim().replace(/\s+/gu, ' ').toLowerCase(), reviewItem?.id || m.category])
         : text.slice(0, 140).toLowerCase().replace(/[^a-z0-9一-龥]/g, '');
       if (seen.has(dedupe)) continue;
@@ -714,8 +783,8 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
       const applicability = reviewItem?.applicability;
       const applicable = opts.projectType && applicability?.length && !applicability.includes('全部')
         ? applicability.includes(opts.projectType) : undefined;
-      const values = decision || sourceFragment ? [] : verdict?.values || [];
-      const pc = programChecks(text, reviewItem, values, rules.guards?.standards || [], decision || sourceFragment ? undefined : verdict?.redLines);
+      const values = decision || sourceFragment || recovered ? [] : verdict?.values || [];
+      const pc = programChecks(text, reviewItem, values, rules.guards?.standards || [], decision || sourceFragment || recovered ? undefined : verdict?.redLines);
       if (!decision?.requirementType && !decision?.tags?.includes('配合') && pc.strength && m.strength !== 'prohibited') { m.strength = pc.strength; }
       m.risks = [...m.risks.filter((risk) => !pc.risks.some((check) => check.label === risk.label)), ...pc.risks];
       if (pc.reasons.length) { m.needsReview = true; m.reviewReasons = [...m.reviewReasons, ...pc.reasons]; }
@@ -727,10 +796,10 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
         score: tag.score, amended: amendedSections.has(`${w.file.name}::${cl.section.title}`),
         clauseKey: itemKey, source: m.source, summary: sourceFragment ? undefined : m.summary, quote: sourceFragment ? text : m.quote, reason: m.reason, confidence: m.confidence,
         needsReview: m.needsReview || undefined, reviewReasons: m.reviewReasons.length ? m.reviewReasons : undefined,
-        ruleCategory: tag.category, ruleStrength: fragmentTag ? fragmentTag.strength : tag.strength,
+        ruleCategory: tag.category, ruleStrength: recovered ? recoveredStrength : fragmentTag ? fragmentTag.strength : tag.strength,
         reviewItem: reviewItem?.id, applicable, alsoInvolved: alsoInvolved.length ? alsoInvolved : undefined, checks: pc.checks.length ? pc.checks : undefined,
       });
-      if (verdict && !decision) valuesOf.set(items[items.length - 1], values);
+      if (verdict && !decision && !recovered) valuesOf.set(items[items.length - 1], values);
     }
   }
   if (outcome) missingChecks(items.map((it) => ({
