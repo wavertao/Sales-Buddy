@@ -71,6 +71,33 @@ export function requireQuoteAccess(user: User, bid: P9Bid): void {
   if (!canViewQuote(user, bid)) throw new AppError('FORBIDDEN', '报价内容仅 admin 与投标 pricingTeam 成员可见', 403);
 }
 
+export function defaultRoundName(roundNo: number): string {
+  if (roundNo === 1) return '首轮';
+  return `第${['', '', '二', '三', '四', '五', '六', '七', '八', '九', '十'][roundNo] || roundNo}轮`;
+}
+
+export function roundsForBid(bidId: string): BidRound[] {
+  const rows = children<BidRound>(bidId, 'bid_round').sort((a, b) => a.roundNo - b.roundNo);
+  const current = [...rows].reverse().find((r) => r.status !== 'cancelled');
+  return rows.map((r) => ({
+    ...r,
+    label: `R${r.roundNo}`,
+    name: r.name || defaultRoundName(r.roundNo),
+    startedAt: r.startedAt || r.createdAt,
+    dueAt: r.dueAt || null,
+    final: r.final ?? false,
+    locked: r.locked ?? false,
+    summary: r.summary || '',
+    status: r.status === 'cancelled' ? 'cancelled' : r === current ? 'current' : 'done',
+  }));
+}
+
+export function assertRoundWritable(bidId: string, roundNo = 1): void {
+  const round = roundsForBid(bidId).find((r) => r.roundNo === roundNo);
+  if (round?.status === 'cancelled') throw new AppError('CONFLICT', `R${roundNo} 已撤销，任务和待办只能查看`, 409);
+  if (round?.locked) throw new AppError('CONFLICT', `R${roundNo} 已锁定，任务和待办只能查看`, 409);
+}
+
 export type BidCollections = {
   items: BidItem[]; tasks: BidTask[]; clarifications: Clarification[]; docs: BidDoc[];
   quotes: QuoteVersion[]; checklist: ChecklistItem[]; meetings: BidMeeting[]; rounds: BidRound[];
@@ -84,6 +111,6 @@ export function collections(bidId: string): BidCollections {
     quotes: children<QuoteVersion>(bidId, 'quote_version'),
     checklist: children<ChecklistItem>(bidId, 'checklist_item'),
     meetings: children<BidMeeting>(bidId, 'bid_meeting'),
-    rounds: children<BidRound>(bidId, 'bid_round'),
+    rounds: roundsForBid(bidId),
   };
 }

@@ -8,7 +8,7 @@ import { DetailHeader, Dock } from './shell';
 import { Btn, Toast } from './ui';
 import { BidList, EntryModals, OppBids } from './screens/list';
 import { Cockpit } from './screens/cockpit';
-import { AdvanceModal, Basic, RollbackModal, RoundModal, Strategy } from './screens/basic';
+import { AdvanceModal, Basic, RollbackModal, RoundEditModal, RoundModal, Strategy } from './screens/basic';
 import { Plan } from './screens/plan';
 import { TaskPages } from './screens/docs';
 import { Files, Meetings } from './screens/meetings';
@@ -40,6 +40,7 @@ function Detail() {
       {modal?.kind === 'advance' && <AdvanceModal />}
       {modal?.kind === 'rollback' && <RollbackModal to={modal.to} />}
       {modal?.kind === 'round' && <RoundModal dir={modal.dir} />}
+      {modal?.kind === 'roundEdit' && <RoundEditModal roundNo={modal.roundNo} />}
       {modal?.kind === 'clarComment' && <ClarCommentModal clarId={modal.clarId} />}
       {modal?.kind === 'complete' && <CompleteModal todoId={modal.todoId} />}
       {modal?.kind === 'comment' && <CommentModal todoId={modal.todoId} />}

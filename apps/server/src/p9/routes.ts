@@ -5,8 +5,8 @@ import { z } from 'zod';
 import { TENDER_PROJECT_TYPES } from '../../../../packages/contracts/tender.ts';
 import {
   bafoRoundSchema, chatSchema, clarificationSchema, clarificationUpdateSchema,
-  closeSchema, commentSchema, completeTodoSchema, createBidSchema, docSchema, meetingSchema,
-  planItemSchema, regenerateSchema, rescheduleSchema, reviewSchema, strategySchema, submitSchema, todoSchema,
+  closeSchema, commentSchema, completeTodoSchema, createBidSchema, createRoundSchema, docSchema, meetingSchema, patchRoundSchema,
+  planItemSchema, regenerateSchema, rescheduleSchema, reviewSchema, rollbackRoundSchema, roundNoSchema, strategySchema, submitSchema, todoSchema,
 } from '../../../../packages/contracts/p9.ts';
 import * as S from './service.ts';
 
@@ -44,7 +44,7 @@ r.post('/bids/:id/documents/:docId/parse', async (req, res) => res.json(await S.
 
 r.get('/bids/:id/meetings', (req, res) => res.json(S.listMeetings(u(req, res), req.params.id)));
 r.post('/bids/:id/meetings', (req, res) => res.status(201).json(S.addMeeting(u(req, res), req.params.id, parse(meetingSchema, req.body) as unknown as Record<string, unknown>)));
-r.get('/bids/:id/files', (req, res) => res.json(S.listDocs(u(req, res), req.params.id)));
+r.get('/bids/:id/files', (req, res) => res.json(S.listFiles(u(req, res), req.params.id)));
 
 r.get('/bids/:id/todos', (req, res) => res.json(S.listTodos(u(req, res), req.params.id, q(req))));
 r.post('/bids/:id/todos', (req, res) => res.status(201).json(S.addTodo(u(req, res), req.params.id, parse(todoSchema, req.body) as unknown as Record<string, unknown>)));
@@ -63,8 +63,12 @@ r.post('/bids/:id/checklist/:itemId/done', (req, res) => res.json(S.completeChec
 r.post('/bids/:id/submit-review', (req, res) => res.json(S.submitReview(u(req, res), req.params.id, parse(reviewSchema, req.body))));
 r.post('/bids/:id/submit', (req, res) => res.json(S.submitBid(u(req, res), req.params.id, parse(submitSchema, req.body) as unknown as Record<string, unknown>)));
 
+r.post('/bids/:id/rounds', (req, res) => res.status(201).json(S.createRound(u(req, res), req.params.id, parse(createRoundSchema, req.body))));
+r.patch('/bids/:id/rounds/:roundNo', (req, res) => res.json(S.patchRound(u(req, res), req.params.id, parse(roundNoSchema, Number(req.params.roundNo)), parse(patchRoundSchema, req.body))));
+r.post('/bids/:id/rounds/rollback', (req, res) => res.json(S.rollbackRound(u(req, res), req.params.id, parse(rollbackRoundSchema, req.body))));
+
 r.get('/bids/:id/bafo', (req, res) => res.json(S.getBafo(u(req, res), req.params.id)));
-r.post('/bids/:id/bafo/rounds', (req, res) => res.status(201).json(S.createBafoRound(u(req, res), req.params.id, parse(bafoRoundSchema, req.body) as unknown as Record<string, unknown>)));
+r.post('/bids/:id/bafo/rounds', (req, res) => res.status(201).json(S.createBafoRound(u(req, res), req.params.id, parse(bafoRoundSchema, req.body))));
 
 r.post('/bids/:id/close', (req, res) => res.json(S.closeBid(u(req, res), req.params.id, parse(closeSchema, req.body))));
 r.post('/bids/:id/group', (req, res) => res.json(S.createGroup(u(req, res), req.params.id)));

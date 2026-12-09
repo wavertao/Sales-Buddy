@@ -8,32 +8,51 @@ import { db, get, put } from '../db.ts';
 import { AppError, type User } from '../../../../packages/contracts/index.ts';
 import { type BidItem, type BidTask } from '../../../../packages/contracts/p9.ts';
 import { type DeliveryTask, type DeliveryBoard, type DeliveryStage } from '../../../../packages/contracts/bid-delivery.ts';
-import { children, loadBid, saveChild } from './store.ts';
+import { assertRoundWritable, children, loadBid, roundsForBid, saveChild } from './store.ts';
 import { tenderPackages, packageDates, type TenderSide, validPlanDate } from '../../../../packages/contracts/tender-milestones.ts';
 import { completeTodo, todayStr } from './service.ts';
 
 
 type Evidence = Pick<DeliveryTask, 'filename' | 'fileSize' | 'revision' | 'reason' | 'state'> & {task: string};
 
-function board(user: User, id: string): DeliveryBoard {
+export function board(user: User, id: string): DeliveryBoard {
+  return buildBoard(user, id).data;
+}
+
+function buildBoard(user: User, id: string, includeCancelledEvidence = false) {
   const bid = loadBid(user, id);
   const settings = settingsForBid(bid);
-  const plan = settings.selectedSide ? tenderPackages(bid.deadlineAt, settings) :
+  const plan = settings.selectedSide && !includeCancelledEvidence ? tenderPackages(bid.deadlineAt, settings) :
     (['DC','AC'] as const).flatMap(selectedSide=>tenderPackages(bid.deadlineAt,{...settings,selectedSide}));
   const stages: DeliveryStage[] = plan.map(s => ({...s, tasks: []}));
   const records = db.prepare('SELECT task,filename,length(content) AS fileSize,revision,reason,state FROM p9_delivery_file WHERE bid=?').all(id) as unknown as Evidence[];
   const evidence = new Map(records.map(f => [f.task, f]));
-  const items = children<BidItem>(id, 'bid_item').filter(i => !(i.tenderKey && !i.requirementCount && i.status === 'pending'));
+  const items = children<BidItem>(id, 'bid_item');
   const tasks = children<BidTask>(id, 'bid_task');
-  const linked = new Set(tasks.map(t => t.bidItemId));
-  function recordSide(title: string, item?: BidItem): TenderSide {
-    const side = item?.tenderSide;
+  const itemById = new Map(items.map(i => [i.id, i]));
+  const linked = new Set(tasks.filter(t => t.source !== 'round-carry').map(t => t.bidItemId));
+  const cancelledRounds = new Set(includeCancelledEvidence ? roundsForBid(id).filter(r => r.status === 'cancelled').map(r => r.roundNo) : []);
+  const preserved = new Set<string>();
+  const historicalFiles = new Set<string>();
+  function recordSide(title: string, item?: BidItem, task?: BidTask): TenderSide {
+    const side = task?.tenderSide ?? item?.tenderSide;
     if (side === 'AC' || side === 'DC') return side;
     const match = (title + ' ' + (item?.title || '')).match(/(?:^|[^a-z])(DC|AC)\s*侧/i);
     return match ? match[1].toUpperCase() as TenderSide : settings.selectedSide ?? settings.side;
   }
-  function add(node: number, key: string, title: string, task?: BidTask, item?: BidItem, standardKey?: string, side = recordSide(title,item)) {
-    if (settings.selectedSide && side !== settings.selectedSide) return;
+  function add(node: number, key: string, title: string, task?: BidTask, item?: BidItem, standardKey?: string, side = recordSide(title,item,task), cancelled = false) {
+    const roundNo = task ? task.roundNo : item?.roundNo;
+    const preserve = includeCancelledEvidence && evidence.has(key) && (cancelled || cancelledRounds.has(roundNo ?? 1));
+    if (cancelled && !preserve) return;
+    if (settings.selectedSide && side !== settings.selectedSide && !preserve) return;
+    if (preserve) {
+      preserved.add(key);
+      // The files page already reads ordinary archived files from the delivery board.
+      if (cancelled || (settings.selectedSide && side !== settings.selectedSide) ||
+          (!task && item && linked.has(item.id)) || evidence.get(key)?.state !== '已归档') {
+        historicalFiles.add(key);
+      }
+    }
     const standard = !task && !item;
     const specs = plan.filter(s => s.side === side);
     const text = [title, item?.category].join(' ');
@@ -42,25 +61,31 @@ function board(user: User, id: string): DeliveryBoard {
     const spec = specs.find(s => s.key === preferred) ?? specs.find(s => s.node === Math.max(1,node)) ?? specs[8];
     const stage = stages.find(s => s.side === side && s.key === spec.key)!;
     const ownerId = standard ? bid.ownerId : task?.assigneeId ?? item?.assigneeId;
-    const scheduled = !!standardKey || title === stage.name || title === spec.planTitle;
+    const carried = task?.source === 'round-carry';
+    const scheduled = !carried && (!!standardKey || title === stage.name || title === spec.planTitle);
     const due = String(scheduled ? stage.end : task?.dueAt || item?.end || stage.end).slice(0, 10);
     const done = ['completed', 'done', '已完成'].includes(String(task?.status ?? item?.status));
     stage.tasks.push({
-      side, id: key, recordId: task?.id ?? item?.id, bidItemId: item?.id, title, node, due, owner: String(task?.assigneeName || item?.assigneeName || (ownerId === user.id ? user.name : ownerId === bid.ownerId ? bid.ownerName || bid.ownerId : ownerId) || '待指派'),
-      mine: ownerId === user.id, assigned: !!ownerId, output: String(item?.deliverable || (scheduled ? spec.output : title + '交付材料')),
+      side, id: key, recordId: task?.id ?? item?.id, bidItemId: task?.bidItemId ?? item?.id, roundNo, title, node, due, owner: String(task?.assigneeName || item?.assigneeName || (ownerId === user.id ? user.name : ownerId === bid.ownerId ? bid.ownerName || bid.ownerId : ownerId) || '待指派'),
+      mine: ownerId === user.id, assigned: !!ownerId, output: String(item?.deliverable || (carried ? title : scheduled ? spec.output : title + '交付材料')),
+      customerFolder: typeof item?.customerFolder === 'string' ? item.customerFolder : undefined,
+      customerFileName: typeof item?.customerFileName === 'string' ? item.customerFileName : undefined,
       requirement: String(item?.sourceClause || task?.result?.note || (standardKey ? spec.requirement : '提交与本任务对应的结果文件及支持凭证。')),
       category: String(item?.category || stage.name), delayed: task?.status === 'delayed', state: done ? '已完成' : '待上传',
       filename: '', reason: '', revision: 0, ...evidence.get(key),
     });
   }
   const assigned = new Set<string>();
-  const pendingRecords = [
-    ...tasks.filter(t => t.status !== 'cancelled').map(task => ({task, item:items.find(i => i.id===task.bidItemId), record:task})),
-    ...items.filter(i => !linked.has(i.id)).map(item => ({task:undefined, item, record:item})),
-  ];
-  for (const s of settings.selectedSide ? plan : []) {
-    const source = pendingRecords.find(({record}) => record.title === s.planTitle ||
-      (s.side === settings.side && record.title === s.name));
+  const recordsByTask = [
+    ...tasks.map(task => ({ task, item: task.bidItemId ? itemById.get(task.bidItemId) : undefined, record: task })),
+    ...items.filter(i => (!linked.has(i.id) && !(i.tenderKey && !i.requirementCount && i.status === 'pending')) ||
+      (includeCancelledEvidence && evidence.has(i.id) && (i.status === 'cancelled' || i.cancelled || cancelledRounds.has(i.roundNo ?? 1))))
+      .map(item => ({ task: undefined, item, record: item })),
+  ].map(entry => ({ ...entry, cancelled: entry.record.status === 'cancelled' || (!entry.task && entry.item?.cancelled === true) }));
+  for (const s of settings.selectedSide ? plan.filter(s => s.side === settings.selectedSide) : []) {
+    const source = recordsByTask.find(({record, task, cancelled}) => !cancelled && !assigned.has(record.id)
+      && (record.roundNo ?? 1) === 1 && task?.source !== 'round-carry'
+      && (record.title === s.planTitle || (s.side === settings.side && record.title === s.name)));
     if (!source) {
       add(s.node,s.taskKey,s.output,undefined,undefined,s.key,s.side);
       continue;
@@ -72,11 +97,40 @@ function board(user: User, id: string): DeliveryBoard {
     assigned.add(source.record.id);
   }
   if (settings.selectedSide===settings.side && evidence.has('stage-1')) add(1,'stage-1','投标策略确认稿',undefined,undefined,'release');
-  for (const {record,task,item} of pendingRecords) {
-    if (!assigned.has(record.id)) add(record.node,record.id,record.title,task,item);
+  for (const {record,task,item,cancelled} of recordsByTask) {
+    if (!assigned.has(record.id)) add(record.node,record.id,record.title,task,item,undefined,undefined,cancelled);
   }
-  return { settings, today: todayStr(), deadline: bid.deadlineAt, submitted: !!bid.submission || ['submitted','awarded'].includes(bid.status), stages:settings.selectedSide ? stages : stages.filter(s=>s.tasks.length) };
+  const data: DeliveryBoard = { settings, today: todayStr(), deadline: bid.deadlineAt,
+    submitted: !!bid.submission || ['submitted','awarded'].includes(bid.status),
+    stages: stages.filter(s => s.side === settings.selectedSide || s.tasks.length) };
+  return { data, preserved, historicalFiles, cancelledRounds };
 }
+
+export function deliveryFileRows(user: User, bid: string) {
+  const { data, historicalFiles } = buildBoard(user, bid, true);
+  return data.stages.flatMap(stage => stage.tasks.filter(t => historicalFiles.has(t.id))
+    .map(task => ({
+      id: 'delivery:' + task.id,
+      filename: task.filename,
+      category: '投标文件',
+      version: 'r' + task.revision,
+      size: task.fileSize === undefined ? '' : task.fileSize + ' B',
+      status: '历史',
+      uploader: task.owner,
+      roundNo: task.roundNo,
+      tenderFileId: 'delivery:' + task.id,
+      delivery: { id: task.id, revision: task.revision },
+    })));
+}
+
+export function readDeliveryFile(user: User, bid: string, task: string, revision?: number) {
+  loadBid(user, bid);
+  const row = db.prepare('SELECT filename,content,revision FROM p9_delivery_file WHERE bid=? AND task=?').get(bid, task);
+  if (!row) throw new AppError('NOT_FOUND','还没有上传文件',404);
+  if (revision !== undefined && revision !== row.revision) throw new AppError('CONFLICT','送审版本已变化，请刷新查看',409);
+  return { name: String(row.filename), bytes: Buffer.from(row.content as Uint8Array) };
+}
+
 function taskFor(user: User, bid: string, key: string) {
   const task = board(user, bid).stages.flatMap(s => s.tasks).find(t => t.id === key);
   if (!task) throw new AppError('NOT_FOUND', '任务不存在', 404);
@@ -111,6 +165,7 @@ deliveryRoutes.get(root + '/:task/source-options', (req,res) => {
 });
 deliveryRoutes.post(root + '/:task/sources', (req,res) => {
   const bid=String(req.params.bid), task=taskFor(res.locals.user,bid,String(req.params.task));
+  assertRoundWritable(bid, task.roundNo);
   linkSource(bid,task.id,String(req.body?.id || ''));
   res.json(deliverySources(bid,task));
 });
@@ -164,6 +219,7 @@ deliveryRoutes.put(root + '/settings', (req,res) => {
 deliveryRoutes.post(root + '/:task/file', express.raw({ type: 'application/octet-stream', limit: '20mb' }), (req,res) => {
   const bid = String(req.params.bid), task = String(req.params.task);
   const t = taskFor(res.locals.user, bid, task);
+  assertRoundWritable(bid, t.roundNo);
   if (!Buffer.isBuffer(req.body) || !req.body.length) throw new AppError('INVALID_ARGUMENT', '请选择非空文件', 400);
   if (Number(req.get('X-Delivery-Revision')) !== t.revision || (t.filename && t.state !== '审核驳回')) throw new AppError('CONFLICT','交付状态已变化，请刷新',409);
   db.prepare(`INSERT INTO p9_delivery_file VALUES (?,?,?,?,'待审核',?,'')
@@ -172,15 +228,14 @@ deliveryRoutes.post(root + '/:task/file', express.raw({ type: 'application/octet
   res.json({ ok: true });
 });
 deliveryRoutes.get(root + '/:task/file', (req,res) => {
-  const t = taskFor(res.locals.user, String(req.params.bid), String(req.params.task));
-  const row = db.prepare('SELECT content,revision FROM p9_delivery_file WHERE bid=? AND task=?').get(String(req.params.bid),t.id);
-  if (!row) throw new AppError('NOT_FOUND','还没有上传文件',404);
-  if (req.query.revision !== undefined && Number(req.query.revision)!==row.revision) throw new AppError('CONFLICT','送审版本已变化，请刷新查看',409);
-  res.attachment(t.filename).type('application/octet-stream').send(Buffer.from(row.content as Uint8Array));
+  const revision = req.query.revision === undefined ? undefined : Number(req.query.revision);
+  const file = readDeliveryFile(res.locals.user, String(req.params.bid), String(req.params.task), revision);
+  res.attachment(file.name).type('application/octet-stream').send(file.bytes);
 });
 deliveryRoutes.post(root + '/:task/review', (req,res) => {
   const bid = String(req.params.bid), task = String(req.params.task);
   const t = taskFor(res.locals.user,bid,task);
+  assertRoundWritable(bid, t.roundNo);
   const pass = req.body.action === 'approve';
   const reason = String(req.body.reason || '').trim().slice(0,1000);
   if (!pass && (req.body.action !== 'reject' || !reason)) throw new AppError('INVALID_ARGUMENT','请填写驳回原因',400);
@@ -199,22 +254,40 @@ deliveryRoutes.post(root + '/:task/review', (req,res) => {
   res.json({ok:true});
 });
 deliveryRoutes.post(root + '/archive', async (req,res) => {
-  const data = board(res.locals.user,String(req.params.bid));
+  const bid = String(req.params.bid);
+  const { data, preserved, cancelledRounds } = buildBoard(res.locals.user, bid, true);
   const zip = new JSZip();
   const included: DeliveryTask[] = [];
   const requested = req.get('X-Delivery-Task');
   const target = requested && decodeURIComponent(requested);
+  const selected = data.stages.flatMap(s => s.tasks).find(task => task.id === target);
+  if (selected && !cancelledRounds.has(selected.roundNo ?? 1)) assertRoundWritable(bid, selected.roundNo);
+  // A cancelled task's file is eligible for download even if it never passed review.
+  for (const stage of data.stages) {
+    stage.tasks = stage.tasks.map(task => preserved.has(task.id) ? { ...task, state: '已归档' } : task);
+  }
   for (const {folders, name, task} of archiveEntries(data)) {
     if (target && task.id !== target) continue;
-    const row = db.prepare('SELECT content FROM p9_delivery_file WHERE bid=? AND task=?').get(String(req.params.bid),task.id)!;
+    if (!cancelledRounds.has(task.roundNo ?? 1)) assertRoundWritable(bid, task.roundNo);
+    const row = db.prepare('SELECT content FROM p9_delivery_file WHERE bid=? AND task=?').get(bid,task.id)!;
     zip.file([...folders, name].join('/'), row.content as Uint8Array);
     included.push(task);
   }
   if (!included.length) throw new AppError('CONFLICT','暂无可归档的已审核文件',409);
   const buffer = await zip.generateAsync({type:'nodebuffer'});
+  const currentEvidence = db.prepare('SELECT revision FROM p9_delivery_file WHERE bid=? AND task=?');
   const update = db.prepare("UPDATE p9_delivery_file SET state='已归档' WHERE bid=? AND task=? AND revision=? AND state='已完成'");
   db.exec('BEGIN');
-  try { for (const t of included) update.run(String(req.params.bid),t.id,t.revision); db.exec('COMMIT'); }
-  catch (error) { db.exec('ROLLBACK'); throw error; }
+  try {
+    for (const task of included) {
+      const current = currentEvidence.get(bid, task.id);
+      if (current?.revision !== task.revision) throw new AppError('CONFLICT', '交付状态已变化，请刷新', 409);
+      if (!preserved.has(task.id)) {
+        assertRoundWritable(bid, task.roundNo);
+        update.run(bid, task.id, task.revision);
+      }
+    }
+    db.exec('COMMIT');
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
   res.attachment('deliverables.zip').send(buffer);
 });

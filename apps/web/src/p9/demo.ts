@@ -9,7 +9,8 @@ export interface BidRow {
   number: string;        // BID-YYYYMMDD-NNN
   customer: string;
   project: string;
-  round: string;         // 首轮 / 第二轮
+  round: string;         // 当前轮次编号 R1 / R2 …
+  roundName?: string;    // 当前轮次名称：首轮 / BAFO …
   node: number;          // 0..9
   owner: string;
   team: string;
@@ -92,13 +93,19 @@ export const DOCK_WELCOME: ChatMsg = { who: 'ai', text: '我在。这个标的�
 export const DOCK_QUICK = ['这个标的风险？', '我的待办？', '进度到哪了？'];
 
 // ---------------- P9.2.1 基本信息（ATB 评审表）----------------
-export interface Round { no: string; label: string; state: 'done' | 'now' | 'todo'; date: string; note: string }
+/** 投标轮次：不固定个数，编号 R1…Rn 自动递增，名称可改。cancelled = 回退时被撤销的轮次（只留痕）。 */
+export interface Round {
+  no: string; roundNo: number; label: string; state: 'done' | 'now' | 'cancelled';
+  date: string; due?: string; note: string; final?: boolean; locked?: boolean;
+}
+const CN = '零一二三四五六七八九十';
+export const defaultRoundName = (n: number) => n <= 1 ? '首轮' : '第' + (n <= 10 ? CN[n] : n) + '轮';
+export const ROUND_NAME_CHOICES = ['澄清后报价', 'BAFO', '最终报价'];
 export const ROUNDS: Round[] = [
-  { no: 'R1', label: '首轮', state: 'done', date: '10-12 开始', note: '已归档 · 只读' },
-  { no: 'R2', label: '次轮', state: 'now', date: '10-28 开始', note: '进行中 · 可继续补字段' },
-  { no: 'R3', label: '短名单', state: 'todo', date: '预计 11-10', note: '点击推进到此轮 →' },
-  { no: 'R4', label: '终审', state: 'todo', date: '预计 11-20', note: '点击推进到此轮 →' },
+  { no: 'R1', roundNo: 1, label: '首轮', state: 'now', date: '', note: '进行中' },
 ];
+/** 推进轮次的节点提醒：进入下一轮至少到「澄清环节跟进」，最后一轮至少到「BAFO」（只提醒，不拦截）。 */
+export const ROUND_MIN_NODE = 7, FINAL_ROUND_MIN_NODE = 8;
 export const NECESSITY: [string, string][] = [['需求真实性', '有明确业主 / 资方与资金路径？'], ['可执行性', '并网、环评、土地、接入可行？'], ['商业合理性', '是否匹配战略与投产比？']];
 export interface AtbGroup { key: string; name: string; summary: string; fields: [string, string][] }
 export const ATB_GROUPS: AtbGroup[] = [
@@ -224,7 +231,7 @@ export const FOLDERS: { name: string; count: number; subs?: [string, number][] }
 ];
 export interface FileRow { name: string; type: string; v: string; size: string; who: string; time: string; status: '进行中' | '历史' | '已归档'; folder: string; sub?: string; kind: 'doc' | 'xls' | 'pdf';
   /** 招标文件解析里的原文件，可以点开 */
-  fileId?: string; note?: string; delivery?: { id: string; revision: number } }
+  fileId?: string; note?: string; delivery?: { id: string; revision: number }; round?: string }
 export const FILES: FileRow[] = [
   { name: '商务标 v2.docx', type: '投标文件', v: 'v2', size: '4.2 MB', who: '王芳', time: '10-20 14:20', status: '进行中', folder: '投标文件', sub: '商务标', kind: 'doc' },
   { name: '商务标 v1.docx', type: '投标文件', v: 'v1', size: '3.8 MB', who: '王芳', time: '10-12 09:40', status: '历史', folder: '投标文件', sub: '商务标', kind: 'doc' },
@@ -238,7 +245,7 @@ export const FILES: FileRow[] = [
 export interface Comment { who: string; time: string; text: string; system?: boolean }
 export interface Todo {
   deliveryRequirement?: string;
-  id: string; title: string; full?: string; round: string; src: string; owner: string; due: string; pri: 'P0' | 'P1' | 'P2';
+  id: string; title: string; full?: string; round: string; roundNo?: number; src: string; owner: string; due: string; pri: 'P0' | 'P1' | 'P2';
   status: DeliveryState | '待开始' | '进行中' | '部分完成' | '已取消' | '需延期'; mine: boolean; overdue?: boolean;
   comments: Comment[]; result?: { outcome: string; who: string; time: string; note: string; file?: string };
 }

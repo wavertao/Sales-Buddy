@@ -1,17 +1,18 @@
+import { board, deliveryFileRows, readDeliveryFile } from './deliveries.ts';
 import { settingsForBid, currentDraft, persistSchedule } from './milestone-plan.ts';
 import { inheritTenderPlan } from '../../../../packages/contracts/tender-milestones.ts';
 import { applyPublication } from '../../../../packages/contracts/tender-publication.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
 import { BAFO_FIELDS, CHECKLIST_TEMPLATES, PIPELINE_LABEL, nodeDisplay, nodeName } from '../../../../packages/contracts/p9.ts';
-import type { BidItem, BidMeeting, BidRound, BidTask, ChecklistItem, Clarification, P9Bid, QuoteVersion, BidDoc } from '../../../../packages/contracts/p9.ts';
+import type { BidItem, BidMeeting, BidRound, BidTask, ChecklistItem, Clarification, P9Bid, QuoteVersion, BidDoc, CreateRound, PatchRound, RollbackRound } from '../../../../packages/contracts/p9.ts';
 import { aiDecompose, aiPlan, aiStrategyDirection, assistantReply, isTestMode, DEFAULT_CHAPTERS } from './ai.ts';
 import { computeHealth, escalationFor, isOverdue, runChecks } from './checks.ts';
 import { dateOnly, fmt, parseDate, validateReschedule } from './plan.ts';
 import { tryAdvance } from './state-machine.ts';
-import { allocateBidNumber, canViewQuote, childById, children, collections, loadBid, loadChild, newId, requireQuoteAccess, saveBid, saveChild, stamp } from './store.ts';
+import { allocateBidNumber, assertRoundWritable, canViewQuote, childById, children, collections, defaultRoundName, loadBid, loadChild, newId, requireQuoteAccess, roundsForBid, saveBid, saveChild, stamp } from './store.ts';
 import { allowedRecord, canAccess } from '../crm.ts';
-import { allRecords, get, put, record } from '../db.ts';
+import { allRecords, db, get, put, record } from '../db.ts';
 import { tenderCategoryLabel } from '../../../../packages/contracts/tender.ts';
 import type { ChecklistModule, ClauseReview, DecompItem, ReviewItem, TenderParseResult, TenderProgress, TenderProjectType, TenderWorkItem } from '../../../../packages/contracts/tender.ts';
 import { getRun, parseSample, parseUpload, readRunFile, runningJobForBid, startJob } from '../tender/service.ts';
@@ -42,22 +43,37 @@ function atbFromOpp(opp: Record<string, unknown> | null) {
   const gaps = ATB_FIELDS.filter((f) => opp == null || opp[f.key] == null || opp[f.key] === '').map((f) => f.label);
   return { total: ATB_FIELDS.length, filled: ATB_FIELDS.length - gaps.length, gaps };
 }
-function childBase<T extends string>(bid: P9Bid, id: string, type: T, name: string) {
-  return { id, type, bidId: bid.id, customerId: bid.customerId, entityType: 'bid', entityId: bid.id, name, createdAt: stamp(), updatedAt: stamp() };
+const ROUND_CHILD_TYPES = new Set(['bid_task', 'clarification', 'bid_meeting', 'bid_doc', 'bid_item']);
+function currentRoundForBid(bidId: string) {
+  return roundsForBid(bidId).find((round) => round.status === 'current');
+}
+function requestedRound(bidId: string, roundNo: unknown): number | undefined {
+  if (roundNo === undefined) return undefined;
+  const rounds = roundsForBid(bidId);
+  if (!rounds.some((r) => r.roundNo === roundNo && r.status !== 'cancelled') && !(rounds.length === 0 && roundNo === 1)) {
+    throw new AppError('INVALID_ARGUMENT', '指定的投标轮次不存在或已撤销', 400);
+  }
+  return roundNo as number;
+}
+function childBase<T extends string>(bid: P9Bid, id: string, type: T, name: string, roundNo?: number) {
+  const round = ROUND_CHILD_TYPES.has(type) ? { roundNo: roundNo ?? currentRoundForBid(bid.id)?.roundNo ?? 1 } : {};
+  return { id, type, bidId: bid.id, customerId: bid.customerId, entityType: 'bid', entityId: bid.id, name, ...round, createdAt: stamp(), updatedAt: stamp() };
 }
 function allDone(tasks: BidTask[]) {
   return tasks.length > 0 && tasks.every((t) => t.status === 'done' || t.status === 'cancelled');
 }
 function persistEscalations(bid: P9Bid, tasks: BidTask[]) {
   const today = todayStr();
+  const readOnly = new Set(roundsForBid(bid.id).filter((r) => r.locked || r.status === 'cancelled').map((r) => r.roundNo));
   for (const t of tasks) {
+    if (readOnly.has(t.roundNo ?? 1)) continue;
     const level = escalationFor(t, today);
     if (level !== t.escalationLevel) saveChild({ ...t, escalationLevel: level, updatedAt: stamp() });
   }
 }
 function createGapTasks(bid: P9Bid, gaps: string[]): BidTask[] {
   // 按标题全局去重（已完成也不重建，避免“完成缺口→检查仍不过→重建同一缺口”循环增殖）
-  const existing = new Set(children<BidTask>(bid.id, 'bid_task').map((t) => t.title));
+  const existing = new Set(children<BidTask>(bid.id, 'bid_task').filter((t) => t.status !== 'cancelled').map((t) => t.title));
   const out: BidTask[] = [];
   for (const gap of gaps) {
     const title = `缺口：${gap}`.slice(0, 200);
@@ -90,7 +106,11 @@ export function listBids(user: User, q: Record<string, string>) {
   rows.sort((a, b) => (a.deadlineAt < b.deadlineAt ? -1 : 1));
   const limit = Math.min(50, Math.max(1, Number(q.limit) || 20));
   const cursor = Math.max(0, Number(q.cursor) || 0);
-  return { records: rows.slice(cursor, cursor + limit), total: rows.length, nextCursor: cursor + limit < rows.length ? cursor + limit : null, today: todayStr() };
+  const records = rows.slice(cursor, cursor + limit).map((bid) => {
+    const { roundNo, name } = currentRoundForBid(bid.id) ?? { roundNo: 1, name: defaultRoundName(1) };
+    return { ...bid, currentRound: { roundNo, name } };
+  });
+  return { records, total: rows.length, nextCursor: cursor + limit < rows.length ? cursor + limit : null, today: todayStr() };
 }
 export function bidDetail(user: User, id: string) {
   const bid = loadBid(user, id);
@@ -99,7 +119,7 @@ export function bidDetail(user: User, id: string) {
   const health = computeHealth(c.tasks, c.clarifications, c.checklist, today);
   const overdue = c.tasks.filter((t) => isOverdue(t, today));
   return {
-    bid, rounds: c.rounds.sort((a, b) => a.roundNo - b.roundNo),
+    bid, rounds: c.rounds,
     health, blockers: health.blockers, overdueTasks: overdue,
     counts: {
       items: c.items.length, tasks: c.tasks.length, openTasks: c.tasks.filter((t) => t.status !== 'done' && t.status !== 'cancelled').length,
@@ -156,7 +176,7 @@ export async function createBid(user: User, body: Record<string, unknown>) {
   for (const t of CHECKLIST_TEMPLATES) {
     saveChild({ ...childBase(bid, newId('CI'), 'checklist_item', t.title), templateId: t.id, title: t.title, category: t.category, required: t.required, status: 'pending', evidence: '' } as ChecklistItem);
   }
-  saveChild({ ...childBase(bid, newId('BR'), 'bid_round', 'R1'), roundNo: 1, label: 'R1', status: 'current', summary: '首轮' } as BidRound);
+  saveChild(newRound(bid, 1, { name: defaultRoundName(1), reason: '首轮' }));
   // R1 初始报价版本（原型口径：质保 5 年 / 付款 3-4-3 / 备件不含 / 整机质保；仅商业条款，不含金额）
   saveChild({ ...childBase(bid, newId('QV'), 'quote_version', '报价单 v1'), roundNo: 1, version: 'v1',
     fields: { warrantyYears: '5 年', warrantyScope: '整机质保', paymentTerms: '3-4-3', spareParts: '不含备件', deliveryTerms: '', validity: '' }, status: 'confirmed' } as QuoteVersion);
@@ -225,8 +245,7 @@ export async function regenerateStrategy(user: User, id: string, body: Record<st
   return { version: entry, source, note: '策略版本为草稿，须经 PUT strategy 确认（confirmVersion）后闭环生效' };
 }
 function currentRoundLabel(bidId: string): string {
-  const rounds = children<BidRound>(bidId, 'bid_round').sort((a, b) => b.roundNo - a.roundNo);
-  return rounds[0]?.label || 'R1';
+  return currentRoundForBid(bidId)?.label || 'R1';
 }
 
 // ---- 计划 / 甘特 ---------------------------------------------------------------
@@ -257,7 +276,7 @@ export function addPlanItem(user: User, id: string, body: Record<string, unknown
   const bid = loadBid(user, id);
   const today = todayStr();
   const item: BidItem = {
-    ...childBase(bid, newId('BI'), 'bid_item', String(body.title)), title: String(body.title),
+    ...childBase(bid, newId('BI'), 'bid_item', String(body.title), requestedRound(id, body.roundNo)), title: String(body.title),
     category: String(body.category || '技术'), sourceClause: String(body.sourceClause || ''),
     node: (body.node as BidItem['node']) ?? bid.currentNode,
     assigneeId: (body.assigneeId as string | null) ?? null, assigneeRole: String(body.assigneeRole || ''),
@@ -271,21 +290,23 @@ export function addPlanItem(user: User, id: string, body: Record<string, unknown
 export function reschedulePlanItem(user: User, bidId: string, itemId: string, body: { start: string; end: string }) {
   const bid = loadBid(user, bidId);
   const item = loadChild<BidItem>(user, bid, itemId, 'bid_item');
+  assertRoundWritable(bidId, item.roundNo);
   const all = children<BidItem>(bidId, 'bid_item');
   const deps = all.filter((x) => (item.dependsOn as string[] || []).includes(x.id));
   const v = validateReschedule(item, body, bid.deadlineAt, deps, bid.currentNode);
   if (!v.ok) throw new AppError('CONFLICT', v.reason, 409);
   const next = saveChild({ ...item, start: body.start, end: body.end, updatedAt: stamp() });
   // 联动回写：已派发任务的截止同步改期（已完成任务不回写）
-  const task = children<BidTask>(bidId, 'bid_task').find((t) => t.bidItemId === item.id && t.status !== 'done' && t.status !== 'cancelled');
+  const task = children<BidTask>(bidId, 'bid_task').find((t) => t.bidItemId === item.id && (t.roundNo ?? 1) === (item.roundNo ?? 1) && t.status !== 'done' && t.status !== 'cancelled');
   if (task) saveChild({ ...task, dueAt: body.end, updatedAt: stamp() });
   return next;
 }
 export function reopenPlanItem(user: User, bidId: string, itemId: string) {
   const bid = loadBid(user, bidId);
   const item = loadChild<BidItem>(user, bid, itemId, 'bid_item');
+  assertRoundWritable(bidId, item.roundNo);
   const next = saveChild({ ...item, status: 'pending', updatedAt: stamp() });
-  const task = children<BidTask>(bidId, 'bid_task').find((t) => t.bidItemId === item.id && (t.status === 'done' || t.status === 'cancelled'));
+  const task = children<BidTask>(bidId, 'bid_task').find((t) => t.bidItemId === item.id && (t.roundNo ?? 1) === (item.roundNo ?? 1) && (t.status === 'done' || t.status === 'cancelled'));
   if (task) reopenTaskRecord(bid, task, user);
   return next;
 }
@@ -300,23 +321,41 @@ function reopenTaskRecord(bid: P9Bid, task: BidTask, user: User): BidTask {
  * 这些行由解析记录现算，不单独落库；重传新版后自动换成新版的文件。
  */
 const KB = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+function tenderDocRows(doc: BidDoc, historical: boolean) {
+  let run: TenderParseResult;
+  try { run = getRun(String(doc.tenderRunId)); } catch { return [doc]; }
+  return run.files.map((f) => ({
+    ...doc, id: `${doc.id}-${f.id}`, filename: f.name, size: KB(f.size), status: '进行中',
+    tenderFileId: historical ? `bid-doc:${doc.id}:${f.id}` : f.id, tenderPath: f.path,
+    fileRole: f.role, parseNote: f.status === 'ok' ? '' : f.note || f.status,
+  }));
+}
 export function listDocs(user: User, id: string) {
   loadBid(user, id);
   const docs = children<BidDoc>(id, 'bid_doc');
-  const ver = (d: BidDoc) => Number(String(d.version).replace(/\D/g, '')) || 0;
-  const pkg = docs.filter((d) => d.tenderRunId).sort((a, b) => ver(b) - ver(a))[0];
-  if (!pkg) return docs;
-  let run: TenderParseResult;
-  try { run = getRun(String(pkg.tenderRunId)); } catch { return docs; }
-  const files = run.files.map((f) => ({
-    ...pkg, id: `${pkg.id}-${f.id}`, filename: f.name, size: KB(f.size), status: '进行中',
-    tenderFileId: f.id, tenderPath: f.path, fileRole: f.role, parseNote: f.status === 'ok' ? '' : f.note || f.status,
-  }));
-  return [...docs.filter((d) => !d.tenderRunId), ...files];
+  const pkg = latestTenderDoc(id);
+  return pkg ? [...docs.filter((d) => !d.tenderRunId), ...tenderDocRows(pkg, false)] : docs;
 }
-/** 打开最新一次解析里的某个原文件 */
+
+export function listFiles(user: User, id: string) {
+  loadBid(user, id);
+  const docs = children<BidDoc>(id, 'bid_doc');
+  return [...docs.flatMap((doc) => doc.tenderRunId ? tenderDocRows(doc, true) : [doc]), ...deliveryFileRows(user, id)];
+}
+
+/** 打开一次解析里的原文件，或已上传的交付物。 */
 export async function tenderFile(user: User, bidId: string, fileId: string) {
-  loadBid(user, bidId);
+  const bid = loadBid(user, bidId);
+  if (fileId.startsWith('delivery:')) {
+    const file = readDeliveryFile(user, bidId, fileId.slice('delivery:'.length));
+    return { ...file, mime: 'application/octet-stream', inline: false };
+  }
+  if (fileId.startsWith('bid-doc:')) {
+    const [, docId, ...parts] = fileId.split(':');
+    const doc = loadChild<BidDoc>(user, bid, docId, 'bid_doc');
+    if (!doc.tenderRunId || !parts.length) throw new AppError('NOT_FOUND', '招标文件不存在', 404);
+    return readRunFile(String(doc.tenderRunId), parts.join(':'));
+  }
   const separator = fileId.indexOf(':');
   if (separator < 0) return readRunFile(latestRun(bidId).id, fileId);
   const runId = fileId.slice(0, separator);
@@ -329,7 +368,7 @@ export async function tenderFile(user: User, bidId: string, fileId: string) {
 export function addDoc(user: User, id: string, body: Record<string, unknown>) {
   const bid = loadBid(user, id);
   const doc: BidDoc = {
-    ...childBase(bid, newId('DOC'), 'bid_doc', String(body.filename)), filename: String(body.filename),
+    ...childBase(bid, newId('DOC'), 'bid_doc', String(body.filename), requestedRound(id, body.roundNo)), filename: String(body.filename),
     category: String(body.category || '招标文件原件'), version: String(body.version || 'v1'),
     size: String(body.size || ''), uploader: user.id, status: 'uploaded',
     chapters: (body.chapters as BidDoc['chapters']) || [], parseStatus: 'pending', parseError: null,
@@ -337,15 +376,17 @@ export function addDoc(user: User, id: string, body: Record<string, unknown>) {
   saveChild(doc);
   return doc;
 }
-async function decomposeIntoBid(bid: P9Bid, chapters: BidDoc['chapters']): Promise<{ items: BidItem[]; source: string }> {
+async function decomposeIntoBid(bid: P9Bid, chapters: BidDoc['chapters'], roundNo: number): Promise<{ items: BidItem[]; source: string }> {
   const { items, source } = await aiDecompose(bid, chapters);
-  const existing = new Set(children<BidItem>(bid.id, 'bid_item').map((x) => `${x.title}|${x.sourceClause}`));
+  assertRoundWritable(bid.id, roundNo);
+  const existing = new Set(children<BidItem>(bid.id, 'bid_item')
+    .filter((x) => (x.roundNo ?? 1) === roundNo && x.status !== 'cancelled').map((x) => `${x.title}|${x.sourceClause}`));
   const out: BidItem[] = [];
   const today = todayStr();
   for (const it of items) {
     if (existing.has(`${it.title}|${it.sourceClause}`)) continue;
     const rec: BidItem = {
-      ...childBase(bid, newId('BI'), 'bid_item', it.title), title: it.title, category: it.category,
+      ...childBase(bid, newId('BI'), 'bid_item', it.title, roundNo), title: it.title, category: it.category,
       sourceClause: it.sourceClause, node: it.node as BidItem['node'], assigneeId: null, assigneeRole: it.role,
       start: today, end: dateOnly(bid.deadlineAt), status: 'pending', deliverable: '', dependsOn: [],
     };
@@ -356,6 +397,7 @@ async function decomposeIntoBid(bid: P9Bid, chapters: BidDoc['chapters']): Promi
 export async function parseDoc(user: User, bidId: string, docId: string) {
   const bid = loadBid(user, bidId);
   const doc = loadChild<BidDoc>(user, bid, docId, 'bid_doc');
+  assertRoundWritable(bidId, doc.roundNo);
   let chapters = doc.chapters;
   if (!chapters.length) {
     if (!isTestMode()) throw new AppError('CONFLICT', '该文档无章节内容可解析（后端仅存元数据，文件内容解析由数据组/前端传入章节后重试）', 409);
@@ -363,7 +405,7 @@ export async function parseDoc(user: User, bidId: string, docId: string) {
   }
   saveChild({ ...doc, parseStatus: 'parsing', updatedAt: stamp() });
   try {
-    const { items, source } = await decomposeIntoBid(bid, chapters);
+    const { items, source } = await decomposeIntoBid(bid, chapters, doc.roundNo ?? 1);
     const parsed = saveChild({ ...doc, chapters, parseStatus: 'parsed', status: 'parsed', parseError: null, updatedAt: stamp() });
     // 解析完成即自动启动拆标书（§8 触发点 1）：未下发前流水线进入 decomposing（草稿已更新，待一次确认）
     let next = loadBid(user, bidId);
@@ -372,7 +414,7 @@ export async function parseDoc(user: User, bidId: string, docId: string) {
     } else if (['dispatched', 'executing'].includes(next.aiPipeline)) {
       // 已下发后新增拆解项直接成任务，不卡死已执行流程
       for (const it of items) {
-        saveChild({ ...childBase(next, newId('BT'), 'bid_task', it.title), title: it.title, bidItemId: it.id, node: it.node, assigneeId: null, assigneeRole: it.assigneeRole, dueAt: it.end, priority: 'P1', status: 'todo', source: 'decompose-after-dispatch', comments: [], result: null, completedAt: null, escalationLevel: null } as BidTask);
+        saveChild({ ...childBase(next, newId('BT'), 'bid_task', it.title, it.roundNo), title: it.title, bidItemId: it.id, node: it.node, assigneeId: null, assigneeRole: it.assigneeRole, dueAt: it.end, priority: 'P1', status: 'todo', source: 'decompose-after-dispatch', comments: [], result: null, completedAt: null, escalationLevel: null } as BidTask);
       }
     }
     return { doc: parsed, decomposed: items, source, pipeline: next.aiPipeline };
@@ -388,7 +430,7 @@ export function listMeetings(user: User, id: string) {
 export function addMeeting(user: User, id: string, body: Record<string, unknown>) {
   let bid = loadBid(user, id);
   const m: BidMeeting = {
-    ...childBase(bid, newId('MT'), 'bid_meeting', String(body.title)), title: String(body.title),
+    ...childBase(bid, newId('MT'), 'bid_meeting', String(body.title), requestedRound(id, body.roundNo)), title: String(body.title),
     meetingType: String(body.meetingType || '内部会'), startsAt: String(body.startsAt),
     endsAt: body.endsAt ? String(body.endsAt) : null, participants: (body.participants as string[]) || [],
     organizer: user.id, status: 'scheduled', minutes: String(body.minutes || ''), recording: String(body.recording || ''),
@@ -411,7 +453,7 @@ export function listTodos(user: User, id: string, q: Record<string, string>) {
 export function addTodo(user: User, id: string, body: Record<string, unknown>) {
   let bid = loadBid(user, id);
   const task: BidTask = {
-    ...childBase(bid, newId('BT'), 'bid_task', String(body.title)), title: String(body.title),
+    ...childBase(bid, newId('BT'), 'bid_task', String(body.title), requestedRound(id, body.roundNo)), title: String(body.title),
     bidItemId: null, node: (body.node as BidTask['node']) ?? bid.currentNode,
     assigneeId: (body.assigneeId as string | null) ?? null, assigneeRole: String(body.assigneeRole || ''),
     dueAt: String(body.dueAt || dateOnly(bid.deadlineAt)), priority: (body.priority as BidTask['priority']) || 'P1',
@@ -424,6 +466,7 @@ export function addTodo(user: User, id: string, body: Record<string, unknown>) {
 export function completeTodo(user: User, bidId: string, taskId: string, body: { outcome: string; note: string }) {
   let bid = loadBid(user, bidId);
   const task = loadChild<BidTask>(user, bid, taskId, 'bid_task');
+  assertRoundWritable(bidId, task.roundNo);
   const statusMap: Record<string, BidTask['status']> = { completed: 'done', partial: 'partial', cancelled: 'cancelled', delayed: 'delayed' };
   const status = statusMap[body.outcome] || 'done';
   const next = saveChild({ ...task, status, completedAt: status === 'done' ? stamp() : null, updatedAt: stamp(),
@@ -456,6 +499,7 @@ export function commentTodo(user: User, bidId: string, taskId: string, text: str
 export function reopenTodo(user: User, bidId: string, taskId: string) {
   const bid = loadBid(user, bidId);
   const task = loadChild<BidTask>(user, bid, taskId, 'bid_task');
+  assertRoundWritable(bidId, task.roundNo);
   if (task.status === 'todo' || task.status === 'in_progress') throw new AppError('CONFLICT', '该待办尚未完成，无需重新打开', 409);
   return reopenTaskRecord(bid, task, user);
 }
@@ -473,7 +517,7 @@ export function listClarifications(user: User, id: string, q: Record<string, str
 export function addClarification(user: User, id: string, body: Record<string, unknown>) {
   const bid = loadBid(user, id);
   const c: Clarification = {
-    ...childBase(bid, newId('CL'), 'clarification', String(body.question).slice(0, 200)), phase: (body.phase as Clarification['phase']) || 'pre-bid',
+    ...childBase(bid, newId('CL'), 'clarification', String(body.question).slice(0, 200), requestedRound(id, body.roundNo)), phase: (body.phase as Clarification['phase']) || 'pre-bid',
     clarType: (body.clarType as Clarification['clarType']) || 'technical', question: String(body.question),
     answer: String(body.answer || ''), ownerId: (body.ownerId as string | null) ?? null,
     dueAt: (body.dueAt as string | null) ?? null, status: body.answer ? 'answered' : 'open',
@@ -544,40 +588,157 @@ export function diffQuoteVersions(prev: QuoteVersion | undefined, curr: QuoteVer
     status: curr.status === 'confirmed' ? 'confirmed' : 'pending',
   }));
 }
+function latestQuoteForRound(quotes: QuoteVersion[], roundNo: number) {
+  return quotes.filter((quote) => (quote.roundNo ?? 1) === roundNo)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt)
+      || b.version.localeCompare(a.version, undefined, { numeric: true }))[0];
+}
 export function getBafo(user: User, id: string) {
-  const bid = loadBid(user, id);
-  const c = collections(id);
-  const rounds = c.rounds.sort((a, b) => a.roundNo - b.roundNo);
-  const latestQuote = (roundNo: number) => {
-    const qs = c.quotes.filter((x) => x.roundNo === roundNo).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
-    return qs[0];
-  };
+  loadBid(user, id);
+  const { rounds, quotes } = collections(id);
+  const versions = rounds.map((r) => ({ round: r.label, quote: latestQuoteForRound(quotes, r.roundNo) || null }));
   const diffs: Record<string, ReturnType<typeof diffQuoteVersions>> = {};
-  for (let i = 1; i < rounds.length; i++) diffs[`${rounds[i - 1].label}→${rounds[i].label}`] = diffQuoteVersions(latestQuote(rounds[i - 1].roundNo), latestQuote(rounds[i].roundNo));
-  const last = rounds[rounds.length - 1];
-  const lastQuote = last ? latestQuote(last.roundNo) : undefined;
+  for (let i = 1; i < versions.length; i++) {
+    const [prev, curr] = [versions[i - 1], versions[i]];
+    diffs[`${prev.round}→${curr.round}`] = diffQuoteVersions(prev.quote ?? undefined, curr.quote ?? undefined);
+  }
+  const current = rounds.find((r) => r.status === 'current');
+  const currentQuote = current && latestQuoteForRound(quotes, current.roundNo);
   return {
-    bidId: id, currentRound: currentRoundLabel(id), rounds,
-    versions: rounds.map((r) => ({ round: r.label, quote: latestQuote(r.roundNo) || null })),
-    diffs, finalDefinition: lastQuote ? `最终版 = 最新技术方案 + 报价单 ${lastQuote.version}（${last?.label}，严格权限）` : '暂无报价版本',
+    bidId: id, currentRound: current?.label || 'R1', rounds, versions, diffs,
+    finalDefinition: currentQuote ? `最终版 = 最新技术方案 + 报价单 ${currentQuote.version}（${current.label} · ${current.name}，严格权限）` : '暂无报价版本',
   };
 }
-export function createBafoRound(user: User, id: string, body: Record<string, unknown>) {
-  let bid = loadBid(user, id);
-  const rounds = children<BidRound>(id, 'bid_round').sort((a, b) => b.roundNo - a.roundNo);
-  const nextNo = (rounds[0]?.roundNo || 0) + 1;
-  const prevQuotes = children<QuoteVersion>(id, 'quote_version').filter((x) => x.roundNo === (rounds[0]?.roundNo || 0)).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
-  const prev = prevQuotes[0];
-  const round: BidRound = { ...childBase(bid, newId('BR'), 'bid_round', `R${nextNo}`), roundNo: nextNo, label: `R${nextNo}`, status: 'pending', summary: String(body.summary || '') };
-  saveChild(round);
-  const quote: QuoteVersion = {
-    ...childBase(bid, newId('QV'), 'quote_version', `报价单 v${nextNo}`), roundNo: nextNo, version: `v${nextNo}`,
-    fields: { ...(prev?.fields || {}), ...((body.fields as Record<string, string>) || {}) }, status: 'pending',
+
+function newRound(bid: P9Bid, roundNo: number, body: CreateRound): BidRound {
+  const label = `R${roundNo}`;
+  return {
+    ...childBase(bid, newId('BR'), 'bid_round', body.name), roundNo, label, status: 'current',
+    startedAt: stamp(), dueAt: body.dueAt || null, final: body.final ?? false, locked: false, summary: body.reason || '',
   };
-  saveChild(quote);
-  bid = saveBid({ ...bid });
-  if (bid.currentNode === 7) bid = nudge(bid); // 进入 BAFO 节点
-  return { round, quoteVersion: quote, diffsVsPrevious: diffQuoteVersions(prev, quote) };
+}
+type RoundOperation =
+  | { type: 'advance'; fromRoundNo: number; toRoundNo: number; reason: string; locked: boolean; carriedFrom: string[] }
+  | { type: 'rollback'; fromRoundNo: number; toRoundNo: number; reason: string; cancelledTaskIds: string[]; cancelledItemIds: string[] };
+function logRoundOperation(user: User, bid: P9Bid, operation: RoundOperation) {
+  const { id } = bid;
+  put('p9_round_history', newId('RH'), { bidId: id, by: user.id, author: user.name, at: stamp(), ...operation }, user.id, id);
+  saveBid(bid);
+}
+function updateRounds<T>(apply: () => T): T {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = apply();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+function advanceRound(user: User, id: string, body: Omit<CreateRound, 'name'> & { name?: string }, fields?: Record<string, string>) {
+  return updateRounds(() => {
+    const bid = loadBid(user, id);
+    const { rounds, quotes, items, tasks } = collections(id);
+    const previous = rounds.find((r) => r.status === 'current') ?? newRound(bid, 1, { name: defaultRoundName(1), reason: '首轮' });
+    const nextNo = (rounds.at(-1)?.roundNo ?? previous.roundNo) + 1;
+    const round = newRound(bid, nextNo, { ...body, name: body.name ?? defaultRoundName(nextNo) });
+    const prevQuote = latestQuoteForRound(quotes, previous.roundNo);
+    const quote: QuoteVersion = {
+      ...childBase(bid, newId('QV'), 'quote_version', `报价单 v${nextNo}`), roundNo: nextNo, version: `v${nextNo}`,
+      fields: { ...prevQuote?.fields, ...fields }, status: 'pending',
+    };
+    const ids = [...new Set(body.carryDeliveryTaskIds ?? [])];
+    const candidates = ids.length ? new Map(board(user, id).stages.flatMap((stage) => stage.tasks).map((t) => [t.id, t])) : new Map();
+    const copiedTasks: BidTask[] = [];
+    const missingTaskIds: string[] = [];
+    for (const key of ids) {
+      const task = candidates.get(key);
+      if (!task) {
+        missingTaskIds.push(key);
+        continue;
+      }
+      const source = tasks.find((t) => t.id === task.recordId);
+      const bidItemId = source?.bidItemId ?? task.bidItemId ?? null;
+      const item = items.find((i) => i.id === bidItemId);
+      const title = task.output || task.title;
+      copiedTasks.push(saveChild({
+        ...childBase(bid, newId('BT'), 'bid_task', title, nextNo), title, bidItemId, node: task.node as BidTask['node'],
+        assigneeId: source?.assigneeId ?? item?.assigneeId ?? (!task.recordId && task.assigned ? bid.ownerId : null),
+        assigneeRole: source?.assigneeRole ?? item?.assigneeRole ?? '', dueAt: round.dueAt || task.due,
+        assigneeName: source?.assigneeName ?? item?.assigneeName, tenderSide: task.side,
+        priority: source?.priority ?? 'P1', status: 'todo', source: 'round-carry', carriedFrom: key,
+        comments: [], result: null, completedAt: null, escalationLevel: null,
+      }));
+    }
+    const locked = body.lockPrevious ?? false;
+    saveChild({ ...previous, status: 'done', locked });
+    const created = saveChild(round);
+    const quoteVersion = saveChild(quote);
+    logRoundOperation(user, bid, { type: 'advance', fromRoundNo: previous.roundNo, toRoundNo: nextNo, reason: round.summary, locked, carriedFrom: copiedTasks.map((t) => t.carriedFrom!) });
+    return { round: created, rounds: roundsForBid(id), quoteVersion, copiedTasks, missingTaskIds, diffsVsPrevious: diffQuoteVersions(prevQuote, quoteVersion) };
+  });
+}
+export function createRound(user: User, id: string, body: CreateRound) {
+  const { diffsVsPrevious: _legacyDiffs, ...result } = advanceRound(user, id, body);
+  return result;
+}
+export function createBafoRound(user: User, id: string, body: { summary?: string; fields?: Record<string, string> }) {
+  const { round, quoteVersion, diffsVsPrevious } = advanceRound(user, id, { reason: body.summary }, body.fields);
+  return { round, quoteVersion, diffsVsPrevious };
+}
+export function patchRound(user: User, id: string, roundNo: number, body: PatchRound) {
+  return updateRounds(() => {
+    loadBid(user, id);
+    const round = roundsForBid(id).find((r) => r.roundNo === roundNo);
+    if (!round) throw new AppError('NOT_FOUND', '投标轮次不存在', 404);
+    if (round.status === 'cancelled') throw new AppError('CONFLICT', '已撤销的轮次不能修改', 409);
+    if (body.locked !== undefined && round.status !== 'done') {
+      throw new AppError('INVALID_ARGUMENT', '只有已结束的轮次可以修改锁定状态', 400);
+    }
+    const updated = saveChild({
+      ...round, ...body,
+      dueAt: body.dueAt === undefined ? round.dueAt : body.dueAt || null,
+    });
+    return { round: updated, rounds: roundsForBid(id) };
+  });
+}
+export function rollbackRound(user: User, id: string, { toRoundNo, reason }: RollbackRound) {
+  return updateRounds(() => {
+    const bid = loadBid(user, id);
+    const { rounds, tasks, items } = collections(id);
+    const target = rounds.find((r) => r.roundNo === toRoundNo);
+    if (target?.status !== 'done') throw new AppError('INVALID_ARGUMENT', '请选择一个已结束的轮次作为回退目标', 400);
+    if (!reason.trim()) throw new AppError('INVALID_ARGUMENT', '请填写回退原因', 400);
+    const now = stamp();
+    const note = `轮次回退到 R${toRoundNo}：${reason}`;
+    for (const round of rounds) {
+      if (round.roundNo > toRoundNo && round.status !== 'cancelled') {
+        saveChild({ ...round, status: 'cancelled', cancelledReason: reason });
+      }
+    }
+    saveChild({ ...target, status: 'current', locked: false });
+    const cancelledTaskIds: string[] = [];
+    for (const task of tasks) {
+      if ((task.roundNo ?? 1) <= toRoundNo || task.status === 'done' || task.status === 'cancelled') continue;
+      saveChild({
+        ...task, status: 'cancelled', result: { outcome: 'cancelled', note, at: now, by: user.id },
+        comments: [...(task.comments ?? []), { id: newId('CM'), author: '系统', text: note, at: now }],
+      });
+      cancelledTaskIds.push(task.id);
+    }
+    const cancelledItemIds: string[] = [];
+    for (const item of items) {
+      if ((item.roundNo ?? 1) <= toRoundNo || ['done', 'completed', 'archived', '已完成', '已归档', 'cancelled', '已取消'].includes(item.status)) continue;
+      saveChild({ ...item, status: 'cancelled' });
+      cancelledItemIds.push(item.id);
+    }
+    logRoundOperation(user, bid, {
+      type: 'rollback', fromRoundNo: rounds.find((r) => r.status === 'current')!.roundNo, toRoundNo, reason,
+      cancelledTaskIds, cancelledItemIds,
+    });
+    return { rounds: roundsForBid(id), cancelledTaskIds, cancelledItemIds };
+  });
 }
 export function listQuoteVersions(user: User, id: string) {
   const bid = loadBid(user, id);
@@ -646,13 +807,13 @@ export async function aiDecomposeRoute(user: User, id: string, documentId?: stri
   const docs = children<BidDoc>(id, 'bid_doc');
   const doc = documentId ? docs.find((d) => d.id === documentId) : docs[docs.length - 1];
   if (!doc) throw new AppError('CONFLICT', '尚无招标文件可拆解，须先上传文档', 409);
-  const { items, source } = await decomposeIntoBid(bid, doc.chapters.length ? doc.chapters : DEFAULT_CHAPTERS);
+  const { items, source } = await decomposeIntoBid(bid, doc.chapters.length ? doc.chapters : DEFAULT_CHAPTERS, doc.roundNo ?? 1);
   let next = loadBid(user, id);
   if (['idle', 'planning', 'plan_draft', 'decomposing'].includes(next.aiPipeline)) {
     next = saveBid({ ...next, aiPipeline: 'decomposing', aiLastError: null });
   } else if (['dispatched', 'executing'].includes(next.aiPipeline)) {
     for (const it of items) {
-      saveChild({ ...childBase(next, newId('BT'), 'bid_task', it.title), title: it.title, bidItemId: it.id, node: it.node, assigneeId: null, assigneeRole: it.assigneeRole, dueAt: it.end, priority: 'P1', status: 'todo', source: 'decompose-after-dispatch', comments: [], result: null, completedAt: null, escalationLevel: null } as BidTask);
+      saveChild({ ...childBase(next, newId('BT'), 'bid_task', it.title, it.roundNo), title: it.title, bidItemId: it.id, node: it.node, assigneeId: null, assigneeRole: it.assigneeRole, dueAt: it.end, priority: 'P1', status: 'todo', source: 'decompose-after-dispatch', comments: [], result: null, completedAt: null, escalationLevel: null } as BidTask);
     }
   }
   return { pipeline: next.aiPipeline, decomposed: items, source, note: '拆解已更新计划；下发前须用户一次确认（POST ai/dispatch）' };
@@ -666,7 +827,8 @@ export function aiDispatch(user: User, id: string) {
   const settings = settingsForBid(bid);
   if (!settings.selectedSide) throw new AppError('CONFLICT','请在计划页选择本标书的标侧',409);
   const draft = currentDraft(bid,settings);
-  const existingItems = children<BidItem>(id, 'bid_item');
+  const roundNo = currentRoundForBid(id)?.roundNo ?? 1;
+  const existingItems = children<BidItem>(id, 'bid_item').filter((item) => (item.roundNo ?? 1) === roundNo && item.status !== 'cancelled');
   const byTitle = new Map(existingItems.map((x) => [x.title, x]));
   const tasks: BidTask[] = [];
   const mkTask = (title: string, bidItemId: string | null, node: number, assigneeId: string | null, role: string, dueAt: string): BidTask => {
@@ -739,17 +901,17 @@ export function aiCheck(user: User, id: string) {
 export async function parseTenderForBid(user: User, bidId: string, input: { sample?: string; projectType?: TenderProjectType; upload?: { name: string; files: SourceFile[] } }, onProgress?: (p: TenderProgress) => void, deps: { grouper?: Grouper } = {}) {
   return runInParseStats(async () => {
     const bid = loadBid(user, bidId);
+    const roundNo = currentRoundForBid(bidId)?.roundNo ?? 1;
     const rules = getRules();
     const result = input.sample
       ? await parseSample(user.name, input.sample, onProgress, input.projectType)
       : await parseUpload(user.name, input.upload?.name || '', input.upload?.files || [], onProgress, input.projectType);
     const doc: BidDoc = {
-      ...childBase(bid, newId('DOC'), 'bid_doc', result.packageName), filename: result.packageName,
+      ...childBase(bid, newId('DOC'), 'bid_doc', result.packageName, roundNo), filename: result.packageName,
       category: '招标文件原件', version: 'v' + (children<BidDoc>(bid.id, 'bid_doc').filter((d) => d.tenderRunId).length + 1),
       size: `${result.stats.files} 个文件 · ${result.stats.pages} 页`, uploader: user.id, status: 'parsed',
       chapters: [], parseStatus: 'parsed', parseError: null, tenderRunId: result.id,
     };
-    saveChild(doc);
     applyFeedback(bid.id, result, rules);
     // 模型判断过的结果再归纳成工作项；没配模型或判断没走模型时按「类别 + 文件」分组
     const grouper = deps.grouper ?? (result.judge?.mode === 'model' && rules.judge.enabled && modelStatus().configured ? makeGrouper() : undefined);
@@ -760,7 +922,9 @@ export async function parseTenderForBid(user: User, bidId: string, input: { samp
       }
       catch { result.workItems = undefined; }
     }
-    const out = syncTenderItems(bid, result, rules.modules, rules.items);
+    assertRoundWritable(bidId, roundNo);
+    saveChild(doc);
+    const out = syncTenderItems(bid, result, rules.modules, rules.items, roundNo);
     let next = loadBid(user, bidId);
     if (['idle', 'planning', 'plan_draft', 'decomposing'].includes(next.aiPipeline)) next = saveBid({ ...next, aiPipeline: 'decomposing', aiLastError: null });
     next = persistSchedule(next, applyPublication(settingsForBid(next), result.fields.find((field) => field.key === 'published')));
@@ -799,14 +963,14 @@ function planTenderItems(result: TenderParseResult, modules: ChecklistModule[]) 
 }
 
 /** 写回当前分组。已开始的条目不动，已移空的待办条目清零留痕。 */
-function syncTenderItems(bid: P9Bid, result: TenderParseResult, modules: ChecklistModule[], reviewItems: ReviewItem[]) {
+function syncTenderItems(bid: P9Bid, result: TenderParseResult, modules: ChecklistModule[], reviewItems: ReviewItem[], roundNo: number) {
   const stopGrouping = startParsePhase('group');
   const plan = planTenderItems(result, modules);
   const reviewById = new Map(reviewItems.filter(({ enabled }) => enabled).map((item) => [item.id, item]));
   const groups = new Map(plan.map((p) => [p.w.key, p.its]));
   const meta = new Map(plan.map((p) => [p.w.key, p.w]));
   stopGrouping();
-  const existing = new Map(children<BidItem>(bid.id, 'bid_item').filter((x) => x.tenderKey).map((x) => [String(x.tenderKey), x]));
+  const existing = new Map(children<BidItem>(bid.id, 'bid_item').filter((x) => x.tenderKey && (x.roundNo ?? 1) === roundNo).map((x) => [String(x.tenderKey), x]));
   const today = todayStr();
   const fallbackEnd = dateOnly(bid.deadlineAt);
   const out: BidItem[] = [];
@@ -832,7 +996,7 @@ function syncTenderItems(bid: P9Bid, result: TenderParseResult, modules: Checkli
     if (prev && prev.status !== 'pending') continue;
     const rec: BidItem = prev
       ? { ...prev, ...fields, updatedAt: stamp() }
-      : { ...childBase(bid, newId('BI'), 'bid_item', fields.title), ...fields, node: 3 as BidItem['node'], assigneeId: null, start: today, status: 'pending', dependsOn: [] };
+      : { ...childBase(bid, newId('BI'), 'bid_item', fields.title, roundNo), ...fields, node: 3 as BidItem['node'], assigneeId: null, start: today, status: 'pending', dependsOn: [] };
     out.push(saveChild(rec));
   }
   for (const [key, prev] of existing) {
@@ -846,8 +1010,7 @@ const reviewer = (user: User) => {
   return user;
 };
 const latestRun = (bidId: string) => {
-  const ver = (d: BidDoc) => Number(String(d.version).replace(/\D/g, '')) || 0;
-  const doc = children<BidDoc>(bidId, 'bid_doc').filter((d) => d.tenderRunId).sort((a, b) => ver(b) - ver(a))[0];
+  const doc = latestTenderDoc(bidId);
   if (!doc) throw new AppError('NOT_FOUND', '这个投标还没有解析结果', 404);
   return getRun(String(doc.tenderRunId));
 };
@@ -857,6 +1020,8 @@ export function reviewTenderClause(user: User, bidId: string, key: string, body:
   reviewer(user);
   if (runningJobForBid(bidId)) throw new AppError('CONFLICT', '正在解析，请等解析完成后再改判', 409);
   assertEditable(bidId);
+  const doc = latestTenderDoc(bidId);
+  assertRoundWritable(bidId, doc?.roundNo);
   const run = latestRun(bidId);
   const rules = getRules();
   const category = body.category;
@@ -873,7 +1038,7 @@ export function reviewTenderClause(user: User, bidId: string, key: string, body:
     }
   }
   const result = reviewClause(user.name, bidId, run, rules, key, body);
-  syncTenderItems(bid, result, rules.modules, rules.items);
+  syncTenderItems(bid, result, rules.modules, rules.items, doc?.roundNo ?? 1);
   put('tender_runs', result.id, result);
   return tenderForBid(user, bidId);
 }
@@ -887,7 +1052,8 @@ export function reviewTenderClause(user: User, bidId: string, key: string, body:
 export type BsdState = { status: 'pending' | 'approved' | 'rejected'; version: string; submittedBy: string; submittedAt: string; reviewedBy?: string; reviewedAt?: string; notes?: string; dispatched?: number };
 const latestTenderDoc = (bidId: string) => {
   const ver = (d: BidDoc) => Number(String(d.version).replace(/\D/g, '')) || 0;
-  return children<BidDoc>(bidId, 'bid_doc').filter((d) => d.tenderRunId).sort((a, b) => ver(b) - ver(a))[0];
+  const cancelled = new Set(roundsForBid(bidId).filter((r) => r.status === 'cancelled').map((r) => r.roundNo));
+  return children<BidDoc>(bidId, 'bid_doc').filter((d) => d.tenderRunId && !cancelled.has(d.roundNo ?? 1)).sort((a, b) => ver(b) - ver(a))[0];
 };
 const bsdOf = (bidId: string) => (latestTenderDoc(bidId)?.bsd as BsdState | undefined) || null;
 /** 已提交或已通过时不能再改分解结果 */
@@ -896,21 +1062,23 @@ const assertEditable = (bidId: string) => {
   if (b?.status === 'pending') throw new AppError('CONFLICT', '拆标分解表正在 BSD 审核，审核完成前不能修改', 409);
   if (b?.status === 'approved') throw new AppError('CONFLICT', '拆标分解表已通过 BSD 审核并下发，如需修改请上传新版', 409);
 };
-const tenderItems = (bidId: string) => children<BidItem>(bidId, 'bid_item').filter((x) => x.tenderKey && (x.requirementCount || x.status !== 'pending'));
+const tenderItems = (bidId: string, roundNo: number) => children<BidItem>(bidId, 'bid_item')
+  .filter((x) => (x.roundNo ?? 1) === roundNo && x.tenderKey && x.status !== 'cancelled' && (x.requirementCount || x.status !== 'pending'));
 export function submitTenderBsd(user: User, bidId: string, notes?: string) {
   const bid = loadBid(user, bidId);
   if (runningJobForBid(bidId)) throw new AppError('CONFLICT', '正在解析，请等解析完成后再提交', 409);
   const doc = latestTenderDoc(bidId);
   if (!doc) throw new AppError('CONFLICT', '还没有拆标分解表可提交', 409);
+  assertRoundWritable(bidId, doc.roundNo);
   const cur = doc.bsd as BsdState | undefined;
   if (cur?.status === 'pending') throw new AppError('CONFLICT', '已经提交 BSD 审核，请等审核结果', 409);
   if (cur?.status === 'approved') throw new AppError('CONFLICT', '这一版已通过 BSD 审核', 409);
-  const items = tenderItems(bidId);
+  const items = tenderItems(bidId, doc.roundNo ?? 1);
   if (!items.length) throw new AppError('CONFLICT', '拆标分解表是空的，不能提交', 409);
   const review = items.reduce((n, x) => n + Number(x.reviewCount || 0), 0);
   const bsd: BsdState = { status: 'pending', version: doc.version, submittedBy: user.name, submittedAt: stamp(), notes: notes || '' };
   saveChild({ ...doc, bsd, updatedAt: stamp() });
-  saveChild({ ...childBase(bid, newId('BT'), 'bid_task', `审核拆标分解表 ${doc.version}`), title: `审核拆标分解表 ${doc.version}（${items.length} 个工作项${review ? `，${review} 条待确认` : ''}）`, bidItemId: null, node: 2, assigneeId: null, assigneeRole: 'BSD', dueAt: addDays(todayStr(), 1), priority: 'P0', status: 'todo', source: 'tender-bsd', comments: [], result: null, completedAt: null, escalationLevel: null } as BidTask);
+  saveChild({ ...childBase(bid, newId('BT'), 'bid_task', `审核拆标分解表 ${doc.version}`, doc.roundNo ?? 1), title: `审核拆标分解表 ${doc.version}（${items.length} 个工作项${review ? `，${review} 条待确认` : ''}）`, bidItemId: null, node: 2, assigneeId: null, assigneeRole: 'BSD', dueAt: addDays(todayStr(), 1), priority: 'P0', status: 'todo', source: 'tender-bsd', comments: [], result: null, completedAt: null, escalationLevel: null } as BidTask);
   return tenderForBid(user, bidId);
 }
 export function reviewTenderBsd(user: User, bidId: string, body: { decision: 'approve' | 'reject'; notes?: string }) {
@@ -919,26 +1087,27 @@ export function reviewTenderBsd(user: User, bidId: string, body: { decision: 'ap
   const doc = latestTenderDoc(bidId);
   const cur = doc?.bsd as BsdState | undefined;
   if (!doc || cur?.status !== 'pending') throw new AppError('CONFLICT', '没有待审核的拆标分解表', 409);
+  assertRoundWritable(bidId, doc.roundNo);
   if (body.decision === 'reject' && !body.notes?.trim()) throw new AppError('INVALID_ARGUMENT', '退回时请写明修改意见', 400);
   const now = stamp();
   // 关掉这一版的审核待办
-  for (const t of children<BidTask>(bidId, 'bid_task').filter((t) => t.source === 'tender-bsd' && t.status !== 'done' && t.status !== 'cancelled')) {
+  for (const t of children<BidTask>(bidId, 'bid_task').filter((t) => t.source === 'tender-bsd' && (t.roundNo ?? 1) === (doc.roundNo ?? 1) && t.status !== 'done' && t.status !== 'cancelled')) {
     saveChild({ ...t, status: 'done', completedAt: now, result: { outcome: body.decision === 'approve' ? '通过' : '退回', note: body.notes || '', at: now, by: user.name }, updatedAt: now });
   }
   if (body.decision === 'reject') {
     saveChild({ ...doc, bsd: { ...cur, status: 'rejected', reviewedBy: user.name, reviewedAt: now, notes: body.notes }, updatedAt: now });
-    saveChild({ ...childBase(bid, newId('BT'), 'bid_task', '按 BSD 意见修改拆标分解表'), title: `按 BSD 意见修改拆标分解表 ${doc.version}：${body.notes!.slice(0, 60)}`, bidItemId: null, node: 2, assigneeId: null, assigneeRole: 'PM', dueAt: addDays(todayStr(), 1), priority: 'P0', status: 'todo', source: 'tender-bsd-rework', comments: [], result: null, completedAt: null, escalationLevel: null } as BidTask);
+    saveChild({ ...childBase(bid, newId('BT'), 'bid_task', '按 BSD 意见修改拆标分解表', doc.roundNo ?? 1), title: `按 BSD 意见修改拆标分解表 ${doc.version}：${body.notes!.slice(0, 60)}`, bidItemId: null, node: 2, assigneeId: null, assigneeRole: 'PM', dueAt: addDays(todayStr(), 1), priority: 'P0', status: 'todo', source: 'tender-bsd-rework', comments: [], result: null, completedAt: null, escalationLevel: null } as BidTask);
     return tenderForBid(user, bidId);
   }
   // 通过：没开始的分解条目下发成任务；已有任务的不重复建
   const tasks = children<BidTask>(bidId, 'bid_task');
   let dispatched = 0;
-  for (const it of tenderItems(bidId)) {
+  for (const it of tenderItems(bidId, doc.roundNo ?? 1)) {
     if (!Number(it.requirementCount)) continue;
     if (it.status === 'pending') saveChild({ ...it, status: 'dispatched', updatedAt: now });
     if (tasks.some((t) => t.bidItemId === it.id && t.status !== 'cancelled')) continue;
     const review = Number(it.reviewCount || 0);
-    saveChild({ ...childBase(bid, newId('BT'), 'bid_task', it.title), title: it.title, bidItemId: it.id, node: it.node, assigneeId: it.assigneeId, assigneeRole: it.assigneeRole, dueAt: it.end, priority: Number(it.mandatoryCount) ? 'P0' : 'P1', status: 'todo', source: 'tender-dispatch', comments: review ? [{ id: newId('CM'), author: 'BSD', text: `有 ${review} 条要求待确认，处理时先核对`, at: now }] : [], result: null, completedAt: null, escalationLevel: null } as BidTask);
+    saveChild({ ...childBase(bid, newId('BT'), 'bid_task', it.title, it.roundNo ?? 1), title: it.title, bidItemId: it.id, node: it.node, assigneeId: it.assigneeId, assigneeRole: it.assigneeRole, dueAt: it.end, priority: Number(it.mandatoryCount) ? 'P0' : 'P1', status: 'todo', source: 'tender-dispatch', comments: review ? [{ id: newId('CM'), author: 'BSD', text: `有 ${review} 条要求待确认，处理时先核对`, at: now }] : [], result: null, completedAt: null, escalationLevel: null } as BidTask);
     dispatched++;
   }
   saveChild({ ...doc, bsd: { ...cur, status: 'approved', reviewedBy: user.name, reviewedAt: now, notes: body.notes || '', dispatched }, updatedAt: now });
@@ -954,7 +1123,8 @@ export function tenderExcluded(user: User, bidId: string) {
 export function startTenderJobForBid(user: User, bidId: string, input: { sample?: string; projectType?: TenderProjectType; upload?: { name: string; files: SourceFile[] } }) {
   loadBid(user, bidId);
   if (runningJobForBid(bidId)) throw new AppError('CONFLICT', '这个投标正在解析，请等当前解析完成', 409);
-  if (bsdOf(bidId)?.status === 'pending') throw new AppError('CONFLICT', '拆标分解表正在 BSD 审核，审核完成前不能重新解析', 409);
+  const doc = latestTenderDoc(bidId);
+  if ((doc?.roundNo ?? 1) === (currentRoundForBid(bidId)?.roundNo ?? 1) && (doc?.bsd as BsdState | undefined)?.status === 'pending') throw new AppError('CONFLICT', '拆标分解表正在 BSD 审核，审核完成前不能重新解析', 409);
   const name = input.upload?.name || input.sample?.split('/').pop() || '招标文件';
   return startJob(user.name, name, bidId, async (onProgress) => ({ runId: (await parseTenderForBid(user, bidId, input, onProgress)).result.id }));
 }
@@ -963,12 +1133,11 @@ export function tenderForBid(user: User, bidId: string) {
   loadBid(user, bidId);
   const job = runningJobForBid(bidId) || null;
   // 业务时钟可能固定，createdAt 会相同，按版本号取最新
-  const ver = (d: BidDoc) => Number(String(d.version).replace(/\D/g, '')) || 0;
-  const doc = children<BidDoc>(bidId, 'bid_doc').filter((d) => d.tenderRunId).sort((a, b) => ver(b) - ver(a))[0];
+  const doc = latestTenderDoc(bidId);
   const canReview = user.role === 'admin' || user.role === 'manager';
   if (!doc) return { doc: null, result: null, items: [], job, canReview, bsd: null };
   const bsd = (doc.bsd as BsdState | undefined) || null;
-  const items = children<BidItem>(bidId, 'bid_item').filter((x) => x.tenderKey && (x.requirementCount || x.status !== 'pending'));
+  const items = tenderItems(bidId, doc.roundNo ?? 1);
   // 提交或通过后分解表只读
   return { doc, result: getRun(String(doc.tenderRunId)), items, job, canReview: canReview && !['pending', 'approved'].includes(String(bsd?.status)), canBsd: canReview, bsd };
 }

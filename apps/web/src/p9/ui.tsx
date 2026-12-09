@@ -12,9 +12,9 @@ export function Pill({ tone = 'blue', shape = 'round', children, dot, className 
   return <span className={cx('p9-pill', 'tone-' + tone, shape === 'tag' && 'is-tag', className)}>{dot && <i className="p9-pill-dot" />}{children}</span>;
 }
 
-/** 轮次药丸：R1 灰、R2+ 主色。 */
-export function RoundTag({ round, label }: { round: string; label?: string }) {
-  return <span className={cx('p9-round', round === 'R1' ? 'is-past' : 'is-now')}>{round}{label ? ' · ' + label : ''}</span>;
+/** 轮次药丸：当前轮主色、其他轮灰。now 不传时按旧规则（R1 灰）。页面里优先用 round-tag.tsx 的 RoundBadge（自动带名称与当前轮）。 */
+export function RoundTag({ round, label, now, title }: { round: string; label?: string; now?: boolean; title?: string }) {
+  return <span className={cx('p9-round', (now ?? round !== 'R1') ? 'is-now' : 'is-past')} title={title}>{round}{label ? ' · ' + label : ''}</span>;
 }
 
 type BtnKind = 'primary' | 'outline' | 'ghost' | 'ai' | 'soft' | 'danger';

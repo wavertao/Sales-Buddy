@@ -21,15 +21,15 @@ export function personalTaskGroups(rows: D.Todo[]): Record<PersonalTaskFilter,D.
   };
 }
 
-export function projectTodoRows(board: DeliveryBoard, projectTodos: D.Todo[], bidRound: string) {
+export function projectTodoRows(board: DeliveryBoard, projectTodos: D.Todo[]) {
   const links = board.stages.flatMap(stage=>stage.tasks.map(task=>({task,stage})));
   const byRecord = new Map(projectTodos.map(t=>[t.id,t]));
-  const round = bidRound === '首轮' ? 'R1' : bidRound === '第二轮' ? 'R2' : bidRound;
   const deliveryRows = links.map(({task,stage}): D.Todo => {
     const source = task.recordId ? byRecord.get(task.recordId) : undefined;
     const overdue = !delivered(task) && !!task.due && task.due < board.today;
     const title = task.output || task.title;
-    return {...source, id:'delivery:'+task.id, title, full:title, src:stage.name, round:source?.round || round,
+    return {...source, id:'delivery:'+task.id, title, full:title, src:stage.name, // 所属轮次：交付物自己的 roundNo（011 起）优先，否则跟随关联待办，再否则 R1（旧数据不迁移）
+      round:task.roundNo ? 'R'+task.roundNo : source?.round || 'R1', roundNo:task.roundNo || source?.roundNo || 1,
       deliveryRequirement:task.requirement, owner:task.owner, due:task.due || '待排期', pri:source?.pri || (overdue ? 'P0' : 'P2'),
       mine:task.mine, overdue, status:task.state, comments:source?.comments || []};
   });

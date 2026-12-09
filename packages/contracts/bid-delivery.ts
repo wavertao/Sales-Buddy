@@ -4,6 +4,10 @@ export interface DeliveryTask {
   side: TenderSide; id: string; recordId?: string; bidItemId?: string; title: string; node: number; owner: string; mine: boolean; assigned: boolean;
   due: string; output: string; requirement: string; category: string; state: DeliveryState;
   filename: string; fileSize?: number; revision: number; reason: string; delayed: boolean;
+  /** 所属投标轮次（011 起）；旧数据没有，按 R1 处理 */
+  roundNo?: number;
+  /** 客户约定的递交目录（相对投标文件/轮次，如 Appendix B - Returnable Schedules/B.13 HSE）和文件名；后端 013 解析填入 */
+  customerFolder?: string; customerFileName?: string;
 }
 export interface DeliveryStage {
   side: TenderSide; key: string; rule: string; rfp?: 'feedback'|'bafo'; node: number; name: string; start: string; end: string; days: number; tasks: DeliveryTask[];
