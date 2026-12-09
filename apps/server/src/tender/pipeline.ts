@@ -656,8 +656,16 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
     const groups = groupRequirements(requirements, reviewById, c.items, selectedId);
     for (const { text, category, reviewItem, alsoInvolved } of groups) {
       const itemKey = groups.length > 1 ? key + ':req:' + clauseKey((reviewItem?.id || asModule(category) || '') + ':' + text) : key;
-      const m = { ...merged, category: asModule(reviewItem?.moduleId) || asModule(category ?? merged.category) || 'unassigned' };
-      const dedupe = cl.location ? itemKey : text.slice(0, 140).toLowerCase().replace(/[^a-z0-9一-龥]/g, '') + (matched.length ? ':' + (reviewItem?.id || m.category) : '');
+      const fragmentTag = ruleRequirements.length && !decision ? tagClause(c, text, cl.section.title) : undefined;
+      const m = {
+        ...merged,
+        category: asModule(reviewItem?.moduleId) || asModule(category ?? merged.category) || 'unassigned',
+        strength: fragmentTag ? fragmentTag.strength : merged.strength,
+        risks: fragmentTag ? fragmentTag.risks.map(({ label, severity, advice }) => ({ label, severity, advice })) : merged.risks,
+      };
+      const dedupe = cl.location ? itemKey : matched.length
+        ? JSON.stringify([text.trim().replace(/\s+/gu, ' ').toLowerCase(), reviewItem?.id || m.category])
+        : text.slice(0, 140).toLowerCase().replace(/[^a-z0-9一-龥]/g, '');
       if (seen.has(dedupe)) continue;
       seen.add(dedupe);
       // 程序校验与兜底：审查项的数值红线、标准与资质库；结论冲突以程序为准并标待确认
@@ -678,7 +686,7 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
         score: tag.score, amended: amendedSections.has(`${w.file.name}::${cl.section.title}`),
         clauseKey: itemKey, source: m.source, summary: sourceFragment ? undefined : m.summary, quote: sourceFragment ? text : m.quote, reason: m.reason, confidence: m.confidence,
         needsReview: m.needsReview || undefined, reviewReasons: m.reviewReasons.length ? m.reviewReasons : undefined,
-        ruleCategory: tag.category, ruleStrength: tag.strength,
+        ruleCategory: tag.category, ruleStrength: fragmentTag ? fragmentTag.strength : tag.strength,
         reviewItem: reviewItem?.id, applicable, alsoInvolved: alsoInvolved.length ? alsoInvolved : undefined, checks: pc.checks.length ? pc.checks : undefined,
       });
       if (verdict && !decision) valuesOf.set(items[items.length - 1], values);
