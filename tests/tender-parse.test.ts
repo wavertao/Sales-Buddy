@@ -754,6 +754,48 @@ test('容量测试和 RTE 测试按原文分别归属，同一子需求保留其
 
 });
 
+test('模型拆分后按原文子句独立标注强度和风险', async () => {
+  const cfg = rules();
+  const first = '不得在容量测试中承担无限责任';
+  const second = '必须提交原始计量记录';
+  const text = '不得在容量测试中承担无限责任，并且必须提交原始计量记录';
+  const files = [txt('招标文件正文.txt', `第四章 储能系统容量验收和技术要求\n${text}`)];
+  const childRisk = { label: '计量追溯风险', severity: 'medium', advice: '核对计量台账' };
+  const parentRisk = { label: '整段风险', severity: 'high', advice: '' };
+  const liability = cfg.risks.find((risk) => risk.id === 'r-unlimited')!.label;
+  for (const explicit of [false, true]) {
+    const judge = makeJudge(async (system, user) => {
+      assert.match(system, /仅适用于该原文片段的 strength 和 risks/);
+      const batch = JSON.parse(user) as { key: string; text: string }[];
+      return JSON.stringify({ results: batch.filter((clause) => clause.text === text).map(({ key }) => ({
+        key, isRequirement: true, party: 'bidder', category: 'technical', strength: 'mandatory',
+        risks: [parentRisk], quote: text, confidence: .9,
+        requirements: [
+          { text: first, category: 'technical', ...(explicit ? {
+            risks: [{ label: '独立高风险', severity: 'high', advice: '' }],
+          } : {}) },
+          { text: second, category: 'technical' },
+          ...(explicit ? [{ text: second, category: 'technical', strength: 'required', risks: [childRisk] }] : []),
+        ],
+      })) });
+    }, 'model', `test-fragment-strength-risk-${explicit}`);
+    const result = await parsePackage(cfg, '拆分风险', files, 'upload', { judge });
+    const [prohibited, records] = result.items;
+    assert.equal(result.items.length, 2);
+    assert.equal(prohibited.text, first);
+    assert.equal(prohibited.quote, first);
+    assert.equal(prohibited.strength, 'prohibited');
+    assert.ok(prohibited.risks.some((risk) => risk.label === liability && risk.severity === 'high'));
+    assert.equal(prohibited.risks.some((risk) => risk.label === '独立高风险'), explicit);
+    assert.equal(records.text, second);
+    assert.equal(records.quote, second);
+    assert.equal(records.strength, 'mandatory');
+    assert.deepEqual(records.risks, explicit ? [childRisk] : []);
+    assert.equal(result.items.some((item) => item.risks.some((risk) => risk.label === parentRisk.label)), false);
+    assert.ok(records.reviewReasons?.every((reason) => !/否决|高风险/.test(reason)) ?? true);
+  }
+});
+
 test('纯规则保留归属重复的独立子需求，并标注共享精确术语的审查项', async () => {
   const cfg = rules();
   cfg.modules = DEFAULT_CHECKLIST.modules;

@@ -117,8 +117,19 @@ function groupRequirements(
       ? reviewHits(items, text).find(({ item }) => selectedIds.has(item.id))?.item.id
         || (preferredId && selectedIds.has(preferredId) ? preferredId : undefined) || selectedIds.values().next().value
       : selectedIds.values().next().value;
+    let strength: Strength | undefined;
+    const risks = new Map<string, Verdict['risks'][number]>();
+    for (const entry of entries) {
+      if (entry.strength && (!strength || STRENGTH_RANK[entry.strength] > STRENGTH_RANK[strength])) strength = entry.strength;
+      for (const risk of entry.risks || []) {
+        const label = risk.label.replace(/\s+/g, '');
+        const prior = risks.get(label);
+        if (!prior || SEVERITY_RANK[risk.severity] > SEVERITY_RANK[prior.severity]) risks.set(label, risk);
+      }
+    }
     return {
-      text, category: (entries.find((req) => req.reviewItem === selectedId)?.category ?? entries[0].category) ?? undefined,
+      text, strength, risks: entries.some((entry) => entry.risks !== undefined) ? [...risks.values()] : undefined,
+      category: (entries.find((req) => req.reviewItem === selectedId)?.category ?? entries[0].category) ?? undefined,
       reviewItem: selectedId ? reviewById.get(selectedId) : undefined,
       alsoInvolved: selectedId ? [...ids].filter((id) => id !== selectedId) : [],
     };
@@ -654,14 +665,45 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
       ? { text: cl.text, reviewItem: selectedId }
       : fallback];
     const groups = groupRequirements(requirements, reviewById, c.items, selectedId);
-    for (const { text, category, reviewItem, alsoInvolved } of groups) {
+    for (const { text, category, reviewItem, alsoInvolved, strength, risks } of groups) {
       const itemKey = groups.length > 1 ? key + ':req:' + clauseKey((reviewItem?.id || asModule(category) || '') + ':' + text) : key;
-      const fragmentTag = ruleRequirements.length && !decision ? tagClause(c, text, cl.section.title) : undefined;
+      const sourceFragment = text !== cl.text;
+      const fragmentTag = sourceFragment || groups.length > 1 ? tagClause(c, text, cl.section.title) : undefined;
+      const fragmentRisks = fragmentTag?.risks.map(({ label, severity, advice }) => ({ label, severity, advice }));
+      const fragmentVerdict = fragmentTag && verdict && outcome && !decision
+        ? mergeVerdict({ keep: true, strength: fragmentTag.strength, risks: fragmentRisks || [] }, {
+          ...verdict,
+          party: 'bidder', // 适用方已在条款级确认，子句只复核强度和风险。
+          strength: strength ?? fragmentTag.strength,
+          risks: risks ?? fragmentRisks ?? [],
+        }, rules.judge.minConfidence, outcome.source)
+        : undefined;
+      if (fragmentVerdict) {
+        if (fragmentTag?.strength === 'mandatory'
+          && (!fragmentVerdict.strength || STRENGTH_RANK[fragmentVerdict.strength] < STRENGTH_RANK.mandatory)) {
+          fragmentVerdict.strength = 'mandatory';
+        }
+        // 子句命中的高风险逐项保留，避免其他高风险掩盖规则命中。
+        const partyReason = merged.reviewReasons.find((reason) => /模型认为这是.*的责任/.test(reason));
+        if (partyReason) {
+          fragmentVerdict.reviewReasons.push(partyReason);
+          fragmentVerdict.needsReview = true;
+        }
+        const kept = fragmentVerdict.risks.map(canonRisk);
+        const omitted = (fragmentRisks || []).filter((risk) => risk.severity === 'high'
+          && !kept.some((entry) => entry.label === risk.label && entry.severity === 'high'));
+        if (omitted.length) {
+          fragmentVerdict.risks.push(...omitted);
+          fragmentVerdict.needsReview = true;
+          fragmentVerdict.reviewReasons = [...new Set([...fragmentVerdict.reviewReasons, '规则判为高风险，模型没有标，先保留'])];
+        }
+      }
       const m = {
-        ...merged,
+        ...(fragmentVerdict ?? merged),
         category: asModule(reviewItem?.moduleId) || asModule(category ?? merged.category) || 'unassigned',
-        strength: fragmentTag ? fragmentTag.strength : merged.strength,
-        risks: fragmentTag ? fragmentTag.risks.map(({ label, severity, advice }) => ({ label, severity, advice })) : merged.risks,
+        strength: fragmentVerdict ? fragmentVerdict.strength
+          : fragmentTag && !decision?.requirementType && !decision?.tags?.includes('配合') ? fragmentTag.strength ?? (decision ? 'required' : undefined) : merged.strength,
+        risks: fragmentVerdict?.risks ?? fragmentRisks ?? merged.risks,
       };
       const dedupe = cl.location ? itemKey : matched.length
         ? JSON.stringify([text.trim().replace(/\s+/gu, ' ').toLowerCase(), reviewItem?.id || m.category])
@@ -672,7 +714,6 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
       const applicability = reviewItem?.applicability;
       const applicable = opts.projectType && applicability?.length && !applicability.includes('全部')
         ? applicability.includes(opts.projectType) : undefined;
-      const sourceFragment = text !== cl.text;
       const values = decision || sourceFragment ? [] : verdict?.values || [];
       const pc = programChecks(text, reviewItem, values, rules.guards?.standards || [], decision || sourceFragment ? undefined : verdict?.redLines);
       if (!decision?.requirementType && !decision?.tags?.includes('配合') && pc.strength && m.strength !== 'prohibited') { m.strength = pc.strength; }

@@ -23,7 +23,10 @@ export type Verdict = {
   risks: { label: string; severity: Severity; advice: string }[];
   summary: string; quote: string; reason: string; confidence: number;
   /** 归到哪个审查项，和要求 AI 抽出的数值（程序拿去比阈值） */
-  requirements?: { text: string; category?: TenderCategory | null; reviewItem?: string | null; alsoInvolved?: string[] }[];
+  requirements?: {
+    text: string; category?: TenderCategory | null; reviewItem?: string | null; alsoInvolved?: string[];
+    strength?: Strength | null; risks?: Verdict['risks'];
+  }[];
   redLines?: string[]; reviewItem?: string; values?: { field: string; value: number | null; unit?: string | null }[];
 };
 export type JudgeOutcome = {
@@ -34,7 +37,7 @@ export type JudgeRunner = (cands: Candidate[], cfg: JudgeConfig, onProgress: (p:
 export type ModelCall = (system: string, user: string) => Promise<string>;
 export type Party = 'bidder' | 'owner' | 'other';
 /** 下面固定指令改动时加一，旧缓存随之失效 */
-const PROMPT_VERSION = 8;
+const PROMPT_VERSION = 9;
 
 /** 连续这么多批调用失败就停（密钥错、服务挂了），不再把整包发一遍 */
 const MAX_CONSECUTIVE_FAILURES = 3;
@@ -44,9 +47,14 @@ const compact = (s: string) => s.replace(/\s+/g, '').toLowerCase();
 export const clauseKey = (text: string) => createHash('sha256').update(compact(text)).digest('hex').slice(0, 16);
 
 const relatedItemsSchema = z.array(z.string().max(60)).max(20).optional().catch(undefined);
+const strengthSchema = z.enum(['prohibited', 'mandatory', 'required', 'recommended']).nullish();
+const risksSchema = z.array(z.object({
+  label: z.string().min(1).max(60), severity: z.enum(['high', 'medium', 'low']), advice: z.string().max(300).default(''),
+})).max(8);
 const requirementsSchema = z.array(z.object({
   text: z.string().trim().min(1).max(3000), category: z.string().max(60).nullish(), reviewItem: z.string().max(60).nullish(),
   alsoInvolved: relatedItemsSchema,
+  strength: strengthSchema.catch(undefined), risks: risksSchema.optional().catch(undefined),
 })).max(16).optional().catch(undefined);
 
 const matchSchema = z.object({
@@ -62,8 +70,8 @@ const verdictSchema = z.object({
   isRequirement: z.boolean(),
   party: z.enum(['bidder', 'owner', 'other']).catch('bidder'),
   category: z.string().min(1).max(60).nullish(),
-  strength: z.enum(['prohibited', 'mandatory', 'required', 'recommended']).nullish(),
-  risks: z.array(z.object({ label: z.string().min(1).max(60), severity: z.enum(['high', 'medium', 'low']), advice: z.string().max(300).default('') })).max(8).default([]),
+  strength: strengthSchema,
+  risks: risksSchema.default([]),
   summary: z.string().max(200).default(''),
   quote: z.string().min(4).max(800),
   reason: z.string().max(300).default(''),
@@ -120,6 +128,7 @@ export function buildPrompt(batch: Candidate[], cfg: JudgeConfig, riskLabels: st
     examples.length ? `## 标注示例\n${examples.join('\n')}` : '',
     itemsSection(batch, items),
     lockedInstructions(riskLabels, cfg.locked || DEFAULT_LOCKED),
+    '普通条款拆成子需求时，每项填从原文逐字摘录的连续 text，以及仅适用于该原文片段的 strength 和 risks（与条款级字段格式相同，无风险时填 []）。',
     '普通条款：summary 不超过 40 个汉字，reason 不超过 35 个汉字，quote 只摘 4–80 字的最短连续依据，单条风险 advice 不超过 35 个汉字。可选数组为空时省略。',
     batch.some((c) => c.matchOnly) ? 'matchOnly=true 的结构化表格行已有规则结论，返回 key、category、reviewItem、summary（40 字以内），按同一口径填写 requirements。无需强度、quote、理由、数值或红线。' : '',
     `## 当前模块\n以下是 category 可用的模块编号和名称。每条要求和每个 requirements 子需求都选择一个模块。适用审查项时，用该审查项所属模块。没有合适的审查项时，reviewItem 填 null，仍按要求内容选择模块。模块也不确定时，category 填 unassigned。前文示例中的类别只在这里列出时才可用。\n${modules.map(({ id, name }) => `- [${id}] ${name}`).join('\n')}`,
