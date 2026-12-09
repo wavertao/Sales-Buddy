@@ -6,7 +6,7 @@ import { applyPublication } from '../../../../packages/contracts/tender-publicat
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
 import { BAFO_FIELDS, CHECKLIST_TEMPLATES, PIPELINE_LABEL, nodeDisplay, nodeName } from '../../../../packages/contracts/p9.ts';
-import type { BidItem, BidMeeting, BidRound, BidTask, ChecklistItem, Clarification, P9Bid, QuoteVersion, BidDoc, CreateRound, PatchRound, RollbackRound } from '../../../../packages/contracts/p9.ts';
+import type { BidItem, BidMeeting, BidRound, BidTask, ChecklistItem, Clarification, NodeOperation, P9Bid, QuoteVersion, BidDoc, CreateRound, PatchRound, RollbackRound } from '../../../../packages/contracts/p9.ts';
 import { aiDecompose, aiPlan, aiStrategyDirection, assistantReply, isTestMode, DEFAULT_CHAPTERS } from './ai.ts';
 import { computeHealth, escalationFor, isOverdue, runChecks } from './checks.ts';
 import { dateOnly, fmt, parseDate, validateReschedule } from './plan.ts';
@@ -685,6 +685,39 @@ function bidTransaction<T>(apply: () => T): T {
     db.exec('ROLLBACK');
     throw error;
   }
+}
+export function transitionBidNode(user: User, id: string, operation: NodeOperation) {
+  return bidTransaction(() => {
+    const bid = loadBid(user, id);
+    if (bid.currentNode !== operation.fromNode) {
+      throw new AppError('CONFLICT', '当前节点已变化，请确认最新节点后重新操作', 409);
+    }
+    if (bid.status === 'voided' || bid.status === 'awarded' || bid.status === 'lost' || bid.currentNode === 9) {
+      throw new AppError('CONFLICT', '投标已结束，不能再调整节点', 409);
+    }
+    let next: P9Bid;
+    if (operation.action === 'advance') {
+      const result = tryAdvance(bid);
+      if (!result.advanced) throw new AppError('NODE_GATE', result.reason, 409);
+      if (bid.currentNode === 3) {
+        const roundNo = currentRoundForBid(id)?.roundNo ?? 1;
+        const hasMeeting = children<BidMeeting>(id, 'bid_meeting').some(meeting => (meeting.roundNo ?? 1) === roundNo);
+        if (!hasMeeting) throw new AppError('NODE_GATE', '当前轮次尚无开工会记录', 409);
+      }
+      next = result.bid;
+    } else {
+      if (operation.toNode >= bid.currentNode) {
+        throw new AppError('INVALID_ARGUMENT', '请选择已通过的节点作为回退目标', 400);
+      }
+      next = { ...bid, currentNode: operation.toNode };
+    }
+    const logId = newId('NH');
+    put('p9_node_history', logId, {
+      id: logId, bidId: id, by: user.id, author: user.name, at: stamp(),
+      action: operation.action, fromNode: bid.currentNode, toNode: next.currentNode, reason: operation.reason,
+    }, user.id, id);
+    return { currentNode: saveBid(next).currentNode };
+  });
 }
 function advanceRound(user: User, id: string, body: Omit<CreateRound, 'name'> & { name?: string }, fields?: Record<string, string>) {
   return bidTransaction(() => {

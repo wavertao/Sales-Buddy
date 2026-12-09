@@ -1,4 +1,5 @@
 import type { PersonalTaskFilter } from './project-todos';
+import type { NodeTransition } from '../../../../packages/contracts/p9';
 import type { ArchiveTarget } from '../../../../packages/contracts/delivery-archive';
 // P9 页面状态：路由（列表 / 商机 / 详情 / 移动端）、当前投标、可编辑数据与动作。
 // 投标列表只来自后端：读不到时显示读取失败，没有可查看的投标时显示空态，不再用设计稿演示数据顶替。
@@ -36,7 +37,7 @@ export interface P9State {
   archiveTarget: ArchiveTarget | null; openArchiveFolder: (target: ArchiveTarget) => void;
   bids: D.BidRow[]; bid: D.BidRow; openBid: (id: string, tab?: Tab) => void;
   live: LiveBundle | null;
-  node: number; syncNode: (value: number) => void; advanceNode: (note: string) => void; rollbackNode: (to: number, reason: string) => void;
+  node: number; syncNode: (value: number) => void; advanceNode: (from: number, note: string) => Promise<boolean>; rollbackNode: (from: number, to: number, reason: string) => Promise<boolean>;
   rounds: D.Round[]; curRound: D.Round; roundName: (code: string) => string;
   advanceRound: (form: RoundAdvance) => Promise<void>; rollbackRound: (toRoundNo: number, reason: string) => Promise<void>;
   updateRound: (roundNo: number, patch: { name?: string; dueAt?: string; final?: boolean; locked?: boolean }) => Promise<void>;
@@ -82,6 +83,10 @@ export function P9Provider({ api, user, onExit, children }: { api: Api; user: an
   const [today, setToday] = useState<string | null>(null);
   const [live, setLive] = useState<LiveBundle | null>(null);
   const [node, setNode] = useState(2);
+  const activeBidId = useRef(bidId);
+  activeBidId.current = bidId;
+  const nodeRequests = useRef(new Set<string>());
+  const nodeReadGeneration = useRef(0);
   const [rounds, setRounds] = useState(D.ROUNDS);
   const [atb, setAtb] = useState(D.ATB_GROUPS);
   const [todos, setTodos] = useState<D.Todo[]>([]);
@@ -124,10 +129,15 @@ export function P9Provider({ api, user, onExit, children }: { api: Api; user: an
   useEffect(() => {
     if (!online) return;
     let alive = true;
+    const readGeneration = nodeReadGeneration.current;
     void loadBundle(api, bidId, user?.id).then(b => {
       if (!alive || !b) return;
-      setLive(b);
-      setNode(b.node);
+      if (readGeneration === nodeReadGeneration.current) {
+        setLive(b);
+        setNode(b.node);
+      } else {
+        setLive(previous => ({ ...b, node: previous?.node ?? b.node }));
+      }
       setRounds(b.rounds.length ? b.rounds : D.ROUNDS);
       setTodos(b.todos);
       setClars(b.clars);
@@ -144,7 +154,7 @@ export function P9Provider({ api, user, onExit, children }: { api: Api; user: an
     setArchiveTarget(target);
   }, [setTab]);
   const openBid = useCallback((id: string, t: Tab = 'cockpit') => {
-    if (id !== bidId) {setTodos([]); setClars([]); setClarIdRaw(null); setRounds(D.ROUNDS);}
+    if (id !== bidId) {activeBidId.current = id; setModal(null); setTodos([]); setClars([]); setClarIdRaw(null); setRounds(D.ROUNDS);}
     roomTaskOrigin.current=null; setPersonalFilter('我的'); setArchiveTarget(null); setBidId(id); setView('detail'); setTabRaw(t); setMeetingId(null); setTodoId(null);
     // 新发起（节点 ①②）的投标还没有招标文件：招标文件 Tab 显示空态，计划 Tab 显示阶段级初版
     const row = bids.find(b => b.id === id);
@@ -182,14 +192,50 @@ export function P9Provider({ api, user, onExit, children }: { api: Api; user: an
     notify('待办已重新打开');
   }, [base, call, lockedTodo, notify, user?.name]);
 
-  const advanceNode = useCallback((note: string) => {
-    setNode(n => Math.min(9, n + 1));
-    notify(`已推进到「${D.NODES[Math.min(9, node + 1)]}」${note ? '，推进说明已写入节点日志' : ''}`);
-  }, [node, notify]);
-  const rollbackNode = useCallback((to: number, reason: string) => {
-    setNode(to);
-    notify(`已回退到「${D.NODES[to]}」${reason ? '，回退原因已写入节点日志' : ''}；之后节点转为待开始`);
-  }, [notify]);
+  const transitionNode = useCallback(async (operation: NodeTransition) => {
+    const { action, fromNode, reason } = operation;
+    if (fromNode !== node || nodeRequests.current.has(bidId)) return false;
+    const target = action === 'advance' ? fromNode + 1 : operation.toNode;
+    if (target > 9 || (action === 'rollback' && (target >= fromNode || !reason.trim()))) return false;
+    const applyNode = (currentNode: number) => {
+      const display = Math.max(1, currentNode);
+      setBids(rows => rows.map(row => row.id === bidId ? { ...row, node: display } : row));
+      if (activeBidId.current === bidId) {
+        nodeReadGeneration.current += 1;
+        setNode(display);
+        setLive(bundle => bundle && { ...bundle, node: display });
+      }
+    };
+    if (!online) {
+      if (bidId) {
+        throw new Error('投标服务未连接，无法保存节点');
+      }
+      setNode(target);
+      notify(`${action === 'advance' ? '已推进到' : '已回退到'}「${D.NODES[target]}」`);
+      return true;
+    }
+    nodeRequests.current.add(bidId);
+    try {
+      const result = await api(`${base}/node`, { method: 'POST', body: operation });
+      applyNode(result.currentNode);
+      if (activeBidId.current !== bidId) return false;
+      notify(action === 'advance'
+        ? `已推进到「${D.NODES[result.currentNode]}」${reason?.trim() ? '，推进说明已写入节点日志' : ''}`
+        : `已回退到「${D.NODES[result.currentNode]}」，回退原因已写入节点日志；之后节点转为待开始`);
+      return true;
+    } catch (error) {
+      // 冲突或响应丢失后核对服务端节点，保留说明供用户检查。
+      const detail = await api(base).catch(() => null);
+      if (typeof detail?.node?.current === 'number') applyNode(detail.node.current);
+      throw error;
+    } finally {
+      nodeRequests.current.delete(bidId);
+    }
+  }, [api, base, bidId, node, notify, online]);
+  const advanceNode = useCallback((fromNode: number, reason: string) =>
+    transitionNode({ action: 'advance', fromNode, reason }), [transitionNode]);
+  const rollbackNode = useCallback((fromNode: number, toNode: number, reason: string) =>
+    transitionNode({ action: 'rollback', fromNode, toNode, reason }), [transitionNode]);
   const deleteComment = useCallback((todoId: string, index: number) => {
     setTodos(ts => ts.map(t => t.id === todoId ? { ...t, comments: t.comments.filter((_, i) => i !== index) } : t));
     notify('评论已删除');

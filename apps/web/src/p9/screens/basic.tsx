@@ -184,13 +184,28 @@ function usePopPos(index: number, width: number) {
 
 /** P9.2.3：点节点条当前阶段弹出，贴在节点条下方、无遮罩。 */
 export function AdvanceModal() {
-  const { node, setModal, advanceNode } = useP9();
+  const { node, setModal, advanceNode, curRound, online } = useP9();
+  const [from] = useState(node);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  const close = () => { if (!pending) setModal(null); };
+  const confirm = async () => {
+    setPending(true);
+    setError('');
+    try {
+      if (await advanceNode(from, note)) setModal(null);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '节点保存失败，请重试');
+    } finally {
+      setPending(false);
+    }
+  };
   const next = Math.min(9, node + 1);
   return (
-    <div className="p9-pop-layer" onClick={() => setModal(null)}>
+    <div className="p9-pop-layer" onClick={close}>
       <div className="p9-modal is-pop" style={{ width: 520, ...usePopPos(node, 520) }} onClick={e => e.stopPropagation()} role="dialog" aria-label="推进到下一节点">
-        <header className="p9-modal-head"><ChevronsRight size={15} className="ic-blue" /><h3>推进到下一节点</h3><span className="p9-grow" /><button type="button" className="p9-modal-x" onClick={() => setModal(null)} aria-label="关闭">×</button></header>
+        <header className="p9-modal-head"><ChevronsRight size={15} className="ic-blue" /><h3>推进到下一节点</h3><span className="p9-grow" /><button type="button" className="p9-modal-x" onClick={close} aria-label="关闭">×</button></header>
         <div className="p9-modal-body is-gap12">
           <div className="p9-flow">
             <div className="p9-flow-card is-now"><b>{D.NODE_NO[node]} {D.NODES[node]}</b><small>进行中 · 10-20 14:20 起</small></div>
@@ -198,16 +213,17 @@ export function AdvanceModal() {
             <div className="p9-flow-card"><b>{D.NODE_NO[next]} {D.NODES[next]}</b><small>待开始 · 推进后转为进行中</small></div>
           </div>
           <div className="p9-precheck">
-            <div className="p9-precheck-head"><Sparkles size={12} /><b>AI 前置检查</b><span className="p9-grow" /><Pill tone="green">3 / 3 通过</Pill></div>
-            {D.ADVANCE_CHECKS.map(c => <div key={c} className="p9-precheck-item"><Check size={10} />{c}</div>)}
+            <div className="p9-precheck-head"><Sparkles size={12} /><b>AI 前置检查</b><span className="p9-grow" />{!online && <Pill tone="green">3 / 3 通过</Pill>}</div>
+            {online ? <div className="p9-precheck-item">确认时核验当前节点的推进条件</div> : D.ADVANCE_CHECKS.map(c => <div key={c} className="p9-precheck-item"><Check size={10} />{c}</div>)}
           </div>
           <div className="p9-mf">
             <span className="p9-mf-label">推进说明<small>（选填）会写进节点日志</small></span>
-            <span className="p9-textarea"><textarea value={note} onChange={e => setNote(e.target.value)} placeholder="例如：拆标分解表已通过 BSD 审核，责任人已确认；开工会安排 10-22 14:00" /><Mic size={13} /></span>
+            <span className="p9-textarea"><textarea maxLength={2000} value={note} onChange={e => setNote(e.target.value)} placeholder="例如：拆标分解表已通过 BSD 审核，责任人已确认；开工会安排 10-22 14:00" /><Mic size={13} /></span>
           </div>
-          <p className="p9-modal-tip">推进后 {D.NODE_NO[node]} {D.NODES[node]} 转为「已完成 · 只读」；{D.NODE_NO[next]} {D.NODES[next]} 转为「进行中」，其待办 / 会议 / 澄清自动继承当前轮次 R2</p>
+          <p className="p9-modal-tip">推进后 {D.NODE_NO[node]} {D.NODES[node]} 转为「已完成 · 只读」；{D.NODE_NO[next]} {D.NODES[next]} 转为「进行中」，其待办 / 会议 / 澄清自动继承当前轮次 {curRound.no}</p>
+          {error && <p className="p9-modal-tip" role="alert">{error}</p>}
         </div>
-        <footer className="p9-modal-foot"><span className="p9-grow" /><Btn kind="outline" size="lg" onClick={() => setModal(null)}>取消</Btn><Btn kind="primary" size="lg" icon={Check} onClick={() => { advanceNode(note); setModal(null); }}>确认推进</Btn></footer>
+        <footer className="p9-modal-foot"><span className="p9-grow" /><Btn kind="outline" size="lg" onClick={close}>取消</Btn><Btn kind="primary" size="lg" icon={Check} disabled={pending || node !== from || node >= 9} onClick={confirm}>确认推进</Btn></footer>
       </div>
     </div>
   );
@@ -216,12 +232,27 @@ export function AdvanceModal() {
 /** 阶段回退确认：点节点条上已完成的节点触发，贴在节点条下方、无遮罩（与推进弹窗同一套样式）。 */
 export function RollbackModal({ to }: { to: number }) {
   const { node, setModal, rollbackNode } = useP9();
+  const [from] = useState(node);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
   const [reason, setReason] = useState('');
+  const close = () => { if (!pending) setModal(null); };
+  const confirm = async () => {
+    setPending(true);
+    setError('');
+    try {
+      if (await rollbackNode(from, to, reason)) setModal(null);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '节点保存失败，请重试');
+    } finally {
+      setPending(false);
+    }
+  };
   const lost = D.NODES.slice(to + 1, node + 1);
   return (
-    <div className="p9-pop-layer" onClick={() => setModal(null)}>
+    <div className="p9-pop-layer" onClick={close}>
       <div className="p9-modal is-pop" style={{ width: 520, ...usePopPos(to, 520) }} onClick={e => e.stopPropagation()} role="dialog" aria-label="回退到此节点">
-        <header className="p9-modal-head"><Undo2 size={15} className="ic-orange" /><h3>回退到「{D.NODE_NO[to]} {D.NODES[to]}」</h3><span className="p9-grow" /><button type="button" className="p9-modal-x" onClick={() => setModal(null)} aria-label="关闭">×</button></header>
+        <header className="p9-modal-head"><Undo2 size={15} className="ic-orange" /><h3>回退到「{D.NODE_NO[to]} {D.NODES[to]}」</h3><span className="p9-grow" /><button type="button" className="p9-modal-x" onClick={close} aria-label="关闭">×</button></header>
         <div className="p9-modal-body is-gap12">
           <div className="p9-flow">
             <div className="p9-flow-card is-now"><b>{D.NODE_NO[node]} {D.NODES[node]}</b><small>当前节点 · 进行中</small></div>
@@ -232,14 +263,15 @@ export function RollbackModal({ to }: { to: number }) {
             <div className="p9-precheck-head"><TriangleAlert size={12} /><b>回退影响</b></div>
             <div className="p9-precheck-item">「{lost.join('、')}」将转为待开始，节点完成时间清空</div>
             <div className="p9-precheck-item">这些节点下已建的待办 / 会议 / 澄清保留，不会删除</div>
-            <div className="p9-precheck-item">回退会写入节点日志，并通知 SPP 团队</div>
+            <div className="p9-precheck-item">回退会写入节点日志</div>
           </div>
           <div className="p9-mf">
             <span className="p9-mf-label is-strong">回退原因<i className="p9-req">*</i></span>
-            <span className="p9-textarea"><textarea value={reason} onChange={e => setReason(e.target.value)} placeholder="例如：BSD 审核退回，拆标分解表需按新版招标文件重新拆解" /><Mic size={13} /></span>
+            <span className="p9-textarea"><textarea maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} placeholder="例如：BSD 审核退回，拆标分解表需按新版招标文件重新拆解" /><Mic size={13} /></span>
           </div>
+          {error && <p className="p9-modal-tip" role="alert">{error}</p>}
         </div>
-        <footer className="p9-modal-foot"><span className="p9-grow" /><Btn kind="outline" size="lg" onClick={() => setModal(null)}>取消</Btn><Btn kind="danger" size="lg" icon={Undo2} disabled={!reason.trim()} onClick={() => { rollbackNode(to, reason); setModal(null); }}>确认回退</Btn></footer>
+        <footer className="p9-modal-foot"><span className="p9-grow" /><Btn kind="outline" size="lg" onClick={close}>取消</Btn><Btn kind="danger" size="lg" icon={Undo2} disabled={pending || node !== from || to >= node || !reason.trim()} onClick={confirm}>确认回退</Btn></footer>
       </div>
     </div>
   );

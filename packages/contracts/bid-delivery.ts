@@ -6,6 +6,8 @@ export interface DeliveryTask {
   filename: string; fileSize?: number; revision: number; reason: string; delayed: boolean;
   /** 所属投标轮次（011 起）；旧数据没有，按 R1 处理 */
   roundNo?: number;
+  /** 由招标条款解析生成的交付物，沿用关联清单项判断（也适用于跨轮复制） */
+  tenderDerived?: boolean;
   /** 客户约定的递交目录（相对投标文件/轮次，如 Appendix B - Returnable Schedules/B.13 HSE）和文件名；后端 013 解析填入 */
   customerFolder?: string; customerFileName?: string;
 }

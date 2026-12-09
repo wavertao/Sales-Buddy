@@ -43,16 +43,16 @@ export function deliverableTitle(task: Pick<DeliveryTask, 'output' | 'title'>) {
   return raw.replace(/^(AC|DC)\s*侧\s*/i, '').replace(/交付材料$/, '').trim() || raw;
 }
 
-/** 招标、会议、澄清阶段的交付物不进投标文件，按阶段放到对应根目录 */
+/** 招标、会议、澄清阶段的常规材料放到对应根目录。 */
 const STAGE_ROOT: Record<string, FolderRoot> = { release: '招标文件', 'stage-3': '会议纪要', atb: '会议纪要', 'stage-4': '澄清与偏差' };
 
-export type FolderTask = Pick<DeliveryTask, 'output' | 'title' | 'roundNo'> & { customerFolder?: string; customerFileName?: string };
+export type FolderTask = Pick<DeliveryTask, 'output' | 'title' | 'roundNo' | 'tenderDerived' | 'customerFolder' | 'customerFileName'>;
 /** 一个交付物的目录（不含文件名） */
 export function deliverableFolders(stageKey: string, task: FolderTask, roundName?: (no: number) => string | undefined): string[] {
   const no = task.roundNo || 1;
   const round = roundFolder(no, roundName?.(no));
   const custom = task.customerFolder?.split('/').map((s) => s.trim()).filter(Boolean).map(safeName);
-  const root = custom?.length || task.customerFileName?.trim() ? undefined : STAGE_ROOT[stageKey];
+  const root = task.tenderDerived || custom?.length || task.customerFileName?.trim() ? undefined : STAGE_ROOT[stageKey];
   if (root === '招标文件') return [root, round];
   if (root) return [root];
   return ['投标文件', round, ...(custom?.length ? custom : [safeName(deliverableTitle(task))])];

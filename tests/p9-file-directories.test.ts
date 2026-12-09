@@ -10,6 +10,7 @@ import JSZip from 'jszip';
 import { AppError, type User } from '../packages/contracts/index.ts';
 import type { DeliveryBoard, DeliveryTask } from '../packages/contracts/bid-delivery.ts';
 import type { DeliverySource } from '../packages/contracts/delivery-source.ts';
+import { deliverableTitle, safeName } from '../packages/contracts/delivery-folders.ts';
 import type { BidDoc, BidItem, BidTask, P9Bid } from '../packages/contracts/p9.ts';
 import type { TenderJob, TenderParseResult } from '../packages/contracts/tender.ts';
 
@@ -228,6 +229,67 @@ test('013.4–5 使用客户文件名，按轮打包，回退保留原始路径�
     const fullPath = ['投标文件', folder, ROOT, SCHEDULES].join('/');
     assert.deepEqual(await all.file(fullPath)?.async('nodebuffer'), Buffer.from(content), fullPath);
   }
+});
+
+test('013 无客户目录的技术交付物在投标文件中按轮归档，会议与澄清文件按原目录归档', async () => {
+  const bid = await createBid('技术交付物归档');
+  const bundle = await uploadTender(bid);
+  const item = itemFor(bundle, clauseFor(bundle, 'UL9540A').id);
+  assert.equal(item.customerFolder, undefined);
+  assert.equal(item.customerFileName, undefined);
+  const first = await deliveryTask(bid, item.id);
+  const stages = (await board(bid)).stages;
+  const kickoff = stages.find(stage => stage.key === 'stage-3');
+  assert.ok(kickoff && kickoff.tasks.some(task => task.id === first.id));
+  const meeting = kickoff.tasks.find(task => !task.recordId);
+  const clarification = stages.find(stage => stage.key === 'stage-4')?.tasks.find(task => !task.recordId);
+  assert.ok(meeting && clarification);
+  const folderName = safeName(deliverableTitle(first));
+  const expectedFolder = '投标文件/R1 首轮/' + folderName;
+  const listed = await json<Folder[]>(bid + '/files/folders');
+  assert.ok(listed.some(folder => folder.path.join('/') === expectedFolder && folder.tasks?.some(task => task.id === first.id)));
+
+  const firstContent = '首轮技术响应';
+  const secondContent = '复审技术响应';
+  for (const source of await json<DeliverySource[]>(taskPath(bid, first.id) + '/sources')) {
+    await write(taskPath(bid, first.id) + '/sources/' + encodeURIComponent(source.id) + '/compliance',
+      { compliance: 'comply' }, 200, 'PATCH');
+  }
+  await upload(bid, first.id, firstContent, 'technical.txt');
+  await approve(bid, first.id);
+  await upload(bid, meeting.id, '启动会记录', 'meeting.txt');
+  await approve(bid, meeting.id);
+  await upload(bid, clarification.id, '书面答复', 'clarification.txt');
+  await approve(bid, clarification.id);
+  const paths = await files(bid);
+  assert.equal(paths.find(row => row.delivery?.id === first.id)?.path.join('/'), expectedFolder);
+  assert.deepEqual(paths.find(row => row.delivery?.id === meeting.id)?.path, ['会议纪要']);
+  assert.deepEqual(paths.find(row => row.delivery?.id === clarification.id)?.path, ['澄清与偏差']);
+  const r1 = await archive(bid, 1);
+  assert.ok(r1);
+  const submissionPath = folderName + '/technical.txt';
+  assert.deepEqual(filePaths(r1), [submissionPath]);
+  assert.equal(await r1.file(submissionPath)?.async('string'), firstContent);
+
+  const next = await advance(bid, '客户复审', [first.id]);
+  const second = await deliveryTask(bid, next.copiedTasks[0].id);
+  await upload(bid, second.id, secondContent, 'technical.txt');
+  await approve(bid, second.id);
+  const r2 = await archive(bid, 2);
+  assert.ok(r2);
+  assert.deepEqual(filePaths(r2), [submissionPath]);
+  assert.equal(await r2.file(submissionPath)?.async('string'), secondContent);
+
+  await write(bid + '/rounds/rollback', { toRoundNo: 1, reason: '回退至首轮' });
+  await archive(bid, 2, 400);
+  const secondFolder = '投标文件/R2 客户复审/' + folderName;
+  assert.equal((await files(bid)).find(row => row.delivery?.id === second.id)?.path.join('/'), secondFolder);
+  const full = await archive(bid);
+  assert.ok(full);
+  assert.deepEqual(filePaths(full), [
+    '会议纪要/meeting.txt', expectedFolder + '/technical.txt', secondFolder + '/technical.txt', '澄清与偏差/clarification.txt',
+  ].sort());
+  assert.equal(await full.file(secondFolder + '/technical.txt')?.async('string'), secondContent);
 });
 
 test('013 与 012 联动：客户目录重新归纳后人工需求保留，文件页自动生成澄清和偏差工作簿', async () => {

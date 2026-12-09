@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, FileSpreadsheet, FileText, Folder, FolderOpen, FolderPlus, Search, Upload } from 'lucide-react';
 import { delivered, type DeliveryTask } from '../../../../../packages/contracts/bid-delivery';
-import { deliverableFolders, FOLDER_ROOTS, roundFolder } from '../../../../../packages/contracts/delivery-folders';
+import { deliverableFolders, FOLDER_ROOTS, roundFolder, safeName } from '../../../../../packages/contracts/delivery-folders';
 import * as D from '../demo';
 import { useP9 } from '../store';
 import { openTenderFile } from '../../tender/open-file';
@@ -11,6 +11,8 @@ import { mapFiles } from '../live';
 import { Btn, cx } from '../ui';
 import { downloadDeliveryFile, useArchivedFiles, type TreeFile } from './archive-files';
 import './files-tree.css';
+
+type FileFolder = { path: string[]; tasks?: DeliveryTask[] };
 
 type Node = { key: string; name: string; path: string[]; children: Node[]; tasks: DeliveryTask[] };
 const keyOf = (path: string[]) => path.join('/');
@@ -27,7 +29,7 @@ function legacyPath(f: D.FileRow, roundName: (no: number) => string | undefined)
 }
 
 function buildTree(paths: string[][], tasksAt: Map<string, DeliveryTask[]>): Node[] {
-  const roots: Node[] = FOLDER_ROOTS.map((name) => ({ key: name, name, path: [name], children: [], tasks: [] }));
+  const roots: Node[] = FOLDER_ROOTS.map((name) => ({ key: name, name, path: [name], children: [], tasks: tasksAt.get(name) || [] }));
   for (const path of paths) {
     let level = roots;
     path.forEach((name, i) => {
@@ -56,40 +58,65 @@ function folderState(tasks: DeliveryTask[]) {
   return open.length ? open[0].state : '已完成';
 }
 
-function NameInput({ value, depth, onDone }: { value: string; depth: number; onDone: (v: string) => void }) {
+function NameInput({ value, depth, onDone }: { value: string; depth: number; onDone: (v: string | null) => void }) {
   return (
     <div className="p9-tree-row is-on is-edit" style={{ paddingLeft: 8 + depth * 14 }}>
       <FolderOpen size={12} />
-      <input autoFocus defaultValue={value} aria-label="文件夹名称" onFocus={e => e.target.select()} onBlur={e => onDone(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') onDone(value); }} />
+      <input autoFocus defaultValue={value} aria-label="文件夹名称" onFocus={e => e.target.select()} onBlur={e => onDone(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') onDone(null); }} />
     </div>
   );
 }
 
 export function Files() {
-  const { live, notify, bid, api, archiveTarget, rounds } = useP9();
+  const { online, notify, bid, api, archiveTarget, rounds } = useP9();
   const roundName = useMemo(() => (no: number) => rounds.find((r) => r.roundNo === no || r.no === 'R' + no)?.label, [rounds]);
   const archived = useArchivedFiles(roundName);
-  const [fresh, setFresh] = useState<D.FileRow[] | null>(null);
-  // 进入文件 Tab 时重新取一次：标书拆解里刚解析的文件要能马上看到
-  useEffect(() => { if (!live) return; let alive = true; void api('/bids/' + encodeURIComponent(bid.id) + '/files').then((rows: Record<string, unknown>[]) => { if (alive) setFresh(mapFiles(rows)); }).catch(() => undefined); return () => { alive = false; }; }, [bid.id, !!live]);
-  const base = fresh?.length ? fresh : live?.files.length ? live.files : D.FILES;
+  const endpoint = '/bids/' + encodeURIComponent(bid.id) + '/files';
+  const [files, setFiles] = useState<D.FileRow[] | null>(null);
+  const [folders, setFolders] = useState<FileFolder[]>([]);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  // 重新打开文件页时也读取手工建的空目录和最新版本。
+  useEffect(() => {
+    if (!online) return;
+    let active = true;
+    setError('');
+    void Promise.all([api(endpoint), api(endpoint + '/folders')]).then(([rows, folderRows]) => {
+      if (!active) return;
+      setFiles(mapFiles(rows));
+      setFolders(folderRows);
+    }).catch(e => { if (active) setError(e.message || '文件读取失败'); });
+    return () => { active = false; };
+  }, [api, endpoint, online, attempt]);
+
   const [extra, setExtra] = useState<TreeFile[]>([]);
   const [made, setMade] = useState<string[][]>([]);
+  const [draft, setDraft] = useState<string[] | null>(null);
+  const [saving, setSaving] = useState(false);
+  const base = online ? files : D.FILES;
   const all: TreeFile[] = useMemo(() => [
-    ...base.map((f) => ({ ...f, path: legacyPath(f, roundName) })),
-    ...extra, ...(archived.files || []),
-  ], [base, extra, archived.files, roundName]);
+    ...(base || []).map(f => ({ ...f, path: f.path ?? legacyPath(f, roundName) })),
+    ...(online ? [] : [...extra, ...(archived.files || [])]),
+  ], [base, online, extra, archived.files, roundName]);
 
-  // 应有的交付物文件夹：交付物清单里的每一项，还没上传的也显示
+  // 服务端目录同时带回未上传的交付物和手工创建的空目录。
   const tasksAt = useMemo(() => {
     const m = new Map<string, DeliveryTask[]>();
-    for (const stage of archived.board?.stages || []) for (const t of stage.tasks) {
-      const k = keyOf(deliverableFolders(stage.key, t, roundName));
-      m.set(k, [...(m.get(k) || []), t]);
+    if (online) {
+      for (const folder of folders) if (folder.tasks?.length) m.set(keyOf(folder.path), folder.tasks);
+    } else {
+      for (const stage of archived.board?.stages || []) for (const task of stage.tasks) {
+        const k = keyOf(deliverableFolders(stage.key, task, roundName));
+        m.set(k, [...(m.get(k) || []), task]);
+      }
     }
     return m;
-  }, [archived.board, roundName]);
-  const tree = useMemo(() => buildTree([...[...tasksAt.keys()].map((k) => k.split('/')), ...all.map((f) => f.path), ...made], tasksAt), [tasksAt, all, made]);
+  }, [online, folders, archived.board, roundName]);
+  const tree = useMemo(() => buildTree([
+    ...(online ? folders.map(f => f.path) : [...[...tasksAt.keys()].map(k => k.split('/')), ...made]),
+    ...all.map(f => f.path),
+    ...(draft ? [draft] : []),
+  ], tasksAt), [online, folders, tasksAt, all, made, draft]);
 
   const initial = archiveTarget?.folders || ['投标文件'];
   const [sel, setSel] = useState<string[]>(initial);
@@ -101,11 +128,10 @@ export function Files() {
       locatedFile.current.focus({ preventScroll: true });
       locatedFile.current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
-  }, [archiveTarget, archived.files, selectedKey]);
+  }, [archiveTarget, all, selectedKey]);
   const [fq, setFq] = useState('');
   const [q, setQ] = useState('');
   const [rf, setRf] = useState('全部');
-  const [naming, setNaming] = useState<string | null>(null);
   const up = useRef<HTMLInputElement>(null);
 
   const under = (f: TreeFile, path: string[]) => path.every((p, i) => f.path[i] === p);
@@ -119,28 +145,88 @@ export function Files() {
     setSelectedKey(null); setQ(''); setSel(n.path);
     setOpen((s) => { const x = new Set(s); if (x.has(n.key) && keyOf(sel) === n.key) x.delete(n.key); else x.add(n.key); return x; });
   };
-  // 新建文件夹：只能建在「其他」下面（选中的就是「其他」里的文件夹时建在它下面）
+  const readError = online ? error : archived.error;
+  const loaded = online ? files !== null : archived.files !== null;
+  const canWrite = !saving && (!online || files !== null);
+  // 新建文件夹放在「其他」下，选中子目录时就在当前目录下建。
   const newFolder = () => {
+    if (draft || !canWrite) return;
     const parent = sel[0] === '其他' ? sel : ['其他'];
-    const taken = new Set(tree.find((r) => r.name === '其他')?.children.map((c) => c.name));
-    let name = '新建文件夹'; for (let i = 2; taken.has(name); i++) name = '新建文件夹 ' + i;
-    const path = [...parent, name];
-    setMade((m) => [...m, path]); setSel(path); setOpen((s) => new Set([...s, ...parent.map((_, i) => keyOf(parent.slice(0, i + 1)))]));
-    setNaming(keyOf(path));
+    const node = parent.reduce<Node | undefined>((current, name, i) =>
+      (i ? current?.children : tree)?.find(child => child.name === name), undefined);
+    const taken = new Set(node?.children.map(child => child.name));
+    let name = '新建文件夹';
+    for (let i = 2; taken.has(name); i++) name = '新建文件夹 ' + i;
+    setDraft([...parent, name]);
+    setFq('');
+    setOpen(s => new Set([...s, ...parent.map((_, i) => keyOf(parent.slice(0, i + 1)))]));
     if (sel[0] !== '其他') notify('交付物文件夹按交付物清单自动生成，手动新建的文件夹放在「其他」下');
   };
-  const rename = (from: string[], to: string) => {
-    const v = to.trim(); setNaming(null);
-    if (!v || v === from[from.length - 1]) return;
-    const next = [...from.slice(0, -1), v];
-    setMade((m) => m.map((p) => (keyOf(p.slice(0, from.length)) === keyOf(from) ? [...next, ...p.slice(from.length)] : p)));
-    setSel(next);
-    notify(`已新建文件夹「${v}」`);
+
+  const createFolder = async (value: string | null) => {
+    if (!draft) return;
+    setDraft(null);
+    const name = value?.trim();
+    if (!name) return;
+    if (name !== safeName(name)) {
+      notify('目录名称不能包含特殊字符或超过 140 字');
+      return;
+    }
+    let path = [...draft.slice(0, -1), name];
+    try {
+      if (online) {
+        setSaving(true);
+        const folder: FileFolder = await api(endpoint + '/folders', { method: 'POST', body: { path } });
+        path = folder.path;
+        setFolders(current => current.some(item => keyOf(item.path) === keyOf(path)) ? current : [...current, folder]);
+      } else {
+        setMade(current => [...current, path]);
+      }
+      setSelectedKey(null);
+      setQ('');
+      setSel(path);
+      notify(`已新建文件夹「${name}」`);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : '新建文件夹失败');
+    } finally {
+      setSaving(false);
+    }
   };
+
+  const upload = async (file: File) => {
+    if (!canWrite || draft) return;
+    if (!online) {
+      setExtra(current => [{ name: file.name, type: '投标文件', v: 'v1', size: (file.size / 1048576).toFixed(1) + ' MB', who: '我', time: '刚刚', status: '进行中', folder: sel[0], sub: sel[1], path: sel, kind: file.name.endsWith('.xlsx') ? 'xls' : file.name.endsWith('.pdf') ? 'pdf' : 'doc' }, ...current]);
+      notify('已上传');
+      return;
+    }
+    const body = new FormData();
+    body.append('path', JSON.stringify(sel));
+    body.append('file', file);
+    setSaving(true);
+    try {
+      const response = await fetch('/api' + endpoint, {
+        method: 'POST', headers: { Authorization: 'Bearer ' + (localStorage.getItem('sb-token') || '') }, body,
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || result.error || '上传文件失败');
+      const [uploaded] = mapFiles([result]);
+      setFiles(current => [uploaded, ...(current || []).map((file): D.FileRow => {
+        const sameUpload = file.fileId?.startsWith('upload:') && file.name === uploaded.name && keyOf(file.path || []) === keyOf(uploaded.path || []);
+        return sameUpload ? { ...file, status: '历史' } : file;
+      })]);
+      notify(`已上传 ${uploaded.name}（${uploaded.v}）`);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : '上传文件失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const openFile = async (f: TreeFile) => {
     try {
       if (f.delivery) await downloadDeliveryFile(bid.id, f);
-      else if (f.fileId) await openTenderFile(bid.id, f.fileId, f.name);
+      else if (f.fileId) await openTenderFile(bid.id, f.fileId, f.name, f.fileId.startsWith('upload:'));
     } catch (e) { notify(e instanceof Error ? e.message : '文件读取失败'); }
   };
 
@@ -151,7 +237,7 @@ export function Files() {
     const state = folderState(n.tasks);
     return (
       <React.Fragment key={n.key}>
-        {naming === n.key ? <NameInput value={n.name} depth={depth} onDone={(v) => rename(n.path, v)} /> : (
+        {draft && keyOf(draft) === n.key ? <NameInput value={n.name} depth={depth} onDone={createFolder} /> : (
           <button type="button" className={cx('p9-tree-row ft-row', on && 'is-on')} style={{ paddingLeft: 8 + depth * 14 }} aria-current={on ? 'location' : undefined} aria-expanded={n.children.length ? isOpen : undefined} onClick={() => select(n)} title={n.name}>
             {n.children.length ? (isOpen ? <ChevronDown size={10} /> : <ChevronRight size={10} />) : <i className="ft-gap" />}
             {isOpen && n.children.length ? <FolderOpen size={12} /> : <Folder size={12} />}
@@ -168,7 +254,7 @@ export function Files() {
   return (
     <div className="p9-files">
       <section className="p9-card p9-folders">
-        <header className="p9-card-head"><div className="p9-card-head-left"><Folder size={13} className="ic-blue" /><h3>文件夹</h3><span className="p9-card-hint">按交付物清单自动生成</span></div><button type="button" className="p9-sq-btn is-xs" aria-label="新建文件夹" onClick={newFolder}><FolderPlus size={11} /></button></header>
+        <header className="p9-card-head"><div className="p9-card-head-left"><Folder size={13} className="ic-blue" /><h3>文件夹</h3><span className="p9-card-hint">按交付物清单自动生成</span></div><button type="button" className="p9-sq-btn is-xs" aria-label="新建文件夹" disabled={!canWrite} onClick={newFolder}><FolderPlus size={11} /></button></header>
         <label className="p9-search is-sm"><Search size={11} /><input value={fq} onChange={e => setFq(e.target.value)} placeholder="搜索文件夹" /></label>
         <div className="p9-tree is-folders ft-tree">{tree.map((n) => renderNode(n, 0))}</div>
       </section>
@@ -176,9 +262,13 @@ export function Files() {
         <header className="p9-card-head">
           <div className="p9-card-head-left"><FolderOpen size={13} className="ic-blue" /><h3 className="ft-crumb">{sel.join(' / ')}</h3><span className="p9-card-hint">{rows.length} 个文件</span></div>
           <div className="p9-card-head-right">
-            <Btn kind="outline" size="sm" icon={FolderPlus} onClick={newFolder}>新建文件夹</Btn>
-            <input ref={up} type="file" hidden onChange={e => { const f = e.target.files?.[0]; if (!f) return; setExtra(x => [{ name: f.name, type: '投标文件', v: 'v1', size: (f.size / 1048576).toFixed(1) + ' MB', who: '我', time: '刚刚', status: '进行中', folder: sel[0], sub: sel[1], path: sel, kind: f.name.endsWith('.xlsx') ? 'xls' : f.name.endsWith('.pdf') ? 'pdf' : 'doc' }, ...x]); notify('已上传，版本号 +1 并保留历史'); }} />
-            <Btn kind="primary" size="sm" icon={Upload} onClick={() => up.current?.click()}>上传文件</Btn>
+            <Btn kind="outline" size="sm" icon={FolderPlus} disabled={!canWrite} onClick={newFolder}>新建文件夹</Btn>
+            <input ref={up} type="file" hidden onChange={e => {
+              const file = e.currentTarget.files?.[0];
+              e.currentTarget.value = '';
+              if (file) void upload(file);
+            }} />
+            <Btn kind="primary" size="sm" icon={Upload} disabled={!canWrite || !!draft} onClick={() => up.current?.click()}>上传文件</Btn>
           </div>
         </header>
         {selTasks.length > 0 && (
@@ -207,8 +297,8 @@ export function Files() {
               <div className={cx('p9-td-c is-bold', f.status === '进行中' ? 'tone-blue' : f.status === '已归档' ? 'tone-green' : 'is-muted')}>{f.status}</div>
             </div>;
           })}
-          {archived.error && <div className="p9-empty-row" role="alert">{archived.error} <Btn size="sm" onClick={archived.retry}>重试</Btn></div>}
-          {!rows.length && !archived.error && <div className="p9-empty-row">{archived.files ? (selTasks.length ? '交付物还没归档' : '这个文件夹里还没有文件') : '正在读取文件…'}</div>}
+          {readError && <div className="p9-empty-row" role="alert">{readError} <Btn size="sm" onClick={online ? () => setAttempt(n => n + 1) : archived.retry}>重试</Btn></div>}
+          {!rows.length && !readError && <div className="p9-empty-row">{loaded ? (selTasks.length ? '交付物还没归档' : '这个文件夹里还没有文件') : '正在读取文件…'}</div>}
         </div>
         <span className="p9-grow" />
         <footer className="p9-card-foot"><span>共 {rows.length} 个文件 · 含子文件夹 · 支持按版本回溯</span></footer>

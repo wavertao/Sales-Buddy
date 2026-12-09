@@ -11,6 +11,18 @@ import { z } from 'zod';
 export const bidNodeSchema = z.number().int().min(0).max(9);
 export type BidNode = z.infer<typeof bidNodeSchema>;
 
+const nodeReason = z.string().trim().max(2000, '节点说明不能超过 2000 字');
+export const nodeTransitionSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('advance'), fromNode: bidNodeSchema, reason: nodeReason.default('') }),
+  z.object({
+    action: z.literal('rollback'), fromNode: bidNodeSchema, toNode: bidNodeSchema.min(1),
+    reason: nodeReason.min(1, '请填写回退原因'),
+  }),
+]);
+export type NodeTransition = z.input<typeof nodeTransitionSchema>;
+export type NodeOperation = z.output<typeof nodeTransitionSchema>;
+
+
 export const NODE_META: { node: BidNode; name: string; display: string; key: string }[] = [
   { node: 0, name: '商机判断', display: '① 商机判断', key: 'assessment' },
   { node: 1, name: '投标策略', display: '② 投标策略', key: 'strategy' },

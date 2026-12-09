@@ -65,6 +65,7 @@ function buildBoard(user: User, id: string, includeAllEvidence = false) {
     stage.tasks.push({
       side, id: key, recordId: task?.id ?? item?.id, bidItemId: task?.bidItemId ?? item?.id, roundNo, title, node, due, owner: String(task?.assigneeName || item?.assigneeName || (ownerId === user.id ? user.name : ownerId === bid.ownerId ? bid.ownerName || bid.ownerId : ownerId) || '待指派'),
       mine: ownerId === user.id, assigned: !!ownerId, output: String(item?.deliverable || (carried ? title : scheduled ? spec.output : title + '交付材料')),
+      tenderDerived: item?.tenderKey ? true : undefined,
       customerFolder: typeof item?.customerFolder === 'string' ? item.customerFolder : undefined,
       customerFileName: typeof item?.customerFileName === 'string' ? item.customerFileName : undefined,
       requirement: String(item?.sourceClause || task?.result?.note || (standardKey ? spec.requirement : '提交与本任务对应的结果文件及支持凭证。')),

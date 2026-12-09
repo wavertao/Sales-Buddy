@@ -21,7 +21,7 @@ export function personalTaskGroups(rows: D.Todo[]): Record<PersonalTaskFilter,D.
   };
 }
 
-export function projectTodoRows(board: DeliveryBoard, projectTodos: D.Todo[]) {
+export function projectTodoRows(board: DeliveryBoard, projectTodos: D.Todo[], _legacyActiveRound?: string) {
   const links = board.stages.flatMap(stage=>stage.tasks.map(task=>({task,stage})));
   const byRecord = new Map(projectTodos.map(t=>[t.id,t]));
   const deliveryRows = links.map(({task,stage}): D.Todo => {

@@ -94,6 +94,7 @@ export function mapFiles(rows: Json[]): FileRow[] {
       folder: ['会议文档', '澄清材料', '招标文件原件'].includes(d.category) ? d.category : '投标文件', sub: name.startsWith('商务') ? '商务标' : name.startsWith('技术') ? '技术标' : name.startsWith('报价') ? '报价文件' : '资质业绩',
       kind: /\.(xlsx|xlsm|xls|csv)$/i.test(name) ? 'xls' : /\.pdf$/i.test(name) ? 'pdf' : 'doc',
       fileId: d.tenderFileId || undefined, note: d.parseNote || undefined, round: roundCode(d),
+      path: Array.isArray(d.path) && d.path.length ? d.path : undefined, delivery: d.delivery,
     };
   });
 }

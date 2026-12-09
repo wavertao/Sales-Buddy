@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { TENDER_PROJECT_TYPES } from '../../../../packages/contracts/tender.ts';
 import {
   bafoRoundSchema, chatSchema, clarificationSchema, clarificationUpdateSchema,
-  closeSchema, commentSchema, completeTodoSchema, createBidSchema, createRoundSchema, docSchema, meetingSchema, patchRoundSchema,
+  closeSchema, commentSchema, completeTodoSchema, createBidSchema, createRoundSchema, docSchema, meetingSchema, nodeTransitionSchema, patchRoundSchema,
   planItemSchema, regenerateSchema, rescheduleSchema, reviewSchema, rollbackRoundSchema, roundNoSchema, strategySchema, submitSchema, todoSchema,
 } from '../../../../packages/contracts/p9.ts';
 import * as S from './service.ts';
@@ -32,6 +32,8 @@ const parse = <T>(schema: z.ZodType<T>, body: unknown): T => schema.parse(body);
 r.get('/bids', (req, res) => res.json(S.listBids(u(req, res), q(req))));
 r.get('/bids/:id', (req, res) => res.json(S.bidDetail(u(req, res), req.params.id)));
 r.post('/bids', async (req, res) => res.status(201).json(await S.createBid(u(req, res), parse(createBidSchema, req.body) as unknown as Record<string, unknown>)));
+
+r.post('/bids/:id/node', (req, res) => res.json(S.transitionBidNode(u(req, res), req.params.id, parse(nodeTransitionSchema, req.body))));
 
 r.get('/bids/:id/strategy', (req, res) => res.json(S.getStrategy(u(req, res), req.params.id)));
 r.put('/bids/:id/strategy', (req, res) => res.json(S.putStrategy(u(req, res), req.params.id, parse(strategySchema, req.body) as unknown as Record<string, unknown>)));

@@ -81,6 +81,27 @@ const rollback = (bid: string, toRoundNo: number, reason: string, status = 200) 
   rounds: BidRound[]; cancelledTaskIds: string[]; cancelledItemIds: string[];
 }>(rounds(bid) + '/rollback', status, 'POST', { toRoundNo, reason });
 const deliveryPath = (bid: string, task: string) => bid + '/delivery/' + encodeURIComponent(task);
+
+test('手动推进和回退持久化，保留轮次并拒绝过期节点与未满足的门禁', async () => {
+  const bid = await createBid('节点操作联调');
+  const current = (await detail(bid)).bid;
+  saveBid({ ...current, currentNode: 1, strategy: { ...current.strategy, text: '' } });
+  const initialRounds = (await detail(bid)).rounds;
+  const endpoint = bid + '/node';
+  const advance = { action: 'advance', fromNode: 1, reason: '策略已确认' };
+  assert.match((await json<{ message: string }>(endpoint, 409, 'POST', advance)).message, /策略/);
+  saveBid({ ...current, currentNode: 1, strategy: { ...current.strategy, text: '已确定响应范围' } });
+  assert.deepEqual(await json(endpoint, 200, 'POST', advance), { currentNode: 2 });
+  assert.equal((await detail(bid)).bid.currentNode, 2);
+  assert.match((await json<{ message: string }>(endpoint, 409, 'POST', advance)).message, /当前节点已变化/);
+  assert.deepEqual(await json(endpoint, 200, 'POST', { action: 'rollback', fromNode: 2, toNode: 1, reason: '重新评估策略' }), { currentNode: 1 });
+  const after = await detail(bid);
+  assert.equal(after.bid.currentNode, 1);
+  assert.deepEqual(after.rounds, initialRounds);
+  const history = db.prepare("SELECT data FROM documents WHERE collection='p9_node_history' AND object_id=? ORDER BY rowid").all(current.id);
+  assert.deepEqual(history.map(row => JSON.parse(String(row.data)).reason), ['策略已确认', '重新评估策略']);
+});
+
 async function upload(bid: string, id: string, name: string, content: string, revision = 0, status = 200) {
   const response = await fetch(origin + deliveryPath(bid, id) + '/file', {
     method: 'POST', body: content,
