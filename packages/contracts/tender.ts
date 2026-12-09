@@ -406,6 +406,7 @@ export interface TenderParseResult {
     byCategory: Record<TenderCategory, number>; conflicts: number;
   };
   warnings: string[];
+  /** 新结果固定为 false，历史结果可为 true，表示当时的分解表已截断。 */
   truncated: boolean;
   /** 旧解析记录没有这一项，视同纯规则 */
   judge?: JudgeSummary;

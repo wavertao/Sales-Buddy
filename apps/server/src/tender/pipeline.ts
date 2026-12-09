@@ -23,11 +23,9 @@ import { mergeVerdict, type Merged } from './merge.ts';
  * 传了 judge 时第 4 步多一道：规则放宽筛出候选，模型逐批判断，merge.ts 决定采纳谁的结论。
  */
 
-const MAX_ITEMS = 1500;
 const MAX_OVERRIDES = 200;
 const CLAUSE_TEXT_CAP = 600;
 const STRENGTH_RANK: Record<Strength, number> = { prohibited: 4, mandatory: 3, required: 2, recommended: 1 };
-const SEVERITY_RANK: Record<Severity, number> = { high: 3, medium: 2, low: 1 };
 
 const safe = (src: string, flags = 'iu'): RegExp | null => { try { return new RegExp(src, flags); } catch { return null; } };
 /** 关键词转正则：英文开头的词加左边界（cell 不该命中 cancellation），其余按原样（允许 non-?compliance 这类简写）。 */
@@ -618,7 +616,7 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
 
   const seen = new Set<string>();
   const excluded: ExcludedClause[] = [];
-  let items: DecompItem[] = [];
+  const items: DecompItem[] = [];
   const valuesOf = new Map<DecompItem, NonNullable<NonNullable<JudgeOutcome['verdicts'] extends Map<string, infer V> ? V : never>['values']>>();
   for (const { w, cl, tag, keep, itemHits, decision, clauseKey: key, ruleRisks } of rows) {
     const verdict = outcome?.verdicts.get(key);
@@ -701,14 +699,6 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
       it.needsReview = true; it.reviewReasons = [...(it.reviewReasons || []), ...r.reasons];
     },
   })), reviewItems);
-  const truncated = items.length > MAX_ITEMS;
-  if (truncated) {
-    warnings.push(`识别出 ${items.length} 条要求，按风险等级与效力顺序保留前 ${MAX_ITEMS} 条`);
-    const prec = new Map(work.map((w) => [w.file.id, w.file.precedence]));
-    items = items
-      .map((it, i) => ({ it, i, rank: Math.max(0, ...it.risks.map((r) => SEVERITY_RANK[r.severity])) * 1000 + (it.strength === 'prohibited' ? 500 : 0) + (prec.get(it.fileId) || 0) * 5 + it.score }))
-      .sort((a, b) => b.rank - a.rank).slice(0, MAX_ITEMS).sort((a, b) => a.i - b.i).map((x) => x.it);
-  }
   items.forEach((it, i) => { it.no = i + 1; it.id = `R${String(i + 1).padStart(4, '0')}`; });
 
   if (!deadlineIso) warnings.push('没有识别到投标截止时间，分解表的倒排截止日留空');
@@ -735,7 +725,7 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
       items: items.length, mandatory,
       risks, byCategory, conflicts: fields.filter((f) => f.status === 'conflict').length,
     },
-    warnings, truncated, duplicateFiles: dedupe.skipped,
+    warnings, truncated: false, duplicateFiles: dedupe.skipped,
     reviewItems: reviewItems.map((i) => ({ id: i.id, name: i.name, category: i.moduleId, owner: i.owner })),
   };
 }

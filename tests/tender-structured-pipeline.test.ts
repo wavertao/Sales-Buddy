@@ -33,6 +33,24 @@ async function workbook(sheets: { name: string; rows: string[][] }[]) {
   return { name, path: name, bytes: await zip.generateAsync({ type: 'uint8array' }) };
 }
 
+test('超过 1500 条的拆标结果完整保留要求、来源顺序及统计', async () => {
+  const requirements = Array.from({ length: 1501 }, (_, i) => `Commissioning requirement ${i + 1}`);
+  const file = await workbook([{ name: 'DOR', rows: [
+    ['Description', 'Principal', 'BESS Supply Contractor', 'EBOP'],
+    ...requirements.map((requirement) => [requirement, '', 'Responsible', '']),
+  ] }]);
+  const result = await parsePackage(rules(), '大体量责任矩阵', [file], 'upload');
+
+  assert.equal(result.items.length, requirements.length);
+  assert.deepEqual(result.items.map(({ text }) => text), requirements);
+  assert.equal(result.items.at(-1)?.id, 'R1501');
+  assert.equal(result.items.at(-1)?.location, 'DOR · 第 1502 行');
+  assert.equal(result.stats.items, requirements.length);
+  assert.equal(Object.values(result.stats.byCategory).reduce((sum, count) => sum + count, 0), requirements.length);
+  assert.equal(result.truncated, false);
+  assert.ok(!result.warnings.some((warning) => warning.includes('保留前 1500 条')));
+});
+
 test('责任矩阵即使模型排除仍保留我方责任，并记录明确的其他负责方', async () => {
   const file = await workbook([
     { name: 'DOR', rows: [
