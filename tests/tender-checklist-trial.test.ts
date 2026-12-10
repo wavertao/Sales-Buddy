@@ -229,6 +229,7 @@ test('单项试跑只比较归于该子需求和审查项的范围红线证据',
   const other = { ...target, id: 'ri-other', name: '备件清单', terms: ['备件'] };
   const warranty = '质保期为 3 年';
   const parts = '质保不含备件';
+  const unspecified = '质保期由双方另行确认';
   const text = warranty + '，' + parts;
   const values = [{ field: '质保期', value: 3, unit: '年' }];
   const sources = ['scoped', 'parent-only', 'cross-red-line'].map((key) => ({
@@ -240,8 +241,8 @@ test('单项试跑只比较归于该子需求和审查项的范围红线证据',
       key, quote: text, category: item.moduleId, isRequirement: true, party: 'bidder', confidence: 1,
       reviewItem: target.id, values, redLines: [semantic.id],
       requirements: [
-        { text: warranty, reviewItem: target.id, ...(key === 'explicit-empty' ? { values: [] } : key === 'scoped' ? { values } : {}) },
-        { text: parts, reviewItem: other.id, ...(key === 'cross-red-line' ? { alsoInvolved: [target.id], redLines: [semantic.id] } : {}) },
+        { text: key === 'explicit-empty' ? unspecified : warranty, reviewItem: target.id, ...(key === 'explicit-empty' ? { values: [] } : key === 'scoped' ? { values: [{ ...values[0], evidence: '3 年' }] } : {}) },
+        { text: parts, reviewItem: other.id, ...(key === 'cross-red-line' ? { alsoInvolved: [target.id], redLines: [semantic.id], redLineEvidence: [{ id: semantic.id, evidence: parts }] } : {}) },
       ],
     })) });
   }, 'model', 'checklist-trial-scoped-checks');
@@ -255,6 +256,37 @@ test('单项试跑只比较归于该子需求和审查项的范围红线证据',
   ]);
   const unverified = await compare([sources[1]]);
   assert.equal(unverified.bids[0].rows[0].now, 'normal');
-  const absent = await compare([{ ...sources[1], source: clause('explicit-empty', text) }]);
+  assert.equal(unverified.passed, false);
+  assert.match(unverified.blockers[0], /红线数值证据待复核/);
+  assert.match(unverified.bids[0].rows[0].reason!, /人工复核/);
+  const absent = await compare([{ ...sources[1], source: clause('explicit-empty', unspecified + '，' + parts) }]);
   assert.equal(absent.bids[0].rows[0].now, 'medium');
+  assert.equal(absent.passed, true);
+});
+
+test('单项试跑保留模型判为非需求的规则否决，其他排除照常', async () => {
+  const { makeJudge } = await import('../apps/server/src/tender/judge.ts');
+  const current = { ...getRules(), items: [item] };
+  const guarded = clause('guarded-irrelevant', '质保期不得少于五年');
+  const ordinary = clause('ordinary-irrelevant', '质保期的说明');
+  const owner = clause('guarded-owner', '业主不得更改质保期');
+  const judge = makeJudge(async (_system, user) => JSON.stringify({
+    results: (JSON.parse(user) as { key: string; text: string }[]).map(({ key, text }) => ({
+      key, quote: text, category: item.moduleId, confidence: 1,
+      isRequirement: key === owner.clauseKey, party: key === owner.clauseKey ? 'owner' : 'bidder', reviewItem: item.id,
+    })),
+  }), 'model', 'single-trial-irrelevant-rule-guard');
+  const report = await compareItemTrial(item, current, [{ bid, clauses: [
+    { source: guarded, gold: 'veto', marked: false },
+    { source: ordinary, gold: 'normal', marked: false },
+  ] }], progress, judge);
+  assert.equal(report.passed, true);
+  assert.deepEqual(report.bids[0].rows.map(({ clauseKey, kind, now }) => ({ clauseKey, kind, now })), [
+    { clauseKey: ordinary.clauseKey, kind: 'missing', now: 'none' },
+    { clauseKey: guarded.clauseKey, kind: 'same', now: 'veto' },
+  ]);
+  const ownerReport = await compareItemTrial(item, current, [{ bid, clauses: [
+    { source: owner, gold: 'none', marked: false },
+  ] }], progress, judge);
+  assert.equal(ownerReport.bids[0].rows[0].now, 'none');
 });

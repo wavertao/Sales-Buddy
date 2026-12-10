@@ -12,6 +12,7 @@ const { startFullTrial, getFullTrial, getLatestFullTrial, cancelFullTrial } = aw
 const { put, get, saveRecord, list } = await import('../apps/server/src/db.ts');
 const { parseUpload, loadRunSources } = await import('../apps/server/src/tender/service.ts');
 const { getRules } = await import('../apps/server/src/tender/rules.ts');
+const { startItemTrial } = await import('../apps/server/src/tender/checklist-trial.ts');
 const { checklistItemHash } = await import('../apps/server/src/tender/checklist-redlines.ts');
 
 const admin = { id: 'full-admin', name: '全量管理员', role: 'admin' as const, teamId: 'full-team' };
@@ -317,6 +318,87 @@ test('同源整句否决兜底与普通子条款一起对齐历史整条', async
   assert.equal(comparison?.rows[0]?.clauseKey, parent.clauseKey);
   assert.equal(comparison?.rows[0]?.now, 'veto');
   assert.match(comparison?.rows[0]?.reason ?? '', /拆分.*最高风险/);
+});
+
+test('同键的两个独立单条需求分别计为历史缺失和本次新增', async () => {
+  const bidId = 'full-reused-parent-key';
+  const name = '同一原文下的不同单条需求';
+  const previous = '提供设备质保协议';
+  const replacement = '提交五年质保承诺';
+  const text = `本项目的投标人应${previous}，并且${replacement}，随正式投标文件一同提交。`;
+  const files = [{ name: 'RFP.txt', path: 'package/RFP.txt', bytes: Buffer.from(text) }];
+  const modelAnswerFor = (fragment: string) => async (_system: string, prompt: string) =>
+    JSON.stringify(JSON.parse(prompt).map(({ key, text }: { key: string; text: string }) => ({
+      key, quote: text, isRequirement: true, party: 'bidder', category: moduleId, strength: 'required', reviewItem: main.id,
+      requirements: [{ text: fragment, reviewItem: main.id }], confidence: 1,
+    })));
+  saveRecord({ id: bidId, type: 'bid', name, customerId: 'full-customer' });
+  const run = await parseUpload(admin.name, name, files);
+  const { clauseKey, makeJudge } = await import('../apps/server/src/tender/judge.ts');
+  const { parsePackage } = await import('../apps/server/src/tender/pipeline.ts');
+  const historical = await parsePackage(draft, name, files, 'upload', {
+    judge: makeJudge(modelAnswerFor(previous), 'model', 'historical-test'),
+  });
+  const [parent] = historical.items;
+  assert.equal(parent?.text, previous);
+  assert.equal(parent.clauseKey, clauseKey(text));
+  put('tender_runs', run.id, { ...run, items: [{ ...parent, fileId: run.files[0].id }] });
+  saveRecord({ id: bidId + '-doc', type: 'bid_doc', bidId, customerId: 'full-customer', tenderRunId: run.id,
+    name, bsd: { status: 'approved', reviewedAt: '2026-11-30' } });
+  saveDraft(19);
+  const { jobId } = startFullTrial(admin, { draftRev: 19, bidIds: [bidId], scope: 'all' }, {
+    modelCall: modelAnswerFor(replacement),
+  });
+  const job = await settled(jobId);
+  assert.equal(job.status, 'done', job.error);
+  const comparison = report(main.id)?.bids[0];
+  assert.deepEqual(comparison?.counts, { same: 0, extra: 1, missing: 1, wrong: 0 });
+  const rows = comparison?.rows ?? [];
+  assert.equal(new Set(rows.map(({ clauseKey }) => clauseKey)).size, 2);
+  assert.equal(rows.find(({ kind }) => kind === 'missing')?.clauseKey, parent.clauseKey);
+  assert.deepEqual(rows.map(({ kind, excerpt, gold, now }) => ({ kind, excerpt, gold, now })),
+    [{ kind: 'extra', excerpt: replacement, gold: 'none', now: 'normal' },
+      { kind: 'missing', excerpt: previous, gold: 'normal', now: 'none' }]);
+
+  for (const [draftRev, historicalText, currentText, alignment] of [
+    [21, text, replacement, '拆分'],
+    [22, previous, text, '合并'],
+  ] as const) {
+    put('tender_runs', run.id, { ...run, items: [{ ...parent, text: historicalText, fileId: run.files[0].id }] });
+    put('tender_rules', 'draft', { draftRev, draft: { ...draft, judge: { ...draft.judge, prompt: '整条与单子条款对齐 ' + draftRev } } });
+    const aligned = startFullTrial(admin, { draftRev, bidIds: [bidId], scope: 'all' }, {
+      modelCall: modelAnswerFor(currentText),
+    });
+    const result = await settled(aligned.jobId);
+    assert.equal(result.status, 'done', result.error);
+    const bid = report(main.id)?.bids[0];
+    assert.deepEqual(bid?.counts, { same: 1, extra: 0, missing: 0, wrong: 0 });
+    assert.equal(bid?.rows[0].clauseKey, parent.clauseKey);
+    assert.ok(bid?.rows[0].reason?.includes(alignment));
+  }
+});
+
+test('全量试跑保留执行期间针对未保存编辑完成的单项试跑', async () => {
+  const edited = { ...main, ask: '核对采购合同中的设备质保' };
+  const draftRev = 20;
+  put('tender_rules', 'draft', { draftRev, draft: { ...draft, judge: { ...draft.judge, prompt: '并发试跑回归' } } });
+  let singleTrial: TrialReport | undefined;
+  const { jobId } = startFullTrial(admin, { draftRev, bidIds: [bidIds[0]], scope: 'all' }, {
+    modelCall: async (_system, prompt) => {
+      startItemTrial(admin, main.id, [bidIds[0]], edited);
+      for (let attempt = 0; attempt < 100; attempt++) {
+        singleTrial = report(main.id);
+        if (singleTrial?.itemHash === checklistItemHash(edited)) break;
+        await delay(10);
+      }
+      assert.equal(singleTrial?.itemHash, checklistItemHash(edited));
+      return modelAnswer(prompt);
+    },
+  });
+  const job = await settled(jobId);
+  assert.equal(job.status, 'done', job.error);
+  assert.equal(job.summary?.totals.items, items.length);
+  assert.deepEqual(report(main.id), singleTrial);
 });
 
 test('只跑需要的会补跑移除归属后仍未通过的未编辑项', async () => {

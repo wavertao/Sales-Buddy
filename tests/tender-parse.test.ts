@@ -1023,7 +1023,10 @@ test('模型只摘取否决后果时保留完整触发条件作为复核证据',
     const evidence = text.includes('并且') ? text.split('并且')[0] : text;
     assert.equal(recovered?.text, evidence);
     assert.equal(recovered?.quote, evidence);
-    assert.equal(items.length, 1);
+    assert.equal(items.length, text.includes('并且') ? 2 : 1);
+    if (text.includes('并且')) {
+      assert.ok(items.some((item) => item.strength === 'mandatory' && item.text === '投标人必须提交原始计量记录。' && item.needsReview));
+    }
     assert.ok(items.every((item) => item.text !== consequence));
   }
 });
@@ -1100,8 +1103,9 @@ test('拆分子项只使用自身审查项的数值和红线，保留数值命�
         key, isRequirement: true, category: capacity.moduleId, strength: 'required', quote: text, confidence: .9,
         reviewItem: capacity.id, redLines: ['semantic-child'], values: [{ field, value: 80, unit: '%' }],
         requirements: [
-          { text: capacityText, reviewItem: capacity.id, values: [{ field, value: 90, unit: '%' }], redLines: ['semantic-child', 'unknown'] },
-          { text: rteText, reviewItem: rte.id, values: [{ field, value: 98, unit: '%' }], redLines: [] },
+          { text: capacityText, reviewItem: capacity.id, values: [{ field, value: 90, unit: '%', evidence: '实测比例 90%' }], redLines: ['semantic-child', 'unknown'],
+            redLineEvidence: [{ id: 'semantic-child', evidence: '只提供结论页' }] },
+          { text: rteText, reviewItem: rte.id, values: [{ field, value: 98, unit: '%', evidence: '实测比例 98%' }], redLines: [] },
         ],
       })),
     });
@@ -1119,6 +1123,109 @@ test('拆分子项只使用自身审查项的数值和红线，保留数值命�
   assert.ok(rteRow.checks?.some((check) => !check.hit && check.detail.includes('98%')));
   assert.deepEqual(rteRow.risks, []);
   assert.ok(items.every((item) => item.checks?.every((check) => !/缺少|80%|unknown/.test(check.label + check.detail))));
+});
+
+test('有改写的模型拆分保留原文强制义务并且不重复已覆盖的子项', async () => {
+  const cfg = rules();
+  cfg.options.minCharsPerPage = 8;
+  cfg.options.clauseMinLength = 8;
+  const covered = '必须提交完整容量测试记录';
+  const omitted = '投标人必须提交计量设备的检定证书。';
+  const text = '投标人' + covered + '并且' + omitted;
+  const judge = makeJudge(async (_system, user) => JSON.stringify({
+    results: (JSON.parse(user) as { key: string; text: string }[]).filter((clause) => clause.text === text).map(({ key }) => ({
+      key, isRequirement: true, category: 'technical', strength: 'mandatory', quote: text, confidence: .9,
+      requirements: [{ text: covered, category: 'technical' }, { text: '应附上所有仪器的校准资料', category: 'technical' }],
+    })),
+  }), 'model', 'test-partial-split-recovery');
+  const { items } = await parsePackage(cfg, '验证部分拆分', [
+    txt('招标文件正文.txt', '第四章 技术要求\n' + text),
+  ], 'upload', { judge });
+  assert.equal(items.length, 2);
+  assert.equal(items.find((item) => item.source === 'model')?.text, covered);
+  const recovered = items.find((item) => item.source === 'rule');
+  assert.equal(recovered?.text, omitted);
+  assert.equal(recovered?.quote, omitted);
+  assert.equal(recovered?.strength, 'mandatory');
+  assert.ok(recovered?.reviewReasons?.some((reason) => reason.includes('未覆盖原文义务')));
+});
+
+test('子项数值与语义红线需要本段原文依据，缺省和无效数值必须待复核', async () => {
+  const cfg = rules();
+  cfg.options.minCharsPerPage = 8;
+  cfg.options.clauseMinLength = 8;
+  cfg.modules = DEFAULT_CHECKLIST.modules;
+  const capacity = DEFAULT_CHECKLIST.items.find(({ id }) => id === 'ri-000021')!;
+  const rte = DEFAULT_CHECKLIST.items.find(({ id }) => id === 'ri-000022')!;
+  const field = '实测比例';
+  const redLines = [
+    { id: 'numeric', text: '低于 95%', level: 'high' as const, compiled: { mode: 'check' as const, field, op: '<' as const, value: 95, unit: '%' } },
+    { id: 'semantic', text: '没有担保', level: 'veto' as const },
+    { id: 'missing', text: '缺少比例', level: 'medium' as const, compiled: { mode: 'check' as const, field, op: 'missing' as const } },
+  ];
+  cfg.items = [{ ...capacity, redLines }, { ...rte, redLines }];
+  const first = '必须提交容量测试报告，实测比例 80%，无担保';
+  const second = '必须提交 RTE 测试报告，实测比例 ９８．５％';
+  const third = '另须提供 RTE 测试的后备方案。';
+  const text = [first, second, third].join('并且');
+  for (const [mode, input] of [
+    ['copied', { values: [{ field, value: 80, unit: '%', evidence: '实测比例 ９８．５％' }] }],
+    ['malformed', { values: { field, value: 98.5 } }],
+    ['omitted', {}],
+    ['supported', { values: [{ field, value: 98.5, unit: '%', evidence: '实测比例 ９８．５％' }] }],
+  ] as const) {
+    const judge = makeJudge(async (_system, user) => JSON.stringify({
+      results: (JSON.parse(user) as { key: string; text: string }[]).filter((clause) => clause.text === text).map(({ key }) => ({
+        key, isRequirement: true, category: capacity.moduleId, strength: 'mandatory', quote: text, confidence: .9,
+        requirements: [
+          { text: first, reviewItem: capacity.id, values: [{ field, value: 80, unit: '%', evidence: '实测比例 80%' }],
+            redLines: ['semantic'], redLineEvidence: [{ id: 'semantic', evidence: '无担保' }] },
+          { text: second, reviewItem: rte.id, ...input, redLines: ['semantic'],
+            redLineEvidence: [{ id: 'semantic', evidence: '无担保' }, { id: 'semantic', evidence: '９８．５％' }] },
+          { text: third, reviewItem: rte.id, values: [] },
+        ],
+      })),
+    }), 'model', 'test-provenance-' + mode);
+    const { items } = await parsePackage(cfg, '验证子项依据', [
+      txt('招标文件正文.txt', '第四章 技术要求\n' + text),
+    ], 'upload', { judge });
+    assert.equal(items.find((item) => item.text === first)?.strength, 'prohibited');
+    const row = items.find((item) => item.text === second);
+    assert.ok(row?.reviewReasons?.some((reason) => reason.includes('语义红线原文依据')));
+    assert.equal(row?.strength, 'mandatory');
+    assert.ok(!row?.checks?.some((check) => check.hit));
+    assert.ok(items.every((item) => !item.checks?.some((check) => check.label.includes('缺少'))));
+    if (mode === 'supported') {
+      assert.ok(row?.checks?.some((check) => check.detail.includes('98.5%')));
+    } else {
+      assert.ok(row?.needsReview);
+      assert.ok(row?.reviewReasons?.some((reason) => reason.includes('数值')));
+      assert.ok(!row?.checks?.length);
+    }
+  }
+});
+
+test('逗号两侧的否决词都归入同一个完整否决依据', async () => {
+  const cfg = rules();
+  cfg.options.minCharsPerPage = 8;
+  cfg.options.clauseMinLength = 8;
+  cfg.mandatory.push({ id: 'test-condition-veto', label: '条件和后果', pattern: '保证金未提交|视为无效', strength: 'prohibited', enabled: true });
+  const condition = '投标保证金未提交的';
+  const consequence = '该投标将视为无效。';
+  const text = condition + '，' + consequence;
+  const judge = makeJudge(async (_system, user) => JSON.stringify({
+    results: (JSON.parse(user) as { key: string; text: string }[]).filter((clause) => clause.text === text).map(({ key }) => ({
+      key, isRequirement: true, category: 'technical', strength: 'prohibited', quote: text, confidence: .9,
+      requirements: [{ text: condition, category: 'technical' }, { text: consequence, category: 'technical' }],
+    })),
+  }), 'model', 'test-two-part-veto');
+  const { items } = await parsePackage(cfg, '验证完整否决', [
+    txt('招标文件正文.txt', '第四章 技术要求\n' + text),
+  ], 'upload', { judge });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].strength, 'prohibited');
+  assert.equal(items[0].quote, text);
+  assert.ok(items[0].needsReview);
 });
 
 test('完整否决取代仅摘后果的重复行，同时保留独立义务及其归属', async () => {

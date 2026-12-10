@@ -27,8 +27,9 @@ export type Verdict = {
     text: string; category?: TenderCategory | null; reviewItem?: string | null; alsoInvolved?: string[];
     strength?: Strength | null; risks?: Verdict['risks'];
     values?: Verdict['values']; redLines?: Verdict['redLines'];
+    redLineEvidence?: { id: string; evidence: string }[];
   }[];
-  redLines?: string[]; reviewItem?: string; values?: { field: string; value: number | null; unit?: string | null }[];
+  redLines?: string[]; reviewItem?: string; values?: { field: string; value: number | null; unit?: string | null; evidence?: string }[];
 };
 export type JudgeOutcome = {
   verdicts: Map<string, Verdict>; source: JudgeSource; model: string | null;
@@ -38,7 +39,7 @@ export type JudgeRunner = (cands: Candidate[], cfg: JudgeConfig, onProgress: (p:
 export type ModelCall = (system: string, user: string) => Promise<string>;
 export type Party = 'bidder' | 'owner' | 'other';
 /** 下面固定指令改动时加一，旧缓存随之失效 */
-const PROMPT_VERSION = 10;
+const PROMPT_VERSION = 11;
 
 /** 连续这么多批调用失败就停（密钥错、服务挂了），不再把整包发一遍 */
 const MAX_CONSECUTIVE_FAILURES = 3;
@@ -58,13 +59,15 @@ const risksSchema = z.array(z.object({
 })).max(8);
 const redLinesSchema = z.array(z.string().min(1).max(60)).max(50);
 const valuesSchema = z.array(z.object({
-  field: z.string().max(60), value: z.number().nullable().catch(null), unit: z.string().max(10).nullish(),
+  field: z.string().min(1).max(60), value: z.number().nullable(), unit: z.string().max(10).nullish(),
+  evidence: z.string().max(600).optional(),
 })).max(10);
 const requirementsSchema = z.array(z.object({
   text: z.string().trim().min(1).max(3000), category: z.string().max(60).nullish(), reviewItem: z.string().max(60).nullish(),
   alsoInvolved: relatedItemsSchema,
   strength: strengthSchema.catch(undefined), risks: risksSchema.optional().catch(undefined),
   values: valuesSchema.optional().catch(undefined), redLines: redLinesSchema.optional().catch(undefined),
+  redLineEvidence: z.array(z.object({ id: z.string().min(1).max(60), evidence: z.string().min(1).max(600) })).max(50).optional().catch(undefined),
 })).max(16).optional().catch(undefined);
 
 const matchSchema = z.object({
@@ -127,7 +130,8 @@ export function itemsSection(batch: Candidate[], items: ReviewItem[]) {
   return `## 审查清单（本批相关）
 下述审查项括号中的编号是所属模块。要求属于下面某个审查项时，category 填其模块编号，reviewItem 填其编号，将命中的非程序比较红线编号填进 redLines；程序比较的红线由程序决定是否命中，只从原文抽出对应数值填进 values。不属于任何审查项时，reviewItem 填 null。
 同一条款命中多个审查项时，先拆为可独立验收的子需求，在 requirements 数组中逐条填写连续原文 text、category 和 reviewItem。每个子需求只返回一次，reviewItem 填最具体、最贴切的审查项编号。确实也适用于同一子需求的其他审查项编号填入该子需求的 alsoInvolved 数组。有其他审查项适用的单条要求，也用只含一项的 requirements 数组表达。检索词重叠或命中其他子需求的审查项无需标注。
-使用 requirements 拆分时，每个子需求的 values 和 redLines 只填写其 reviewItem 在该子需求 text 中有明确依据的数值和命中的非程序比较红线，字段格式与顶层相同。不从父条款、其他子需求或 alsoInvolved 的审查项借用证据；找不到时填空数组。
+使用 requirements 拆分时，每个子需求的 values 和 redLines 只填写其 reviewItem 在该子需求 text 中有明确依据的数值和命中的非程序比较红线，不从父条款、其他子需求或 alsoInvolved 的审查项借用证据。
+每个子需求都显式返回 values、redLines、redLineEvidence，确实没有命中时填空数组。values 格式为 [{"field":"数值名","value":98,"unit":"%","evidence":"实测比例 98%"}]；evidence 必须是子项中连同数值、原文单位和相关描述逐字复制的连续片段。redLineEvidence 格式为 [{"id":"命中的红线编号","evidence":"逐字复制的适用事实或条件"}]；每个 redLines 编号都要有对应证据，证据要说明该条如何触发红线。
 ${lines.join('\n')}`;
 }
 
@@ -140,7 +144,7 @@ export function buildPrompt(batch: Candidate[], cfg: JudgeConfig, riskLabels: st
     itemsSection(batch, items),
     lockedInstructions(riskLabels, cfg.locked || DEFAULT_LOCKED),
     '普通条款拆成子需求时，每项填从原文逐字摘录的连续 text，以及仅适用于该原文片段的 strength 和 risks（与条款级字段格式相同，无风险时填 []）。',
-    '普通条款：summary 不超过 40 个汉字，reason 不超过 35 个汉字，quote 只摘 4–80 字的最短连续依据，单条风险 advice 不超过 35 个汉字。子需求的 values 和 redLines 无命中时填空数组，其余可选数组为空时省略。',
+    '普通条款：summary 不超过 40 个汉字，reason 不超过 35 个汉字，quote 只摘 4–80 字的最短连续依据，单条风险 advice 不超过 35 个汉字。子需求的 values、redLines 和 redLineEvidence 无命中时填空数组，其余可选数组为空时省略。',
     batch.some((c) => c.matchOnly) ? 'matchOnly=true 的结构化表格行已有规则结论，返回 key、category、reviewItem、summary（40 字以内），按同一口径填写 requirements。无需强度、quote、理由、数值或红线。' : '',
     `## 当前模块\n以下是 category 可用的模块编号和名称。每条要求和每个 requirements 子需求都选择一个模块。适用审查项时，用该审查项所属模块。没有合适的审查项时，reviewItem 填 null，仍按要求内容选择模块。模块也不确定时，category 填 unassigned。前文示例中的类别只在这里列出时才可用。\n${modules.map(({ id, name }) => `- [${id}] ${name}`).join('\n')}`,
   ].filter(Boolean).join('\n\n');

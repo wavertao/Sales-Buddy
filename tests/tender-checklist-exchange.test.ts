@@ -77,6 +77,33 @@ test('旧版助手返回的审查项属性在新增和修改建议中都会被�
   assert.equal(result.rejected, 0);
 });
 
+test('审查项补丁只兼容旧去重字段，拒绝拼错字段、红线和无实际修改的请求', async () => {
+  const { next: draft } = applyOps(seed, setup);
+  const dedupe = { role: 'primary' };
+  const accepted = { op: 'updateItem', itemId, patch: { ask: '确认质保期' } } as const;
+  const invalidPatches = [
+    { dedupe, askk: '字段拼错', enabled: false },
+    { dedupe, ask: '有合法字段也不能跳过红线', redLines: [{ id: redLineId, text: '不足 5 年', level: 'veto' }] },
+    { dedupe, enabled: 'false' },
+    { dedupe },
+    {},
+    { ask: warranty.ask, terms: [...warranty.terms] },
+  ];
+  const ops = invalidPatches.map((patch) => ({ op: 'updateItem', itemId, patch }));
+  const validation = validateChecklistOps(draft, [...ops, { ...accepted, patch: { ...accepted.patch, dedupe } }]);
+  assert.deepEqual(validation.ops, [accepted]);
+  assert.equal(validation.rejected, ops.length);
+
+  const result = await runChecklistAssistant(
+    { draft, messages: [{ role: 'user', content: '调整这条审查项' }] },
+    async () => JSON.stringify({ reply: '建议调整。', ops }),
+  );
+  assert.deepEqual(result.ops, []);
+  assert.match(result.reply, /已略过/);
+  assert.doesNotMatch(result.reply, /采纳后/);
+  assert.deepEqual(draft.items[0], { ...warranty, id: itemId });
+});
+
 test('旧版 Excel 的去重归属列可填写任意内容并在导入时忽略', async () => {
   const draft = applyOps(seed, setup).next as TenderRuleSet;
   const archive = await JSZip.loadAsync(await exportChecklist(draft));

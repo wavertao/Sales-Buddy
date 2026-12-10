@@ -5,7 +5,7 @@ import { db, get, list, now, put, record, uid } from '../db.ts';
 import { modelStatus } from '../model.ts';
 import { checklistItemHash } from './checklist-redlines.ts';
 import { classifyTrialRow, clauseExcerpt, indexTrialAnswers, listTrialBids, reference, riskOutcome, trialHistory, type TrialAnswersByItem } from './checklist-trial.ts';
-import { callJudgeModel, isExactSourceFragment, makeJudge, type ModelCall } from './judge.ts';
+import { callJudgeModel, clauseKey, isExactSourceFragment, makeJudge, type ModelCall } from './judge.ts';
 import { parsePackage } from './pipeline.ts';
 import { checklistLegacyTrialItemIds, getChecklistDraft, getRules } from './rules.ts';
 import { getRun, loadRunSources } from './service.ts';
@@ -58,6 +58,10 @@ function compareBid(sample: Sample, current: TenderParseResult, items: ReviewIte
   history: ReturnType<typeof trialHistory>, answers: TrialAnswersByItem | undefined) {
   const gold = indexItems(sample.run.items);
   const recent = indexItems(current.items);
+  const historicalPaths = new Map(sample.run.files.map(({ id, path }) => [id, path]));
+  const currentPaths = new Map(current.files.map(({ id, path }) => [id, path]));
+  const sourceKey = (piece: DecompItem | ExcludedClause, path: string | undefined) =>
+    clauseKey(piece.location ? JSON.stringify([path, piece.location, piece.text]) : piece.text);
   const oldFiles = new Map(sample.run.files.map((file) => [file.path || file.name, file.id]));
   const fileIds = new Map(current.files.map((file) => [file.id, oldFiles.get(file.path || file.name)]));
   const result = new Map<string, TrialBid>();
@@ -110,12 +114,22 @@ function compareBid(sample: Sample, current: TenderParseResult, items: ReviewIte
       (historicalByParent.get(parent) ?? []).filter((key) => key !== parent && !matchedHistorical.has(key) &&
         isExactSourceFragment(priorClause(key)?.text ?? '', text) && sourcedTogether(key, parent));
     for (const [key, next] of actual) {
-      if (!historicalKeys.has(key)) continue;
+      if (!historicalKeys.has(key) || !sourcedTogether(key, key)) continue;
       const text = priorClause(key)?.text ?? '';
       // Legacy runs could give a trimmed child the bare parent key next to a recovered guard.
       const legacyChildren = key === parentKey(key) && text !== next.text && isExactSourceFragment(text, next.text)
-        && sourcedTogether(key, key) ? containedHistoricalChildren(key, next.text).filter((child) => !actual.has(child)) : [];
-      addRow(key, [key, ...legacyChildren], [key], legacyChildren.length ? 'merge' : undefined);
+        ? containedHistoricalChildren(key, next.text).filter((child) => !actual.has(child)) : [];
+      if (text === next.text || legacyChildren.length) {
+        addRow(key, [key, ...legacyChildren], [key], legacyChildren.length ? 'merge' : undefined);
+        continue;
+      }
+      if (key !== parentKey(key)) continue;
+      const historical = priorClause(key)!;
+      if (sourceKey(historical, historicalPaths.get(historical.fileId)) === key && isExactSourceFragment(next.text, text)) {
+        addRow(key, [key], [key], 'split');
+      } else if (sourceKey(next, currentPaths.get(next.fileId)) === key && isExactSourceFragment(text, next.text)) {
+        addRow(key, [key], [key], 'merge');
+      }
     }
     const matchExactText = (childOnly: boolean) => {
       for (const [key, next] of actual) {
@@ -148,8 +162,12 @@ function compareBid(sample: Sample, current: TenderParseResult, items: ReviewIte
     alignParent(2);
     matchExactText(false);
     alignParent(1);
-    for (const key of actual.keys()) {
-      if (!matchedCurrent.has(key)) addRow(key, priorClause(key) ? [key] : [], [key]);
+    for (const [key, next] of actual) {
+      if (matchedCurrent.has(key)) continue;
+      const sameClause = !matchedHistorical.has(key) && priorClause(key)?.text === next.text && sourcedTogether(key, key);
+      // A reused parent key can yield both an extra row and a missing row for distinct source text.
+      const rowKey = historicalKeys.has(key) && !matchedHistorical.has(key) && !sameClause ? key + ':current' : key;
+      addRow(rowKey, sameClause ? [key] : [], [key]);
     }
     for (const key of historicalKeys) {
       if (!matchedHistorical.has(key)) addRow(key, [key], []);
@@ -234,6 +252,7 @@ export function startFullTrial(
     if (legacyIds.has(item.id)) return trial?.itemHash !== hash || !trial.passed;
     return hash !== publishedHashes.get(item.id) && hash !== trial?.itemHash;
   });
+  const previousReports = new Map(items.map(({ id }) => [id, get<TrialReport>(trials, id)]));
   const answers = items.length ? indexTrialAnswers(selectedIds) : undefined;
   const histories = items.length ? selected.map((sample) => trialHistory(sample.bid, sample.run)) : [];
   const judgeEnabled = draft.judge.enabled && Boolean(deps.modelCall || modelStatus().configured);
@@ -276,7 +295,7 @@ export function startFullTrial(
         failures.push(sample.name + '：' + (error instanceof Error ? error.message : String(error)));
       }
     }
-    if (!signal.aborted) finish(job, user, draftRev, draft, items, completed, failures, incompleteBids);
+    if (!signal.aborted) finish(job, user, draftRev, draft, items, completed, failures, incompleteBids, previousReports);
   };
 
   void Promise.resolve().then(run).catch((error: unknown) => {
@@ -287,7 +306,7 @@ export function startFullTrial(
 }
 
 function finish(job: StoredJob, user: User, draftRev: number, draft: ReturnType<typeof getRules>, items: ReviewItem[],
-  completed: Completed[], failures: string[], incompleteBids: string[]) {
+  completed: Completed[], failures: string[], incompleteBids: string[], previousReports: Map<string, TrialReport | undefined>) {
   const at = now();
   const durationMs = Date.now() - job.startedAt;
   const summary: FullTrialSummary = { draftRev, at, by: user.name, bids: completed.map(({ sample }) => ({ id: sample.id, name: sample.name })),
@@ -325,7 +344,11 @@ function finish(job: StoredJob, user: User, draftRev: number, draft: ReturnType<
   try {
     if (!failed) for (const report of reports) {
       const existing = get<TrialReport>(trials, report.itemId);
-      if (existing && existing.itemHash !== report.itemHash && existing.itemHash === currentHashes.get(report.itemId)) continue;
+      if (existing && existing.itemHash !== report.itemHash) {
+        const previous = previousReports.get(report.itemId);
+        const savedDuringJob = !previous || existing.itemHash !== previous.itemHash || existing.at !== previous.at;
+        if (savedDuringJob || existing.itemHash === currentHashes.get(report.itemId)) continue;
+      }
       put(trials, report.itemId, report);
     }
     put(jobs, job.id, finished);

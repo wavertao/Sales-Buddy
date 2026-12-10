@@ -1,3 +1,4 @@
+import { isExactSourceFragment, type Verdict } from './judge.ts';
 import type { RiskLevel, ReviewItem, Severity, StandardEntry, Strength } from '../../../../packages/contracts/tender.ts';
 
 /**
@@ -6,7 +7,8 @@ import type { RiskLevel, ReviewItem, Severity, StandardEntry, Strength } from '.
  * - 标准与资质库：条款里出现的标准号和我方证书比对。
  * 命中红线的结论以程序为准，并标待确认，交人核对。
  */
-type Value = { field: string; value: number | null; unit?: string | null };
+type Value = NonNullable<Verdict['values']>[number];
+type RedLineEvidence = NonNullable<NonNullable<Verdict['requirements']>[number]['redLineEvidence']>;
 export type CheckResult = {
   strength?: Strength;
   risks: { label: string; severity: Severity; advice: string }[];
@@ -17,7 +19,7 @@ export type CheckResult = {
 const LEVEL_LABEL: Record<RiskLevel, string> = { veto: '否决', high: '高风险', medium: '中风险', low: '低风险' };
 /** 数值名比对：去掉空格和括号里的单位说明，AI 写法略有出入也能对上 */
 const norm = (s: string) => s.replace(/[\s（）()]/g, '').replace(/[%％]/g, '').toLowerCase();
-const sameField = (a: string, b: string) => { const x = norm(a), y = norm(b); return x === y || x.includes(y) || y.includes(x); };
+const sameField = (a: string, b: string) => { const x = norm(a), y = norm(b); return Boolean(x && y && (x === y || x.includes(y) || y.includes(x))); };
 /** 标准号比对：去掉空格、斜杠、连字符，UL9540A / UL 9540A / UL-9540A 视为同一个 */
 const code = (s: string) => s.replace(/[\s/\-_.]/g, '').toLowerCase();
 
@@ -31,6 +33,70 @@ function convert(value: number, from: string, to: string): number | null {
   if (DAYS[f] && DAYS[g]) return Math.round((value * DAYS[f]) / DAYS[g] * 100) / 100;
   if (/%|％|percent/.test(f) && /%|％/.test(g)) return value;
   return null;
+}
+
+// 原样核对带单位的数值，接受半角、全角、千分位和两种常见小数写法。
+const sourceNumber = /(?<![a-z\d])[-+−]?(?:\d{1,3}(?: \d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?!\d|[.,]\d)/gu;
+function supportedNumber(value: number, token: string) {
+  const literal = token.replace(/\s/g, '').replace(/^−/u, '-');
+  if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/u.test(literal)) return Number(literal) === value;
+  if (/^[+-]?0,\d+$/u.test(literal)) return Number(literal.replace(',', '.')) === value;
+  if (/^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/u.test(literal)) return Number(literal.replace(/,/g, '')) === value;
+  if (/^[+-]?\d{1,3}(?:\.\d{3})+,\d+$/u.test(literal)) return Number(literal.replace(/\./g, '').replace(',', '.')) === value;
+  if (/^[+-]?\d+,\d{1,2}$/u.test(literal)) return Number(literal.replace(',', '.')) === value;
+  return false;
+}
+
+function containsValue(evidence: string, value: number, unit: string) {
+  const normalized = evidence.normalize('NFKC').toLowerCase();
+  const expectedUnit = unit.normalize('NFKC').trim().toLowerCase();
+  return [...normalized.matchAll(sourceNumber)].some((match) => {
+    if (!supportedNumber(value, match[0])) return false;
+    if (!expectedUnit) return true;
+    const suffix = normalized.slice(match.index! + match[0].length).trimStart();
+    return suffix.startsWith(expectedUnit) && !(/[a-z]$/u.test(expectedUnit) && /^[a-z]/u.test(suffix.slice(expectedUnit.length)));
+  });
+}
+
+/** 子项的程序结论只能使用能定位到这个子项原文的证据。 */
+export function scopedChecklistEvidence(text: string, item: ReviewItem, values: Value[] | undefined, redLines: string[] | undefined, evidence: RedLineEvidence | undefined) {
+  const reasons: string[] = [];
+  const numericRules = item.redLines.flatMap(({ compiled }) => compiled?.mode === 'check' ? [compiled] : []);
+  const fields = new Map<string, Value>();
+  const conflicts = new Set<string>();
+  for (const entry of values || []) {
+    const field = numericRules.find((rule) => sameField(entry.field, rule.field));
+    if (!field) {
+      if (numericRules.length) reasons.push(`「${entry.field}」不是当前审查项所需的数值字段，未比较`);
+      continue;
+    }
+    const comparisonUnit = field.unit || unitOf(field.field);
+    const unit = entry.unit?.trim() || comparisonUnit;
+    if (typeof entry.value !== 'number' || !entry.evidence || !isExactSourceFragment(entry.evidence, text)
+      || !containsValue(entry.evidence, entry.value, unit) || convert(entry.value, unit, comparisonUnit) === null) {
+      reasons.push(`「${field.field}」的数值或单位缺少可核对的子项原文依据，未比较`);
+      continue;
+    }
+    const previous = fields.get(field.field);
+    if (previous && (previous.value !== entry.value || previous.unit !== unit)) {
+      conflicts.add(field.field);
+      reasons.push(`「${field.field}」有互相冲突的子项数值，未比较`);
+    } else {
+      fields.set(field.field, { ...entry, field: field.field, unit });
+    }
+  }
+  const complete = !numericRules.length || (values !== undefined && !reasons.length);
+  if (!complete && !reasons.length) reasons.push('子项数值未返回或格式无效，无法确认是否缺少数值，请人工核对');
+
+  const matched = (redLines || []).filter((id) => {
+    const line = item.redLines.find((candidate) => candidate.id === id && candidate.compiled?.mode !== 'check');
+    if (!line) return false;
+    const supported = evidence?.some((entry) => entry.id === id && typeof entry.evidence === 'string'
+      && isExactSourceFragment(entry.evidence, text) && /\p{L}{2}/u.test(entry.evidence) && entry.evidence.trim() !== id);
+    if (!supported) reasons.push(`「${line.text}」缺少可核对的语义红线原文依据，未采纳`);
+    return supported;
+  });
+  return { values: [...fields].filter(([field]) => !conflicts.has(field)).map(([, value]) => value), redLines: matched, complete, reasons: [...new Set(reasons)] };
 }
 
 export function programChecks(text: string, item: ReviewItem | undefined, values: Value[], standards: StandardEntry[], matchedRedLines: string[] = []): CheckResult {
@@ -77,11 +143,11 @@ export function programChecks(text: string, item: ReviewItem | undefined, values
  * 「没找到某个数值」按审查项整体判：这一项的所有条款里都没抽到，才在它最重要的那条上标出来。
  * 只在模型判断过时做（没有模型就没有抽数，不能说没找到）。
  */
-export function missingChecks(items: { reviewItem?: string; strength?: Strength; values?: Value[]; mark: (r: CheckResult) => void }[], reviewItems: ReviewItem[]) {
+export function missingChecks(items: { reviewItem?: string; strength?: Strength; values?: Value[]; incompleteNumericEvidence?: boolean; mark: (r: CheckResult) => void }[], reviewItems: ReviewItem[]) {
   const rank = { prohibited: 4, mandatory: 3, required: 2, recommended: 1 } as const;
   for (const ri of reviewItems) {
     const mine = items.filter((i) => i.reviewItem === ri.id);
-    if (!mine.length) continue;
+    if (!mine.length || mine.some((i) => i.incompleteNumericEvidence)) continue;
     for (const line of ri.redLines) {
       const c = line.compiled;
       if (c?.mode !== 'check' || c.op !== 'missing') continue;

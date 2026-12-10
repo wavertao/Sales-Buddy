@@ -237,6 +237,22 @@ export type Loaded = {
   legacyTrialItemIds: string[];
   raw: Any;
 };
+/** The server summary is scoped to the saved draft. Prefer a report for the currently edited item. */
+export function currentTrialSummaries(fetched: Loaded['trials'], local: Loaded['trials'], hashes: Record<string, string>): Loaded['trials'] {
+  const trials = { ...fetched };
+  for (const [id, report] of Object.entries(local)) {
+    const remote = fetched[id];
+    if (!remote) {
+      trials[id] = report;
+      continue;
+    }
+    const localMatches = report.itemHash === hashes[id];
+    const remoteMatches = remote.itemHash === hashes[id];
+    if (localMatches === remoteMatches ? report.at >= remote.at : localMatches) trials[id] = report;
+  }
+  return trials;
+}
+
 const PREVIEW_KEY = 'sb-checklist-preview-draft';
 const PREVIEW_TRIALS = 'sb-checklist-preview-trials';
 const fromRules = (r: Any): Checklist => normalizeRoles({ modules: r.modules, items: r.items, bidderAliases: r.bidderAliases ?? [...DEFAULT_BIDDER_ALIASES], standards: r.guards?.standards || [], roles: r.roles || [] }, !Array.isArray(r.roles));

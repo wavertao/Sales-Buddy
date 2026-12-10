@@ -57,6 +57,7 @@ type TrialRequirement = {
   strength?: DecompItem['strength'];
   risks: DecompItem['risks'];
   values?: Verdict['values'];
+  incompleteNumericEvidence?: boolean;
 };
 
 export function riskOutcome(strength: DecompItem['strength'], risks: DecompItem['risks']): Outcome {
@@ -163,7 +164,7 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
       const verdict = result?.verdicts.get(source.clauseKey!);
       const related = 'alsoInvolved' in source && source.alsoInvolved?.includes(item.id);
       const requirements: TrialRequirement[] = [];
-      if (item.enabled && verdict?.isRequirement && verdict.party === 'bidder' && assess) {
+      if (item.enabled && verdict && (!verdict.isRequirement || verdict.party === 'bidder') && assess) {
         for (const row of assess(source.text, source.section, verdict, { source: result?.source, key: source.clauseKey }).rows) {
           if (row.reviewItem?.id === item.id) {
             requirements.push(row);
@@ -180,14 +181,16 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
       return { source, gold, hit, verdict, requirements };
     });
     if (result) missingChecks(checked.flatMap(({ requirements }) => requirements
-      .filter(({ values }) => values !== undefined).map((requirement) => ({
+      .filter(({ values, incompleteNumericEvidence }) => values !== undefined || incompleteNumericEvidence).map((requirement) => ({
         reviewItem: item.id, strength: requirement.strength, values: requirement.values,
+        incompleteNumericEvidence: requirement.incompleteNumericEvidence,
         mark: (check) => {
           requirement.strength = check.strength ?? requirement.strength;
           requirement.risks = [...requirement.risks.filter((risk) => !check.risks.some((next) => next.label === risk.label)), ...check.risks];
         },
       }))), [item]);
     const rows: TrialRow[] = [];
+    const pending = new Set<string>();
     const counts = { same: 0, extra: 0, missing: 0, wrong: 0 };
     for (const { source, gold, hit, requirements, verdict } of checked) {
       let current: Outcome = 'none';
@@ -200,6 +203,7 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
         }
       }
       if (mode === 'label' && current === 'none') continue;
+      if (requirements.some(({ incompleteNumericEvidence }) => incompleteNumericEvidence)) pending.add(source.clauseKey!);
       const kind = classifyTrialRow(gold, current);
       counts[kind]++;
       const reason = kind === 'missing' ? (!item.enabled ? '这个审查项已停用' : !hit ? '这条没有命中任何检索词' : '这次判断认为条款不归这个审查项')
@@ -232,9 +236,16 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
         // 模型无法解释时照常返回逐条对比和规则原因。
       }
     }
+    if (pending.size) {
+      const reason = '缺少可核验的红线数值证据，请人工复核';
+      for (const row of rows) {
+        if (pending.has(row.clauseKey)) row.reason = [row.reason, reason].filter(Boolean).join('。');
+      }
+      blockers.push(`${bid.name}有 ${pending.size} 条红线数值证据待复核`);
+    }
     const critical = diffs.filter((row) => row.kind === 'missing' && (row.gold === 'veto' || row.gold === 'high')).length;
     if (critical) blockers.push(`${bid.name}少了 ${critical} 条历史上判为高风险或否决的条款`);
-    const summary = !rows.length ? '这份标书没有相关条款' : mode === 'label' ? `找到 ${rows.length} 条，请逐条标注` : diffs.length
+    const summary = pending.size ? `有 ${pending.size} 条红线数值证据待复核` : !rows.length ? '这份标书没有相关条款' : mode === 'label' ? `找到 ${rows.length} 条，请逐条标注` : diffs.length
       ? `有 ${diffs.length} 处和历史不一样` : '和历史完全一致';
     bids.push({ bidId: bid.bidId, name: bid.name, rows: [...diffs, ...rows.filter((row) => row.kind === 'same')], counts, summary });
   }

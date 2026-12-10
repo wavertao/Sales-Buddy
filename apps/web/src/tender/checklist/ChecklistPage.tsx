@@ -10,7 +10,7 @@ import { DEFAULT_BIDDER_ALIASES } from '../../../../../packages/contracts/tender
 import type { FullTrialJob, FullTrialScope } from '../../../../../packages/contracts/tender';
 import { FullTrialPanel } from './FullTrialPanel';
 import { MODE_HINT, MODE_LABEL } from './types';
-import { applyOps, describeOp, emptyItem, itemHash, makeSource, newModule, PublishTrialConflict, roleUsage, sameChecklist, uid, validate, type Loaded, type PublishOverride } from './data';
+import { applyOps, currentTrialSummaries, describeOp, emptyItem, itemHash, makeSource, newModule, PublishTrialConflict, roleUsage, sameChecklist, uid, validate, type Loaded, type PublishOverride } from './data';
 import { ItemCard, MultiRole, RoleSelect, RolesCtx, TrialPicker, type TrialState } from './ItemCard';
 import { Select } from './Select';
 import { LibraryPanel, SuggestionsPanel, VersionsPanel } from '../EvolvePanels';
@@ -36,7 +36,10 @@ export function ChecklistPage({ api }: { api: Api }) {
   const [fingerprints, setFingerprints] = useState<{ draft: Checklist; hashes: Record<string, string> } | null>(null);
   const hashes = fingerprints?.hashes ?? {};
   const [baseHashes, setBaseHashes] = useState<Record<string, string>>({});
-  const [trials, setTrials] = useState<Loaded['trials']>({});
+  const [fetchedTrials, setFetchedTrials] = useState<Loaded['trials']>({});
+  const [localTrials, setLocalTrials] = useState<Loaded['trials']>({});
+  const trialRefresh = useRef(0);
+  const trials = currentTrialSummaries(fetchedTrials, localTrials, hashes);
   const [msg, setMsg] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   // 窄屏时规则助理默认收起，给中间的表格留出宽度
@@ -56,10 +59,12 @@ export function ChecklistPage({ api }: { api: Api }) {
 
   const flash = (tone: 'green' | 'red', text: string) => { setMsg({ tone, text }); setTimeout(() => setMsg(null), 6000); };
   async function reload() {
+    const refresh = ++trialRefresh.current;
     const l = await source.load();
     setL(l);
     const d = l.draft || l.published;
-    setDraft(structuredClone(d)); setSaved(structuredClone(d)); setDraftRev(l.draftRev); setTrials(l.trials);
+    setDraft(structuredClone(d)); setSaved(structuredClone(d)); setDraftRev(l.draftRev);
+    if (refresh === trialRefresh.current) setFetchedTrials(l.trials);
     if (!d.modules.some((m) => m.id === sel.moduleId)) setSel({ moduleId: d.modules[0]?.id });
     const base: Record<string, string> = {};
     for (const i of l.published.items) base[i.id] = await itemHash(i);
@@ -107,9 +112,10 @@ export function ChecklistPage({ api }: { api: Api }) {
   useEffect(() => {
     if (!finishedSummary) return;
     let active = true;
+    const refresh = ++trialRefresh.current;
     source.load().then((latest) => {
-      if (active) {
-        setTrials(latest.trials);
+      if (active && refresh === trialRefresh.current) {
+        setFetchedTrials(latest.trials);
         setL((current) => current && current.version === latest.version ? { ...current, unverified: latest.unverified, legacyTrialItemIds: latest.legacyTrialItemIds } : current);
       }
     }).catch((e) => { if (active) flash('red', e.message); });
@@ -211,7 +217,7 @@ export function ChecklistPage({ api }: { api: Api }) {
       flash('green', `${r.summary}${r.changes.length ? `（${r.changes.slice(0, 4).join('；')}${r.changes.length > 4 ? ' …' : ''}）` : ''}。已存为暂存，检查、试跑后再发布`);
     } catch (e) { flash('red', (e as Error).message); } finally { setBusy(null); if (fileRef.current) fileRef.current.value = ''; }
   }
-  function onTrialDone(r: TrialReport) { setTrials((t) => ({ ...t, [r.itemId]: { itemHash: r.itemHash, passed: r.passed, at: r.at, noSample: r.noSample } })); }
+  function onTrialDone(r: TrialReport) { setLocalTrials((t) => ({ ...t, [r.itemId]: { itemHash: r.itemHash, passed: r.passed, at: r.at, noSample: r.noSample } })); }
 
   const tabs: [Tab, string][] = [['checklist', '审查清单'], ['pending', '改进建议'], ['standards', '我方资质'], ...(L.isAdmin ? [['system', '系统设置（管理员）'] as [Tab, string]] : [])];
   return (
