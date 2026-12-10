@@ -264,10 +264,37 @@ export type NaReason = 'not_requirement' | 'owner' | 'other_contractor' | 'super
 export const NA_REASON_LABEL: Record<NaReason, string> = {
   not_requirement: '不是要求', owner: '业主责任', other_contractor: '其他承包商', superseded: '已被修订 / 澄清作废', out_of_scope: '不在我方范围',
 };
-export type Compliance = 'comply' | 'partial' | 'not_comply' | 'clarify' | 'pending';
-export const COMPLIANCE_LABEL: Record<Compliance, string> = { comply: '满足', partial: '部分满足', not_comply: '不满足', clarify: '需澄清', pending: '待评估' };
-/** 部分满足 / 不满足必须写偏差说明；需澄清必须写澄清问题 */
-export const complianceNeedsNote = (c?: Compliance) => (c === 'partial' || c === 'not_comply' ? 'deviation' : c === 'clarify' ? 'clarification' : null);
+export type Compliance = 'comply' | 'conditional' | 'partial' | 'not_comply' | 'clarify' | 'unverified' | 'pending';
+export const COMPLIANCE_LABEL: Record<Compliance, string> = {
+  comply: '满足', conditional: '有条件满足', partial: '部分满足', not_comply: '不满足', clarify: '需澄清', unverified: '待验证', pending: '待评估',
+};
+/** 页面上给交付物主责选的顺序（待评估是默认值，不用选） */
+export const COMPLIANCE_OPTIONS: Compliance[] = ['comply', 'conditional', 'partial', 'not_comply', 'clarify', 'unverified'];
+/** 有条件满足 / 部分满足 / 不满足写偏差说明（有条件满足写前提）；需澄清写澄清问题 */
+export const complianceNeedsNote = (c?: Compliance) => (c === 'partial' || c === 'not_comply' || c === 'conditional' ? 'deviation' : c === 'clarify' ? 'clarification' : null);
+/** 进偏差表的：有条件满足按偏差项算 */
+export const isDeviation = (c?: Compliance) => c === 'conditional' || c === 'partial' || c === 'not_comply';
+/** 审查进度：和能否达成分开管（前端先行，后端待接） */
+export type ReviewProgress = 'todo' | 'reviewing' | 'wait_customer' | 'wait_internal' | 'closed';
+export const PROGRESS_LABEL: Record<ReviewProgress, string> = { todo: '未开始', reviewing: '审查中', wait_customer: '等客户', wait_internal: '等内部', closed: '已关闭' };
+/** 历史参考：其他投标里同一审查项判过满足 / 有条件满足的记录，GET /tender/history/compliance */
+export interface ComplianceHistory { bidId: string; bidName: string; clauseKey: string; refined?: string; compliance: Compliance; deviation?: string; basis?: string; complianceBy?: string; complianceAt?: string }
+/** 风险判定标准（014）：AI 只按影响面判，不判我方能不能做到 */
+export const RISK_CRITERIA: Record<'veto' | 'high' | 'medium' | 'low', string> = {
+  veto: '不满足即废标、不予评审、取消资格（红线否决级，或否决条款）',
+  high: '影响核心性能指标（容量 / 寿命 / 效率 / 功率 / 可用率）、技术可行性、并网准入，或带来重大成本（违约金、无上限责任、长期担保）或交期风险',
+  medium: '影响配置、成本或进度，但属于常规可处理的要求（一般技术参数、常规认证、文件交付、常规商务条款）',
+  low: '一般性、程序性要求，对方案和报价影响小',
+};
+/** 按能否达成调整风险：满足降一档（否决降为高）；不满足至少高；其余不变；none 不变 */
+export function effectiveRisk(base: RiskLevel | 'none', compliance?: Compliance): RiskLevel | 'none' {
+  if (base === 'none') return 'none';
+  const order: RiskLevel[] = ['low', 'medium', 'high', 'veto'];
+  const at = order.indexOf(base);
+  if (compliance === 'comply') return order[Math.max(0, at - 1)];
+  if (compliance === 'not_comply') return order[Math.max(at, 2)];
+  return base;
+}
 /** 没确认过的旧数据：applicable=false 或归他方视为不适用，待确认视为待确认，其余按有效 */
 export function validityOf(it: { validity?: RequirementValidity; applicable?: boolean; party?: string; needsReview?: boolean }): RequirementValidity {
   if (it.validity) return it.validity;
@@ -278,6 +305,8 @@ export function validityOf(it: { validity?: RequirementValidity; applicable?: bo
 export interface RequirementConfirm {
   validity?: RequirementValidity; naReason?: NaReason; validityBy?: string; validityAt?: string;
   compliance?: Compliance; deviation?: string; clarification?: string; complianceBy?: string; complianceAt?: string;
+  /** 依据（选填，014）；审查进度（前端先行）；风险：基准 / 调整后 / 说明（014） */
+  basis?: string; reviewProgress?: ReviewProgress; riskBase?: RiskLevel | 'none'; riskLevel?: RiskLevel | 'none'; riskAdjust?: string;
   /** 整理后的要求：人可改，原文 text 永远不改；没有时用模型的中文要点 */
   refined?: string; refinedBy?: string;
   /** 人工新增的需求（不是从文件解析出来的），出处必填 */

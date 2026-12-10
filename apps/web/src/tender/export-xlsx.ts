@@ -1,8 +1,9 @@
 import JSZip from 'jszip';
-import { COMPLIANCE_LABEL, NA_REASON_LABEL, VALIDITY_LABEL, validityOf } from '../../../../packages/contracts/tender';
+import { COMPLIANCE_LABEL, NA_REASON_LABEL, PROGRESS_LABEL, VALIDITY_LABEL, isDeviation, validityOf } from '../../../../packages/contracts/tender';
 import type { DecompItem, ExcludedClause, TenderParseResult } from '../../../../packages/contracts/tender';
+const RISK_NAME = { veto: '否决', high: '高', medium: '中', low: '低', none: '无' } as const;
 import { CAT_LABEL, FIELD_STATUS, ROLE_LABEL, SEV_LABEL, STATUS_LABEL, STRENGTH_LABEL, clauseTags, coverage, fileNote, judgeLine } from './TenderResult';
-import { deliverableName, reqText, type WorkItem } from './TenderBreakdown';
+import { deliverableName, reqText, reviewSummary, riskOf, type WorkItem } from './TenderBreakdown';
 
 /**
  * 导出拆标分解表（.xlsx），内容和页面一致，不缺字段：
@@ -91,7 +92,7 @@ export function breakdownSheets(r: TenderParseResult, items: WorkItem[], exclude
   const seen = new Set<string>();
 
   // ---- 拆标分解表 ----
-  const head = ['编号', '交付物 / 客户需求', '工作内容 / 原文', '需求条数 · 强度', '有效性', '风险', '处理建议', '判断来源', '置信度', '判断理由', '文件', '章节', '页', '主责', '复核', '截止', '状态', '已修订', '能否达成', '偏差说明 / 澄清问题'];
+  const head = ['编号', '交付物 / 客户需求', '工作内容 / 原文', '需求条数 · 强度', '有效性', '风险', '处理建议', '判断来源', '置信度', '判断理由', '文件', '章节', '页', '主责', '复核', '截止', '状态', '已修订', '能否达成', '前提 / 偏差说明 / 澄清问题', '验证依据', '审查进度', '风险等级（按能否达成调整）'];
   const main: Row[] = [{ kind: 'head', cells: head }];
   const reqRow = (it: DecompItem): Row => ({
     kind: 'req', level: 1,
@@ -102,6 +103,7 @@ export function breakdownSheets(r: TenderParseResult, items: WorkItem[], exclude
       sourceLabel(it), it.confidence ?? '', [it.evidence, it.reason].filter(Boolean).join('；'), it.fileName, it.location || it.section, it.location ? '' : it.page,
       it.owner, it.reviewer, it.dueDate || '', '', it.amended ? '是' : '',
       COMPLIANCE_LABEL[it.compliance || 'pending'], it.deviation || it.clarification || '',
+      it.basis || '', it.reviewProgress ? PROGRESS_LABEL[it.reviewProgress] : '', RISK_NAME[riskOf(it)],
     ],
   });
   for (const c of [...new Set(items.map((w) => w.category))].map((label) => ({ label }))) {
@@ -122,7 +124,7 @@ export function breakdownSheets(r: TenderParseResult, items: WorkItem[], exclude
           wr ? `${wr} 条待确认` : '', reqs.some((i) => i.risks.length) ? `${reqs.filter((i) => i.risks.length).length} 条有风险` : '', '',
           w.grouping === 'model' ? 'AI 归纳' : '按文件', '', '', [...new Set(reqs.map((i) => i.fileName))].length > 1 ? `${new Set(reqs.map((i) => i.fileName)).size} 个文件` : reqs[0]?.fileName || '',
           '', '', w.assigneeRole, w.reviewerRole || '', w.end, STATUS[w.status] || w.status, w.amended ? '是' : '',
-          `${reqs.filter((i) => i.compliance && i.compliance !== 'pending').length} / ${reqs.length} 已填`, '',
+          `${reqs.filter((i) => i.compliance && i.compliance !== 'pending').length} / ${reqs.length} 已填`, '', '', '', '',
         ],
       });
       for (const it of reqs) { if (seen.has(it.id)) continue; seen.add(it.id); main.push(reqRow(it)); }
@@ -167,8 +169,8 @@ export function breakdownSheets(r: TenderParseResult, items: WorkItem[], exclude
   for (const w of items) for (const id of w.requirementIds || []) owner.set(id, w);
   const valid = r.items.filter((i) => validityOf(i) !== 'na');
   const where = (i: DecompItem) => `${i.fileName} · ${i.location || i.section}${i.location ? '' : ' · 第 ' + i.page + ' 页'}`;
-  const devRows: Row[] = valid.filter((i) => i.compliance === 'partial' || i.compliance === 'not_comply').map((i) => ({ kind: 'plain', cells: [
-    i.id, owner.get(i.id) ? deliverableName(owner.get(i.id)!) : '', reqText(i), i.text, COMPLIANCE_LABEL[i.compliance!], i.deviation || '',
+  const devRows: Row[] = valid.filter((i) => isDeviation(i.compliance)).map((i) => ({ kind: 'plain', cells: [
+    i.id, owner.get(i.id) ? deliverableName(owner.get(i.id)!) : '', reqText(i), i.text, COMPLIANCE_LABEL[i.compliance!], i.compliance === 'conditional' ? '前提：' + (i.deviation || '') : i.deviation || '',
     i.risks.map((x) => `${SEV_LABEL[x.severity]}·${x.label}`).join('；'), where(i), owner.get(i.id)?.assigneeRole || i.owner, i.complianceBy || '',
   ] }));
   const clarRows: Row[] = valid.filter((i) => i.compliance === 'clarify').map((i) => ({ kind: 'plain', cells: [
@@ -176,10 +178,21 @@ export function breakdownSheets(r: TenderParseResult, items: WorkItem[], exclude
   ] }));
   const naNote = (x: ExcludedClause & { naReason?: keyof typeof NA_REASON_LABEL }) => (x.naReason ? NA_REASON_LABEL[x.naReason] + '；' : '') + x.reason;
 
+  const sm = reviewSummary(valid);
+  const idsOf = (xs: DecompItem[]) => xs.map((i) => i.id).join('、');
+  const summaryRows: Row[] = [{ kind: 'head', cells: ['项目', '结果', '涉及需求'] },
+    ...([
+      ['建议结论', { go: '可推进', cond: '有条件推进', stop: '暂停升级' }[sm.verdict], ''],
+      ['审查覆盖率', `${sm.valid.length ? Math.round((sm.judged.length / sm.valid.length) * 100) : 0}%（${sm.judged.length} / ${sm.valid.length} 条有效需求已判）`, ''],
+      ['高风险未消除', String(sm.highRisk.length), idsOf(sm.highRisk)],
+      ['待关闭（待评估 / 待验证 / 需澄清）', String(sm.open.length), idsOf(sm.open)],
+      ['偏差（含有条件满足）', String(sm.dev.length), idsOf(sm.dev)],
+    ] as string[][]).map((cells): Row => ({ kind: 'plain', cells }))];
   return [
-    { name: '拆标分解表', widths: [11, 44, 60, 14, 18, 22, 30, 9, 7, 36, 30, 24, 5, 7, 7, 11, 8, 7, 10, 40], rows: main, wrap: [1, 2, 4, 5, 6, 9, 19], freeze: 1, filter: true },
+    { name: '审查结论', widths: [34, 50, 60], rows: summaryRows, wrap: [1, 2] },
+    { name: '拆标分解表', widths: [11, 44, 60, 14, 18, 22, 30, 9, 7, 36, 30, 24, 5, 7, 7, 11, 8, 7, 10, 40, 30, 10, 12], rows: main, wrap: [1, 2, 4, 5, 6, 9, 19], freeze: 1, filter: true },
     { name: '偏差表', widths: [8, 28, 44, 60, 10, 44, 24, 36, 8, 10], freeze: 1, filter: true, wrap: [2, 3, 5, 6],
-      rows: [{ kind: 'head', cells: ['编号', '交付物', '客户需求', '原文', '能否达成', '偏差说明', '风险', '出处', '主责', '填写人'] }, ...devRows] },
+      rows: [{ kind: 'head', cells: ['编号', '交付物', '客户需求', '原文', '能否达成', '前提 / 偏差说明', '风险', '出处', '主责', '填写人'] }, ...devRows] },
     { name: '澄清清单', widths: [8, 28, 44, 60, 44, 36, 8, 10], freeze: 1, filter: true, wrap: [2, 3, 4],
       rows: [{ kind: 'head', cells: ['编号', '交付物', '客户需求', '原文', '澄清问题', '出处', '主责', '提出人'] }, ...clarRows] },
     { name: '解析概况', widths: [44, 70, 40, 12, 36, 30], rows: ov, wrap: [1, 2, 4, 5] },

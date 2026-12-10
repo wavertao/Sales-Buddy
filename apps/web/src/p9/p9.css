@@ -1246,9 +1246,16 @@ button.m9-round { color: var(--text); }
 .p9-todo-detail .delivery-reject [data-status] > .p9-btn {
   background:var(--status-fill); color:var(--status-ink); border:1px solid var(--status-border);
 }
+/* kind-primary 自带 color:#fff !important，在浅色状态底上看不见字（如「审核通过」「归档此交付物」）。 */
+.p9-todo-detail .delivery-actions [data-status] > .p9-btn.kind-primary { color:var(--status-ink) !important; }
 
 @media (min-width: 821px) {
   .app > .p9-workspace-main { display: flex; flex-direction: column; overflow: hidden; }
   .p9-workspace-main > .topbar { display: none; }
   .p9-workspace-main > .p9-root { position: relative; inset: auto; z-index: auto; flex: 1; min-height: 0; }
 }
+
+/* 待办列表：两行标题（名称 + 交付要求）行距放宽 */
+.p9-todo-table .p9-tr:not(.is-head) { min-height:52px; padding-top:9px; padding-bottom:9px; }
+.p9-todo-table .p9-todo-title { line-height:1.5; }
+.p9-todo-table .p9-todo-title .todo-requirement { margin:4px 0 0; line-height:1.5; }

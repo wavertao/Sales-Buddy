@@ -82,6 +82,23 @@ function Section({ n, title, hint, action, children }: { n: number; title: strin
   );
 }
 
+/** 审查要点：一条一行，AI 逐点核对 */
+function Points({ value, onChange, disabled }: { value: string[]; onChange: (v: string[]) => void; disabled?: boolean }) {
+  return (
+    <div className="cl-table">
+      {value.map((t, k) => (
+        <div key={k} className="cl-tr">
+          <span style={{ width: 18 }} className="rp-muted">{k + 1}</span>
+          <input className="cl-input cl-grow" value={t} disabled={disabled} placeholder="一条要点，例如：EOL 容量按 POI 还是电池侧" onChange={(e) => onChange(value.map((x, j) => (j === k ? e.target.value : x)))} />
+          {!disabled ? <button className="rp-icon" title="删除" onClick={() => onChange(value.filter((_, j) => j !== k))}><Trash2 size={13} /></button> : <span style={{ width: 16 }} />}
+        </div>
+      ))}
+      {!disabled && <button className="cl-tr cl-add-row" onClick={() => onChange([...value, ''])}><Plus size={12} />添加要点</button>}
+      {disabled && !value.length && <p className="rp-hint">还没有拆成要点。</p>}
+    </div>
+  );
+}
+
 // ---------- 红线表 ----------
 function RedLines({ item, set, disabled }: { item: CkItem; set: (p: Partial<CkItem>) => void; disabled?: boolean }) {
   const upd = (id: string, p: { text?: string; level?: RiskLevel }) => set({ redLines: item.redLines.map((r) => (r.id === id ? { ...r, ...p } : r)) });
@@ -290,6 +307,7 @@ export function ItemCard(props: {
         <ChevronRight size={14} />
         <b>{item.name}</b>
         {unverified}
+        {item.firstRound && <span className="rp-tag is-red">首轮必审</span>}
         <span className="cl-sub">{item.ask}</span>
         <span className="rp-grow" />
         {!trial.noSample && status}
@@ -309,6 +327,7 @@ export function ItemCard(props: {
           : <b className="cl-name-text" onClick={() => setEditName(true)}>{item.name || '未命名审查项'}</b>}
         {!disabled && !editName && <button className="rp-icon cl-pen" title="改名" onClick={() => setEditName(true)}><Pencil size={12} /></button>}
         {unverified}
+        {item.firstRound && <span className="rp-tag is-red">首轮必审</span>}
         {item.redLines.length > 0 && <span className="rp-tag is-gray">红线 {item.redLines.length}</span>}
         <span className="rp-grow" />
         {status}
@@ -326,7 +345,15 @@ export function ItemCard(props: {
           <label><small>支持人</small><MultiRole value={item.supporters} disabled={disabled} placeholder={mod?.defaults.supporters.length ? `按模块默认（${mod.defaults.supporters.join('、')}）` : '不需要'} onChange={(v) => set({ supporters: v })} /></label>
           <label><small>适用项目类型</small><ApplicabilitySelect value={item.applicability} disabled={disabled} onChange={(v) => set({ applicability: v })} /></label>
         </div>
+        <div className="cl-fields">
+          <label><small>默认风险等级</small>
+            <Select<RiskLevel | ''> value={item.defaultLevel || ''} disabled={disabled} options={[{ value: '', label: '由 AI 判断' }, ...LEVEL_OPTIONS.map((l) => ({ value: l, label: LEVEL_LABEL[l], render: <LevelTag level={l} /> }))]}
+              onChange={(v) => set({ defaultLevel: v || undefined })} /></label>
+          <label><small>首轮必审</small>
+            <span className="cl-inline"><Switch on={!!item.firstRound} disabled={disabled} onChange={(v) => set({ firstRound: v || undefined })} /><small>收到标书先审，排在最前</small></span></label>
+        </div>
         <div className="cl-field"><small>要审什么</small><AutoText value={item.ask} disabled={disabled} placeholder="这个审查项要看哪些条款、关注什么" onChange={(v) => set({ ask: v })} /></div>
+        <div className="cl-field"><small>审查要点</small><Points value={item.points || []} disabled={disabled} onChange={(v) => set({ points: v.length ? v : undefined })} /></div>
         <div className="cl-field"><small>典型所需应答</small><div className="cl-input cl-tagbox"><TagInput value={item.typicalResponses} disabled={disabled} addLabel="添加" onChange={(v) => set({ typicalResponses: v })} /></div></div>
         <div className="cl-field"><small>红线</small><RedLines item={item} set={set} disabled={disabled} /></div>
       </Section>

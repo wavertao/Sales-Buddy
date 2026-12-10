@@ -278,3 +278,4 @@ select.cl-input { cursor: pointer; }
 
 .cl-bidder-aliases { display: grid; gap: 8px; padding: 14px; }
 .cl-bidder-aliases textarea { width: 100%; max-width: 420px; padding: 8px; border: 1px solid var(--rp-line); border-radius: 8px; font: inherit; resize: vertical; }
+.cl-inline { display: inline-flex; align-items: center; gap: 8px; min-height: 30px; }

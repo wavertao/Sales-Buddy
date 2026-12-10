@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState, createContext, useContext } from 'react';
 import { Check, ChevronDown, ChevronRight, ChevronUp, Columns2, ExternalLink, List, ListFilter, Lock, Plus, Search, X } from "lucide-react";
-import type { DecompItem, ManualRequirement, NaReason, RequirementValidity, Strength, TenderCategory, TenderParseResult } from "../../../../packages/contracts/tender";
-import { COMPLIANCE_LABEL, NA_REASON_LABEL, VALIDITY_LABEL, validityOf } from "../../../../packages/contracts/tender";
+import type { DecompItem, ManualRequirement, NaReason, RequirementValidity, RiskLevel, Strength, TenderCategory, TenderParseResult } from "../../../../packages/contracts/tender";
+import { COMPLIANCE_LABEL, effectiveRisk, isDeviation, RISK_CRITERIA, NA_REASON_LABEL, PROGRESS_LABEL, VALIDITY_LABEL, validityOf } from "../../../../packages/contracts/tender";
 import { catLabel, categoryCatalog, categoryOptions, clauseLocation, clauseTags, learnCategoryLabel, LEGACY_HINT, STRENGTH_LABEL, type ReviewFn } from "./TenderResult";
 import "./tender-breakdown.css";
 
@@ -31,7 +31,21 @@ const sourceLabel = (it: DecompItem) => (it.manual ? '人工新增' : it.source 
 const where = (it: DecompItem) => `${it.fileName.replace(/\.[^.]+$/, '').slice(0, 28)} · ${it.location || 'p' + it.page}`;
 /** 需求的一句话：整理后的要求 → 模型中文要点 → 标题 */
 export const reqText = (it: DecompItem) => it.refined?.trim() || it.summary || it.title;
-const hasDeviation = (it: DecompItem) => it.compliance === 'partial' || it.compliance === 'not_comply' || it.compliance === 'clarify';
+const hasDeviation = (it: DecompItem) => isDeviation(it.compliance) || it.compliance === 'clarify';
+
+/** 基准风险：后端 014 的 riskBase；旧数据没有时取风险词和红线里最高的一档（强制 / 否决类按高） */
+export const baseRiskOf = (it: DecompItem): RiskLevel | 'none' => it.riskBase
+  || (it.strength === 'prohibited' ? 'veto' : it.risks.some((r) => r.severity === 'high') || strong(it.strength) ? 'high' : it.risks.some((r) => r.severity === 'medium') ? 'medium' : it.risks.length ? 'low' : 'none');
+/** 最终风险：后端算好的 riskLevel 优先，没有就按能否达成现算 */
+export const riskOf = (it: DecompItem): RiskLevel | 'none' => it.riskLevel || effectiveRisk(baseRiskOf(it), it.compliance);
+const RISK_NAME: Record<RiskLevel | 'none', string> = { veto: '否决', high: '高', medium: '中', low: '低', none: '无' };
+const criteriaText = (it: DecompItem) => (['veto', 'high', 'medium', 'low'] as const).map((l) => RISK_NAME[l] + '：' + RISK_CRITERIA[l]).join('\n')
+  + '\n\nAI 只判影响；能否达成填完后：满足降一档，不满足至少高，其余不变。'
+  + (riskOf(it) !== baseRiskOf(it) ? `\n本条：${it.riskAdjust || `AI 判${RISK_NAME[baseRiskOf(it)]} → 按「${COMPLIANCE_LABEL[it.compliance || 'pending']}」调整为${RISK_NAME[riskOf(it)]}`}` : '');
+export function RiskChip({ it }: { it: DecompItem }) {
+  const l = riskOf(it);
+  return <span className={'tb-chip is-i-' + l} title={criteriaText(it)}>{RISK_NAME[l]}</span>;
+}
 
 /** 表头：上面是列名，下面一行灰色小字说明这一列是什么 */
 const Th = ({ label, hint, w }: { label: string; hint: string; w?: number }) => (
@@ -52,6 +66,46 @@ export function ValidityChip({ v }: { v: RequirementValidity }) {
 export function ComplianceChip({ it }: { it: Pick<DecompItem, 'compliance'> }) {
   const c = it.compliance || 'pending';
   return <span className={'tb-chip is-c-' + c}>{COMPLIANCE_LABEL[c]}</span>;
+}
+
+/**
+ * 审查结论：覆盖率、高风险、未关闭事项，加一个建议结论（可推进 / 有条件推进 / 暂停升级）。
+ * 结论是前端按当前数据算的建议，由 BSPD 或技术负责人最终拍板；有条件推进不等于可以对未验证指标做正式承诺。
+ */
+export function reviewSummary(all: DecompItem[]) {
+  const valid = all.filter((i) => validityOf(i) === 'valid');
+  const judged = valid.filter((i) => i.compliance && i.compliance !== 'pending');
+  const open = valid.filter((i) => i.reviewProgress !== 'closed' && (!i.compliance || ['pending', 'unverified', 'clarify'].includes(i.compliance)));
+  const highRisk = valid.filter((i) => ['veto', 'high'].includes(riskOf(i) as string) && i.reviewProgress !== 'closed' && i.compliance !== 'comply');
+  const stop = valid.filter((i) => i.compliance === 'not_comply' && baseRiskOf(i) === 'veto');
+  const dev = valid.filter((i) => isDeviation(i.compliance));
+  const verdict: 'go' | 'cond' | 'stop' = stop.length ? 'stop' : open.length || highRisk.length || dev.length || judged.length < valid.length ? 'cond' : 'go';
+  return { valid, judged, open, highRisk, stop, dev, verdict };
+}
+const VERDICT_LABEL = { go: '可推进', cond: '有条件推进', stop: '暂停升级' } as const;
+function ReviewSummary({ all, onPick }: { all: DecompItem[]; onPick: (id: string) => void }) {
+  const [more, setMore] = useState(false);
+  const r = reviewSummary(all);
+  if (!r.valid.length) return null;
+  const pct = Math.round((r.judged.length / r.valid.length) * 100);
+  const list = (title: string, xs: DecompItem[]) => xs.length > 0 && (
+    <li key={title}><b>{title} {xs.length}</b>{xs.slice(0, 5).map((i) => <button type="button" key={i.id} onClick={() => onPick(i.id)}>{i.id.slice(1)}</button>)}{xs.length > 5 && ' …'}</li>);
+  return (
+    <div className="tb-summary">
+      <header>
+        <b>审查结论</b><span className={'tb-verdict is-' + r.verdict}>建议：{VERDICT_LABEL[r.verdict]}</span>
+        <small className="tb-muted">按当前数据算出的建议，由 BSPD 或技术负责人最终确认</small>
+        <span className="tb-grow" /><button type="button" className="tb-btn" onClick={() => setMore(!more)}>{more ? '收起明细' : '看明细'}</button>
+      </header>
+      <div className="tb-summary-stats">
+        <span><b>{pct}%</b>覆盖率（{r.judged.length}/{r.valid.length} 条有效需求已判）</span>
+        <span><b className={r.highRisk.length ? 'is-red' : ''}>{r.highRisk.length}</b>高风险未消除</span>
+        <span><b className={r.open.length ? 'is-orange' : ''}>{r.open.length}</b>待关闭（待评估 / 待验证 / 需澄清）</span>
+        <span><b>{r.dev.length}</b>偏差（含有条件满足）</span>
+      </div>
+      {more && <ul>{list('高风险', r.highRisk)}{list('待关闭', r.open)}{list('偏差', r.dev)}{r.verdict === 'go' && <li>没有待处理事项。</li>}</ul>}
+    </div>
+  );
 }
 
 /** 审查项名称：解析结果带审查项快照，Breakdown 渲染时注入 */
@@ -94,7 +148,10 @@ function ComplianceView({ it }: { it: DecompItem }) {
   return (
     <div className="tb-comply">
       <div className="tb-comply-head"><span>能否达成</span><ComplianceChip it={it} /></div>
-      {it.deviation && <p><b>偏差说明</b>{it.deviation}</p>}
+      {it.reviewProgress && <small>审查进度：<span className={'tb-chip is-p-' + it.reviewProgress}>{PROGRESS_LABEL[it.reviewProgress]}</span></small>}
+      <small>风险：<RiskChip it={it} />{riskOf(it) !== baseRiskOf(it) && <> （AI 判{RISK_NAME[baseRiskOf(it)]}）</>}</small>
+      {it.basis && <p><b>验证依据</b>{it.basis}</p>}
+      {it.deviation && <p><b>{it.compliance === 'conditional' ? '前提' : '偏差说明'}</b>{it.deviation}</p>}
       {it.clarification && <p><b>澄清问题</b>{it.clarification}</p>}
       {it.complianceBy && <small>{it.complianceBy}{it.complianceAt ? ' · ' + it.complianceAt.slice(5, 16).replace('T', ' ') : ''}</small>}
       {!it.compliance || it.compliance === 'pending' ? <small>执行阶段由交付物主责在待办里逐条填写</small> : null}
@@ -306,7 +363,7 @@ function Breakdown({ result, items, onReview, onAddRequirement, excludedCount, u
   const counts = {
     tbc: all.filter((i) => validityOf(i) === 'tbc').length, valid: all.filter((i) => validityOf(i) === 'valid').length,
     strong: all.filter((i) => strong(i.strength)).length, risk: all.filter((i) => i.risks.length).length,
-    deviation: all.filter((i) => i.compliance === 'partial' || i.compliance === 'not_comply').length, clarify: all.filter((i) => i.compliance === 'clarify').length,
+    deviation: all.filter((i) => isDeviation(i.compliance)).length, clarify: all.filter((i) => i.compliance === 'clarify').length,
   };
   const selected = (sel && byId.get(sel)) || visible[0];
 
@@ -349,6 +406,7 @@ function Breakdown({ result, items, onReview, onAddRequirement, excludedCount, u
         ))}
         <label className="tb-search"><Search size={12} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜交付物、需求、原文" /></label>
       </div>
+      {unparsed || <ReviewSummary all={all} onPick={(id) => { setSel(id); setMode('split'); }} />}
       {unparsed || (
         <div className="tb-status">
           <b>{items.length} 个交付物 · {all.length} 条客户需求</b>
@@ -403,6 +461,7 @@ function Breakdown({ result, items, onReview, onAddRequirement, excludedCount, u
                           <Th label="强度" hint="否决 / 强制 / 一般" w={84} />
                           <Th label="有效性" hint="BSPD 确认" w={78} />
                           <Th label="能否达成" hint="主责在待办里填" w={84} />
+                          <Th label="风险" hint="悬浮看标准" w={56} />
                           <Th label="出处" hint="文件 / 页码" w={170} />
                         </div>
                         {reqs.map((it) => (
@@ -413,6 +472,7 @@ function Breakdown({ result, items, onReview, onAddRequirement, excludedCount, u
                               <span className={'tb-td' + (strong(it.strength) ? ' is-bold' : ' tb-muted')} style={{ width: 84 }}>{it.strength ? STRENGTH_LABEL[it.strength] : '—'}</span>
                               <span className="tb-td" style={{ width: 78 }}><ValidityChip v={validityOf(it)} /></span>
                               <span className="tb-td" style={{ width: 84 }}><ComplianceChip it={it} /></span>
+                              <span className="tb-td" style={{ width: 56 }}><RiskChip it={it} /></span>
                               <span className="tb-td tb-muted" style={{ width: 170 }}>{where(it)}</span>
                             </button>
                             {openReq === it.id && <ClauseDetail it={it} workItems={items} current={w} onReview={onReview} layout="inline" />}
