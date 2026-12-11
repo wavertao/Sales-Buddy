@@ -68,3 +68,33 @@ test('全量试跑刷新保留未暂存的单项试跑通过和普通发布入�
   await expect(dialog.getByText('全部审查项已试跑通过')).toBeVisible();
   await expect(dialog.getByRole('button', { name: '发布新版本', exact: true })).toBeEnabled();
 });
+
+test('全量试跑默认重跑同指纹的待复核审查项', async ({ page }) => {
+  const at = '2026-12-10T00:00:00.000Z';
+  const bid = { bidId: 'pending-bid', name: '历史投标', approvedAt: at };
+  await page.route('**/api/tender/rules', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const item = (body.rules.items as ReviewItem[]).find(({ enabled }) => enabled)!;
+    const itemHash = createHash('sha256').update(JSON.stringify(checklistTrialInput(item))).digest('hex').slice(0, 12);
+    await route.fulfill({ status: response.status(), json: { ...body, draft: null, draftRev: 8, legacyTrialItemIds: [],
+      trials: { [item.id]: { itemHash, passed: false, at, pending: 2 } } } });
+  });
+  await page.route('**/api/tender/rules/trial/bids', (route) => route.fulfill({ json: [bid] }));
+  await page.route('**/api/tender/rules/trial/full/latest', (route) => route.fulfill({ json: null }));
+  await page.route('**/api/tender/rules/trial/full', (route) => route.fulfill({ json: { jobId: 'pending-retry', items: 1, bids: 1, estimatedCalls: 1 } }));
+  await page.route('**/api/tender/rules/trial/full/pending-retry', (route) => route.fulfill({
+    json: { id: 'pending-retry', status: 'running', progress: { bidsDone: 0, bidsTotal: 1, message: '正在试跑' } },
+  }));
+
+  expect((await page.goto('/'))?.ok()).toBe(true);
+  await page.getByRole('button', { name: /演示管理员/ }).click();
+  await page.getByRole('group', { name: '管理菜单' }).getByRole('button', { name: '标书解析规则', exact: true }).click({ timeout: 8000 });
+  await page.getByRole('button', { name: '全量试跑', exact: true }).click();
+  await expect(page.getByRole('radio', { name: '只跑需要的（1 条）', exact: true })).toBeChecked();
+  const start = page.getByRole('button', { name: '开始试跑', exact: true });
+  await expect(start).toBeEnabled();
+  const request = page.waitForRequest((req) => req.method() === 'POST' && req.url().endsWith('/api/tender/rules/trial/full'));
+  await start.click();
+  expect((await request).postDataJSON()).toEqual({ draftRev: 8, bidIds: [bid.bidId], scope: 'needed' });
+});

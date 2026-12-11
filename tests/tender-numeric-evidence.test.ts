@@ -120,3 +120,55 @@ test('复合时长只报一个端点或截断到该端点时待复核，单独�
     assert.ok(programChecks(text, target, result.values, []).checks.some(({ hit }) => hit));
   }
 });
+
+test('混合数字区间与科学计数法的数字片段交人工复核', () => {
+  const percentTarget: ReviewItem = {
+    ...target,
+    redLines: [{ id: 'low-rate', text: '比例低于 95%', level: 'veto',
+      compiled: { mode: 'check', field: '比例', op: '<', unit: '%', value: 95 } }],
+  };
+  const cases = [
+    [target, '质保期', '质保期为 2 年至五年', '2 年', 2, '年'],
+    [target, '质保期', '质保期为 2 年至五', '2 年', 2, '年'],
+    [target, '质保期', '质保期为 2 年至五之间', '2 年', 2, '年'],
+    [target, '质保期', '质保期为两年至 3 年', '3 年', 3, '年'],
+    [target, '质保期', '质保期为壹至３年', '３年', 3, '年'],
+    [target, '质保期', '质保期为２年～伍年', '２年', 2, '年'],
+    [percentTarget, '比例', '比例为 1e-3%', '3%', 3, '%'],
+    [percentTarget, '比例', '比例为 1e-3%', '1e-3%', 3, '%'],
+    [percentTarget, '比例', '比例为 1.2Ｅ−３％', '３％', 3, '%'],
+    [percentTarget, '比例', '比例为 1e＋3%', '3%', 3, '%'],
+    [percentTarget, '比例', '比例为 1e− 3%', '3%', 3, '%'],
+    [percentTarget, '比例', '比例为 1e − 3%', '3%', 3, '%'],
+    [percentTarget, '比例', '比例为 1 e -3%', '3%', 3, '%'],
+    [percentTarget, '比例', '比例为 1e 3%', '3%', 3, '%'],
+    [percentTarget, '比例', '比例为 1 × 10^3%', '3%', 3, '%'],
+    [percentTarget, '比例', '比例为 1 × 10^-3%', '3%', 3, '%'],
+    [percentTarget, '比例', '比例为 1 × 10^−3%', '3%', 3, '%'],
+  ] as const;
+  for (const [item, field, source, evidence, value, unit] of cases) {
+    const values = [{ field, value, unit, evidence }];
+    for (const [text, legacyWhole] of [[source, true], [evidence, false]] as const) {
+      const result = scopedChecklistEvidence(text, item, values, [], [], legacyWhole, source);
+      assert.equal(result.complete, false, `${source} / ${text}`);
+      assert.deepEqual(result.values, []);
+      assert.match(result.reasons.join(' '), /原文依据/);
+    }
+    const checks = programChecks(source, item, values, []);
+    assert.equal(checks.incompleteNumeric, true, source);
+    assert.deepEqual(checks.checks, []);
+  }
+
+  for (const [item, field, source, text, evidence, value, unit] of [
+    [target, '质保期', '原厂质保 2 年至五年；部件质保 2 年', '部件质保 2 年', '2 年', 2, '年'],
+    [percentTarget, '比例', '误差为 1e-3%；抽检比例 3%', '抽检比例 3%', '3%', 3, '%'],
+    [target, '质保期', '保修 3 年到半导体设备验收终止', '保修 3 年到半导体设备验收终止', '3 年', 3, '年'],
+    [percentTarget, '比例', '缴纳 3% 到一级资金账户', '缴纳 3% 到一级资金账户', '3%', 3, '%'],
+    [percentTarget, '比例', '缴纳 3% 到一号账户', '缴纳 3% 到一号账户', '3%', 3, '%'],
+    [percentTarget, '比例', '分项 E - 3%', '分项 E - 3%', '3%', 3, '%'],
+  ] as const) {
+    const result = scopedChecklistEvidence(text, item, [{ field, value, unit, evidence }], [], [], false, source);
+    assert.equal(result.complete, true, source);
+    assert.equal(result.values.length, 1, source);
+  }
+});

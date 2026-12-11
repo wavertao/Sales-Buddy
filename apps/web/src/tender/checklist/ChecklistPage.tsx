@@ -6,7 +6,7 @@ import '../tender.css';
 import '../rules-page.css';
 import './checklist.css';
 import type { ChatMsg, Checklist, ChecklistModule, ChecklistOp, CkItem, DeliverableMode, Role, RoleDef, StandardEntry, TrialReport } from './types';
-import { DEFAULT_BIDDER_ALIASES } from '../../../../../packages/contracts/tender';
+import { DEFAULT_BIDDER_ALIASES, needsFullTrial, summarizeTrialReport } from '../../../../../packages/contracts/tender';
 import type { FullTrialJob, FullTrialScope } from '../../../../../packages/contracts/tender';
 import { FullTrialPanel } from './FullTrialPanel';
 import { MODE_HINT, MODE_LABEL } from './types';
@@ -130,6 +130,9 @@ export function ChecklistPage({ api }: { api: Api }) {
   const legacyIds = new Set(L.legacyTrialItemIds);
   const needsReview = (id: string) => hashes[id] && (legacyIds.has(id) || hashes[id] !== baseHashes[id]);
   const changed = draft.items.filter((i) => needsReview(i.id));
+  const needed = draft.items.filter(({ id, enabled }) => hashes[id] && needsFullTrial({
+    enabled, itemHash: hashes[id], publishedHash: baseHashes[id], legacy: legacyIds.has(id), trial: trials[id],
+  })).length;
   const trialOf = (i: CkItem): TrialState => {
     const t = trials[i.id];
     const isChanged = needsReview(i.id);
@@ -218,7 +221,7 @@ export function ChecklistPage({ api }: { api: Api }) {
       flash('green', `${r.summary}${r.changes.length ? `（${r.changes.slice(0, 4).join('；')}${r.changes.length > 4 ? ' …' : ''}）` : ''}。已存为暂存，检查、试跑后再发布`);
     } catch (e) { flash('red', (e as Error).message); } finally { setBusy(null); if (fileRef.current) fileRef.current.value = ''; }
   }
-  function onTrialDone(r: TrialReport) { setLocalTrials((t) => ({ ...t, [r.itemId]: { itemHash: r.itemHash, passed: r.passed, at: r.at, noSample: r.noSample } })); }
+  function onTrialDone(r: TrialReport) { setLocalTrials((t) => ({ ...t, [r.itemId]: summarizeTrialReport(r) })); }
 
   const { differences, pending } = classifyFullTrialIssues(fullJob?.summary?.issues);
   const fullTrialCounts = [
@@ -337,7 +340,7 @@ export function ChecklistPage({ api }: { api: Api }) {
         </div>
       )}
       {fullPicker && <TrialPicker source={source} onCancel={() => setFullPicker(false)} onStart={startFull}
-        full={{ needed: changed.filter((i) => trials[i.id]?.itemHash !== hashes[i.id] || (legacyIds.has(i.id) && !trials[i.id]?.passed)).length, all: draft.items.filter((i) => i.enabled).length, batchSize: Number(L.raw.judge?.batchSize) || 24, modelEnabled: !!L.model && !!L.raw.judge?.enabled }} />}
+        full={{ needed, all: draft.items.filter((i) => i.enabled).length, batchSize: Number(L.raw.judge?.batchSize) || 24, modelEnabled: !!L.model && !!L.raw.judge?.enabled }} />}
       {publishing && <PublishDialog L={L} draft={draft} changed={changed} trialOf={trialOf} dirty={dirty}
         onCancel={() => setPublishing(false)}
         onTrial={supportsFull ? () => { setPublishing(false); if (runningId) setFullPanel(true); else setFullPicker(true); } : undefined}

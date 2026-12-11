@@ -3,7 +3,7 @@ import type {
   StandardEntry, TrialBidOption, TrialReport, TrialRow,
 } from './types';
 import { DEFAULT_ROLES, LEGACY_ROLES, ROLE_ALIAS } from './types';
-import { checklistTrialInput, DEFAULT_BIDDER_ALIASES, type ForcedChecklistPublication, type FullTrialJob, type FullTrialScope, type FullTrialSummary } from '../../../../../packages/contracts/tender';
+import { checklistTrialInput, DEFAULT_BIDDER_ALIASES, type ForcedChecklistPublication, type FullTrialJob, type FullTrialScope, type FullTrialSummary, type TrialReportSummary } from '../../../../../packages/contracts/tender';
 
 type Api = (path: string, options?: Record<string, unknown>) => Promise<any>;
 type Any = any;
@@ -278,7 +278,7 @@ export type Loaded = {
   published: Checklist; draft: Checklist | null; draftRev: number;
   version: number; updatedAt: string; updatedBy: string;
   canEdit: boolean; isAdmin: boolean; model: string | null;
-  trials: Record<string, { itemHash: string; passed: boolean; at: string; noSample?: boolean }>;
+  trials: Record<string, TrialReportSummary>;
   forced?: ForcedChecklistPublication;
   unverified: Record<string, number>;
   legacyTrialItemIds: string[];

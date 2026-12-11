@@ -173,6 +173,26 @@ export interface TrialReport {
   noSample?: boolean;
 }
 
+export type TrialReportSummary = Pick<TrialReport, 'itemHash' | 'passed' | 'at' | 'noSample'> & { pending?: number };
+
+export function summarizeTrialReport(report: Omit<TrialReportSummary, 'pending'> & {
+  bids: readonly Pick<TrialBid, 'pending'>[];
+}): TrialReportSummary {
+  const pending = report.bids?.reduce((total, bid) => total + (bid.pending ?? 0), 0) ?? 0;
+  return { itemHash: report.itemHash, passed: report.passed, at: report.at, noSample: report.noSample,
+    ...(pending ? { pending } : {}) };
+}
+
+export function needsFullTrial({ enabled, itemHash, publishedHash, legacy, trial }: {
+  enabled: boolean; itemHash: string; publishedHash?: string; legacy: boolean;
+  trial?: Pick<TrialReportSummary, 'itemHash' | 'passed' | 'pending'>;
+}): boolean {
+  const current = trial?.itemHash === itemHash ? trial : undefined;
+  if (enabled && (current?.pending ?? 0) > 0) return true;
+  if (legacy) return !current?.passed;
+  return itemHash !== publishedHash && !current;
+}
+
 export type FullTrialScope = 'needed' | 'all';
 export interface FullTrialSummary {
   draftRev: number; at: string; by: string; bids: { id: string; name: string }[];

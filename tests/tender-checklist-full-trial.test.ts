@@ -12,8 +12,8 @@ const { startFullTrial, getFullTrial, getLatestFullTrial, cancelFullTrial } = aw
 const { put, get, saveRecord, list } = await import('../apps/server/src/db.ts');
 const { parseUpload, loadRunSources } = await import('../apps/server/src/tender/service.ts');
 const { checklistTrialSummaries, ChecklistTrialConflict, getRules, publishChecklistDraft } = await import('../apps/server/src/tender/rules.ts');
-const { getItemTrial, startItemTrial } = await import('../apps/server/src/tender/checklist-trial.ts');
-const { CHECKLIST_TRIAL_LOGIC_VERSION, getTrialReport, trialReportKey } = await import('../apps/server/src/tender/checklist-trial-reports.ts');
+const { compareItemTrial, getItemTrial, listTrialBids, startItemTrial } = await import('../apps/server/src/tender/checklist-trial.ts');
+const { CHECKLIST_TRIAL_LOGIC_VERSION, getTrialReport, saveTrialReport, trialReportKey } = await import('../apps/server/src/tender/checklist-trial-reports.ts');
 const { checklistItemHash } = await import('../apps/server/src/tender/checklist-redlines.ts');
 
 const admin = { id: 'full-admin', name: '全量管理员', role: 'admin' as const, teamId: 'full-team' };
@@ -522,7 +522,7 @@ for (const split of ['paraphrased', 'omitted', 'unverified'] as const) {
       name, bsd: { status: 'approved', reviewedAt: '2026-11-30' } });
 
     const oldReport = (item: ReviewItem): TrialReport => ({
-      itemId: item.id, itemHash: checklistItemHash(item), logicVersion: 2, at: '2026-11-30T01:00:00Z',
+      itemId: item.id, itemHash: checklistItemHash(item), logicVersion: 3, at: '2026-11-30T01:00:00Z',
       durationMs: 10, mode: 'compare', bids: [], suggestions: [], passed: true, blockers: [],
     });
     const stale = oldReport(edited);
@@ -579,7 +579,9 @@ for (const split of ['paraphrased', 'omitted', 'unverified'] as const) {
     assert.equal(bid?.rows[0]?.now, 'normal');
     assert.equal(bid?.pending, 1);
     assert.match(fresh.blockers.join(''), /数值证据待复核/);
-    assert.equal(checklistTrialSummaries([edited, ordinary])[edited.id]?.passed, false);
+    const summary = checklistTrialSummaries([edited, ordinary])[edited.id];
+    assert.equal(summary?.passed, false);
+    assert.equal(summary?.pending, 1);
     assert.throws(() => publishChecklistDraft(admin, { draftRev: 27 }), (error: unknown) => {
       assert.ok(error instanceof ChecklistTrialConflict);
       assert.deepEqual(error.trials.failed, [edited.id]);
@@ -587,14 +589,28 @@ for (const split of ['paraphrased', 'omitted', 'unverified'] as const) {
       return true;
     });
 
-    const retry = startFullTrial(admin, { draftRev: 27, bidIds: [bidId], scope: 'all' }, { modelCall: judge('complete') });
-    assert.equal(retry.items, 2);
+    if (split === 'unverified') {
+      const sample = listTrialBids(admin).find((option) => option.bidId === bidId)!;
+      const single = await compareItemTrial(edited, { ...active, items: [edited, ordinary] }, [
+        { bid: sample, clauses: [{ source, gold: 'normal', marked: false }] },
+      ], () => {}, makeJudge(judge(split), 'model', 'single-numeric-logic-test'));
+      assert.equal(single.itemHash, stale.itemHash);
+      assert.equal(single.passed, false);
+      assert.equal(single.bids[0]?.pending, 1);
+      saveTrialReport(single, 'force');
+      assert.equal(checklistTrialSummaries([edited, ordinary])[edited.id]?.pending, 1);
+    }
+
+    const retry = startFullTrial(admin, { draftRev: 27, bidIds: [bidId], scope: 'needed' }, { modelCall: judge('complete') });
+    assert.equal(retry.items, 1);
+    assert.equal(retry.estimatedCalls, 1);
     const retried = await settled(retry.jobId);
     assert.equal(retried.status, 'done', retried.error);
     assert.equal(retried.actualCalls, 1);
     const corrected = getItemTrial(admin, stale.itemId, stale.itemHash);
     assert.equal(corrected?.passed, true, JSON.stringify(corrected));
     assert.equal(corrected.bids[0]?.pending, undefined);
+    assert.equal(checklistTrialSummaries([edited, ordinary])[edited.id]?.pending, undefined);
     assert.equal(publishChecklistDraft(admin, { draftRev: 27 }).forced, undefined);
   });
 }

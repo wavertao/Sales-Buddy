@@ -57,7 +57,12 @@ function convert(value: number, from: string, to: string): number | null {
 }
 
 // 原样核对带单位的数值，接受半角、全角、千分位和两种常见小数写法。
-const sourceNumber = /(?<![a-z\d])[-+−]?(?:\d{1,3}(?: \d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)(?!\d|[.,]\d)/gu;
+const horizontalSpace = String.raw`[\t\p{Zs}]*`;
+const exponentSign = '[-+−‐‑‒–—]';
+const scientificSuffix = String.raw`(?:${horizontalSpace}e${horizontalSpace}(?:${exponentSign}${horizontalSpace})?|${horizontalSpace}×${horizontalSpace}10${horizontalSpace}\^${horizontalSpace}(?:${exponentSign}${horizontalSpace})?)\d+`;
+const decimalNumber = String.raw`(?:\d{1,3}(?: \d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)`;
+// 科学计数法按完整记号识别，避免从中截出尾数、底数或指数再比较。
+const sourceNumber = new RegExp(String.raw`(?<![a-z\d])[-+−]?${decimalNumber}(?:${scientificSuffix})?(?!\d|[.,]\d)`, 'gu');
 function supportedNumber(value: number, token: string) {
   const literal = token.replace(/\s/g, '').replace(/^−/u, '-');
   if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/u.test(literal)) return Number(literal) === value;
@@ -96,7 +101,8 @@ function occurrencesOf(haystack: string, needle: string) {
 
 // 复合时长的两端都必须结合整条原文核对，包括引文或子项刚好在单位处截断的情况。
 const durationUnit = '(?:个月|星期|年|月|周|天|日|(?:years?|yrs?|months?|weeks?|days?|d)(?![a-z]))';
-const durationNumber = String.raw`(?:\d+(?:[.,]\d+)?|[.,]\d+|[〇零一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟]+)`;
+const chineseNumber = String.raw`[〇零一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟]+(?:点[〇零一二两三四五六七八九]+)?`;
+const durationNumber = String.raw`(?:\d+(?:[.,]\d+)?|[.,]\d+|${chineseNumber})`;
 const durationPart = String.raw`${durationNumber}\s*[-‐‑]?\s*${durationUnit}`;
 const durationJoin = String.raw`\s*(?:零|又|加|[,&+]|\band\b)?\s*`;
 const priorDuration = new RegExp(durationPart + durationJoin + '$', 'u');
@@ -109,12 +115,15 @@ function containsValue(evidence: string, value: number, unit: string, sourceText
   const source = sourceText.normalize('NFKC').toLowerCase();
   const expectedUnit = unit.normalize('NFKC').trim().toLowerCase();
   const escapedUnit = expectedUnit.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-  const rangeUnits = [escapedUnit, ...Object.keys(DAYS), '%', 'percent'].filter(Boolean).join('|');
-  const optionalUnit = '(?:(?:' + rangeUnits + ')\\s*)?';
+  const rangeUnits = [escapedUnit, ...Object.keys(DAYS), '%', 'percent'].filter(Boolean)
+    .map((rangeUnit) => /[a-z]$/u.test(rangeUnit) ? rangeUnit + '(?![a-z])' : rangeUnit).join('|');
+  const optionalUnit = String.raw`(?:(?:${rangeUnits})\s*)?`;
   const connector = '(?:至|到|[-−‐‑‒–—~〜]|\\bto\\b|\\band\\b)';
+  // 中文端点需要单位或词界，避免把「到一级账户」「到半导体设备」识别成范围。
+  const chineseEndpoint = String.raw`(?:${chineseNumber}|半)(?=\s*(?:${rangeUnits}|$|[^\s\p{L}\p{N}]|之间|以内|以上|以下))`;
   const range = {
-    before: new RegExp('\\d\\s*' + optionalUnit + connector + '\\s*$', 'u'),
-    after: new RegExp('^\\s*' + optionalUnit + connector + '\\s*[-+−]?(?:[.,])?\\d', 'u'),
+    before: new RegExp(String.raw`(?:\d|${chineseNumber}|半)\s*${optionalUnit}${connector}\s*$`, 'u'),
+    after: new RegExp(String.raw`^\s*${optionalUnit}${connector}\s*(?:[-+−]?(?:[.,])?\d|${chineseEndpoint})`, 'u'),
   };
   const scope = scopeText.normalize('NFKC').toLowerCase();
   const scopeStarts = scopeText === sourceText ? [0] : occurrencesOf(source, scope);

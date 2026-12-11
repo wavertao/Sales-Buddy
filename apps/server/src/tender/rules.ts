@@ -4,7 +4,7 @@ import { db, get, list, now, put } from '../db.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
 import { checklistApplicabilitySchema, checklistRoleEntrySchema, checklistRoleSchema, checklistRolesInUse } from '../../../../packages/contracts/checklist-ops.ts';
-import { DEFAULT_BIDDER_ALIASES } from '../../../../packages/contracts/tender.ts';
+import { DEFAULT_BIDDER_ALIASES, summarizeTrialReport } from '../../../../packages/contracts/tender.ts';
 import type { ChecklistModule, OwnerRule, ReviewItem, TenderRuleSet } from '../../../../packages/contracts/tender.ts';
 import { DEFAULT_RULES } from './default-rules.ts';
 import { DEFAULT_GUARDS, LEGACY_DEFAULT_ITEMS } from './default-checklist.ts';
@@ -229,7 +229,7 @@ export function checklistTrialSummaries(items: readonly ReviewItem[]) {
   const legacyIds = new Set(checklistLegacyTrialItemIds(active, { items }));
   return Object.fromEntries(items.flatMap((item) => {
     const report = getTrialReport(item.id, checklistItemHash(item), requiresCurrentTrialLogic(item, legacyIds));
-    return report ? [[item.id, { itemHash: report.itemHash, passed: report.passed, at: report.at, noSample: report.noSample }] as const] : [];
+    return report ? [[item.id, summarizeTrialReport(report)] as const] : [];
   }));
 }
 

@@ -114,6 +114,75 @@ test('规则回退单独判断当前审查项，保留被其他审查项遮盖�
   }
 });
 
+test('缺少模型判定时保留已确认的历史跨项关联，并按当前规则重算风险', async () => {
+  const other = {
+    ...item, id: 'ri-service', name: '长期服务承诺', terms: ['长期服务承诺'],
+    redLines: [{ id: 'service-veto', text: '长期服务承诺不合格', level: 'veto' as const }],
+  };
+  const published = {
+    ...getRules(), items: [other, item], mandatory: [],
+    risks: [{ id: 'current-risk', label: '当前风险', pattern: '境外备品', severity: 'medium' as const, category: item.moduleId, advice: '', enabled: true }],
+  };
+  const historical = (key: string, text: string): DecompItem => ({
+    ...clause(key, text), applicable: true, reviewItem: other.id, alsoInvolved: [item.id],
+    strength: 'prohibited', baseStrength: 'required', baseRisks: [],
+    risks: [{ label: '原主审查项风险', severity: 'high', advice: '' }],
+  } as unknown as DecompItem);
+  const historicalRows = [
+    { source: historical('shared', '投标人须提交长期服务承诺'), gold: 'normal' as const, marked: false },
+    { source: historical('current-risk', '投标人须提交长期服务承诺和境外备品'), gold: 'normal' as const, marked: false },
+    { source: historical('negative-label', '投标人须提交质保和长期服务承诺'), gold: 'none' as const, marked: true },
+    { source: historical('explicit-removal', '投标人须另行提交长期服务承诺'), gold: 'normal' as const, marked: false },
+  ];
+  const report = await compareItemTrial(item, published, [{ bid, clauses: historicalRows }], progress, async (candidates) => {
+    const removal = candidates.find(({ key }) => key === 'explicit-removal')!;
+    return {
+      source: 'model', model: 'fake', batches: 2, failedBatches: 1, cached: 0,
+      verdicts: new Map([[removal.key, {
+        isRequirement: true, party: 'owner', category: other.moduleId, risks: [],
+        quote: removal.text, summary: '', reason: '', confidence: 1, reviewItem: other.id,
+      }]]),
+    };
+  });
+  assert.deepEqual(report.bids[0].rows.map(({ clauseKey, kind, now }) => ({ clauseKey, kind, now })), [
+    { clauseKey: 'current-risk', kind: 'wrong', now: 'medium' },
+    { clauseKey: 'negative-label', kind: 'extra', now: 'normal' },
+    { clauseKey: 'explicit-removal', kind: 'missing', now: 'none' },
+    { clauseKey: 'shared', kind: 'same', now: 'normal' },
+  ]);
+
+  const disabled = await compareItemTrial({ ...item, enabled: false }, published, [{ bid, clauses: historicalRows }], progress);
+  assert.ok(disabled.bids[0].rows.every(({ kind }) => kind === 'missing'));
+});
+
+test('跨项历史高风险和否决在规则回退时按当前依据重算并保持一致', async () => {
+  const other = { ...item, id: 'ri-service', name: '交付服务', terms: ['交付服务'] };
+  const published = {
+    ...getRules(), items: [other, item],
+    mandatory: [{ id: 'service-veto', label: '禁止分包', pattern: '禁止分包', strength: 'prohibited' as const, enabled: true }],
+    risks: [{ id: 'service-high', label: '关键备品风险', pattern: '关键备品', severity: 'high' as const, category: item.moduleId, advice: '', enabled: true }],
+  };
+  const historical = (key: string, text: string, gold: 'high' | 'veto') => ({
+    source: { ...clause(key, text), applicable: true, reviewItem: other.id, alsoInvolved: [item.id] } as unknown as DecompItem,
+    gold, marked: false,
+  });
+  const pools = [{ bid, clauses: [
+    historical('high', '交付服务：投标人须提供关键备品', 'high'),
+    historical('veto', '交付服务：禁止分包', 'veto'),
+  ] }];
+  for (const judge of [undefined, async () => ({
+    source: 'model' as const, model: 'fake', batches: 1, failedBatches: 1, cached: 0, verdicts: new Map(),
+  })]) {
+    const report = await compareItemTrial(item, published, pools, progress, judge);
+    assert.equal(report.passed, true);
+    assert.deepEqual(report.blockers, []);
+    assert.deepEqual(report.bids[0].rows.map(({ clauseKey, kind, now }) => ({ clauseKey, kind, now })), [
+      { clauseKey: 'high', kind: 'same', now: 'high' },
+      { clauseKey: 'veto', kind: 'same', now: 'veto' },
+    ]);
+  }
+});
+
 test('试跑选已审核版本，晚于审核的新版改判不改历史答案，手动标注优先', async () => {
   const { put, saveRecord } = await import('../apps/server/src/db.ts');
   const { getJob } = await import('../apps/server/src/tender/service.ts');

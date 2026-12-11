@@ -196,13 +196,19 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
       ? await judge(candidates, published.judge, onProgress, [], [item]) : undefined;
     const checked = selected.map(({ source, hit, gold }) => {
       const verdict = result?.verdicts.get(source.clauseKey!);
-      const related = 'alsoInvolved' in source && source.alsoInvolved?.includes(item.id);
+      const historicalLink = gold !== 'none' && 'alsoInvolved' in source
+        && source.applicable !== false && source.alsoInvolved?.includes(item.id);
       const requirements: TrialRequirement[] = [];
       const assessWithModel = verdict && (!verdict.isRequirement || verdict.party === 'bidder');
-      const assessWithRules = !verdict && (hit || related);
+      const assessWithRules = !verdict && (hit || historicalLink);
       if (item.enabled && (assessWithModel || assessWithRules)) {
         const assessClause = verdict ? assess : assessRules;
-        const assessment = assessClause(source.text, source.section, verdict, { source: result?.source, key: source.clauseKey });
+        const assessment = assessClause(source.text, source.section, verdict, {
+          source: verdict ? result?.source : undefined,
+          key: source.clauseKey,
+          // 历史只确认当前审查项的关联，风险仍按试跑规则重算。
+          itemHits: !verdict && !hit && historicalLink ? [{ item, named: false, matches: [], specificity: 0 }] : undefined,
+        });
         if (verdict && assessment.rows.some(({ incompleteNumericEvidence }) => incompleteNumericEvidence)) {
           result?.invalidateCachedVerdict?.(source.clauseKey!);
         }
@@ -246,7 +252,7 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
       counts[kind]++;
       const reason = kind === 'missing' ? (!item.enabled ? '这个审查项已停用' : !hit ? '这条没有命中任何检索词' : '这次判断认为条款不归这个审查项')
         : kind === 'extra' ? '这次判断条款归这个审查项，历史记录没有归入'
-        : kind === 'wrong' ? (verdict ? '这次判出的风险等级和历史不同' : '这条没有经过模型判断，暂按检索词判断，风险等级与历史不同') : undefined;
+        : kind === 'wrong' ? (verdict ? '这次判出的风险等级和历史不同' : '这条没有经过模型判断，暂按当前规则判断，风险等级与历史不同') : undefined;
       const excerpt = currentText === source.text ? clauseExcerpt(source, verdict?.summary)
         : clauseExcerpt({ ...source, text: currentText, summary: undefined });
       rows.push({ kind, clauseKey: source.clauseKey!, ref: reference(source), excerpt, fileId: `${bid.runId}:${source.fileId}`, page: source.page, gold, now: current, reason });
@@ -285,7 +291,8 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
     if (critical) blockers.push(`${bid.name}少了 ${critical} 条历史上判为高风险或否决的条款`);
     const summary = pending.size ? `有 ${pending.size} 条红线数值证据待复核` : !rows.length ? '这份标书没有相关条款' : mode === 'label' ? `找到 ${rows.length} 条，请逐条标注` : diffs.length
       ? `有 ${diffs.length} 处和历史不一样` : '和历史完全一致';
-    bids.push({ bidId: bid.bidId, name: bid.name, rows: [...diffs, ...rows.filter((row) => row.kind === 'same')], counts, summary });
+    bids.push({ bidId: bid.bidId, name: bid.name, rows: [...diffs, ...rows.filter((row) => row.kind === 'same')], counts, summary,
+      ...(pending.size ? { pending: pending.size } : {}) });
   }
   return { itemId: item.id, itemHash: checklistItemHash(item), logicVersion: CHECKLIST_TRIAL_LOGIC_VERSION, at: now(), durationMs: Date.now() - started, mode, bids, suggestions, passed: blockers.length === 0, blockers };
 }

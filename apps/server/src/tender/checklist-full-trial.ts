@@ -1,4 +1,5 @@
 import { AppError, type User } from '../../../../packages/contracts/index.ts';
+import { needsFullTrial, summarizeTrialReport } from '../../../../packages/contracts/tender.ts';
 import type { DecompItem, ExcludedClause, FullTrialJob, FullTrialScope, FullTrialSummary, Outcome, ReviewItem, TenderParseResult, TrialBid, TrialReport, TrialRow } from '../../../../packages/contracts/tender.ts';
 import { canAccess } from '../crm.ts';
 import { db, get, list, now, put, record, uid } from '../db.ts';
@@ -256,8 +257,8 @@ export function startFullTrial(
     if (scope === 'all') return item.enabled;
     const hash = checklistItemHash(item);
     const trial = getTrialReport(item.id, hash, requiresCurrentTrialLogic(item, legacyIds));
-    if (legacyIds.has(item.id)) return trial?.itemHash !== hash || !trial.passed;
-    return hash !== publishedHashes.get(item.id) && hash !== trial?.itemHash;
+    return needsFullTrial({ enabled: item.enabled, itemHash: hash, publishedHash: publishedHashes.get(item.id),
+      legacy: legacyIds.has(item.id), trial: trial && summarizeTrialReport(trial) });
   });
   const answers = items.length ? indexTrialAnswers(selectedIds) : undefined;
   const histories = items.length ? selected.map((sample) => trialHistory(sample.bid, sample.run)) : [];
