@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { get, put } from '../db.ts';
+import { db, get, put } from '../db.ts';
 import { withParseModelMeta } from '../parse-stats.ts';
 import { modelStatus, modelTurn } from '../model.ts';
 import type { ChecklistModule, FileRole, JudgeConfig, JudgeSource, ReviewItem, Severity, Strength, TenderCategory, TenderProgress } from '../../../../packages/contracts/tender.ts';
@@ -38,6 +38,7 @@ export type Verdict = {
 export type JudgeOutcome = {
   verdicts: Map<string, Verdict>; source: JudgeSource; model: string | null;
   batches: number; failedBatches: number; cached: number; note?: string;
+  invalidateCachedVerdict?: (candidate: Candidate['key']) => void;
 };
 export type JudgeRunner = (cands: Candidate[], cfg: JudgeConfig, onProgress: (p: TenderProgress) => void, riskLabels?: string[], items?: ReviewItem[], modules?: JudgeModule[]) => Promise<JudgeOutcome>;
 export type ModelCall = (system: string, user: string) => Promise<string>;
@@ -230,9 +231,9 @@ export function makeJudge(call: ModelCall = callJudgeModel, source: JudgeSource 
     const stamp = createHash('sha256').update(JSON.stringify([PROMPT_VERSION, cfg.prompt, cfg.locked || DEFAULT_LOCKED, cfg.policies, cfg.examples, riskLabels, model, modules, items.filter((i) => i.enabled).map(({ terms: _t, ...i }) => i)])).digest('hex').slice(0, 12);
     const cacheId = (c: Candidate) => `${stamp}:${c.matchOnly ? "match:" : ""}${c.key}`;
     const verdicts = new Map<string, Verdict>();
-    const unique = [...new Map(cands.map((c) => [c.key, c])).values()];
+    const uniqueByKey = new Map(cands.map((c) => [c.key, c]));
     const pending: Candidate[] = [];
-    for (const c of unique) {
+    for (const c of uniqueByKey.values()) {
       const hit = get<Verdict>('tender_judgments', cacheId(c));
       if (hit) verdicts.set(c.key, hit); else pending.push(c);
     }
@@ -279,6 +280,14 @@ export function makeJudge(call: ModelCall = callJudgeModel, source: JudgeSource 
       failedBatches += batches.length - next;
       note = `模型连续调用失败，已停止，其余条款用规则结果（${note?.replace('模型调用失败：', '') || '未知原因'}）`;
     }
-    return { verdicts, source, model, batches: batches.length, failedBatches, cached, note };
+    const invalidateCachedVerdict = (key: string) => {
+      const verdict = verdicts.get(key);
+      const candidate = uniqueByKey.get(key);
+      if (!candidate || !verdict) return;
+      // A concurrent run may already have replaced the unverified verdict.
+      db.prepare('DELETE FROM documents WHERE collection = ? AND id = ? AND data = ?')
+        .run('tender_judgments', cacheId(candidate), JSON.stringify(verdict));
+    };
+    return { verdicts, source, model, batches: batches.length, failedBatches, cached, note, invalidateCachedVerdict };
   };
 }

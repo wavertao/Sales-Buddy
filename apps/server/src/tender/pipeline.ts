@@ -818,6 +818,12 @@ export function createTenderClauseAssessor(
       const checked = selectedChild ? scopedChecklistEvidence(text, reviewItem, childValues, childRedLines, redLineEvidence, false, clauseText)
         : wholeAssessment ? scopedChecklistEvidence(text, reviewItem, verdict.values, verdict.redLines, undefined, true)
           : undefined;
+      // Only the confirmed whole fallback has a scoped assessment for a recovered row.
+      const recoveredNumericPending = Boolean(recovered && !checked && !decision
+        && reviewItem?.redLines.some(({ compiled }) => compiled?.mode === 'check'));
+      if (recoveredNumericPending) {
+        m.reviewReasons = [...m.reviewReasons, '恢复的原文子项缺少可核验的红线数值证据，请人工核对'];
+      }
       const acceptedValues = checked?.values;
       const redLines = checked?.redLines;
       const baseStrength = m.strength;
@@ -834,7 +840,7 @@ export function createTenderClauseAssessor(
 
       return {
         ...m, itemKey, dedupe, text, reviewItem, alsoInvolved, values, baseStrength, baseRisks,
-        incompleteNumericEvidence: checked?.complete === false || pc.incompleteNumeric === true,
+        incompleteNumericEvidence: recoveredNumericPending || checked?.complete === false || pc.incompleteNumeric === true,
         risks: [...new Map(m.risks.map(canonRisk).map((x) => [x.label, x])).values()],
         summary: sourceFragment ? undefined : m.summary,
         quote: sourceFragment || invalidModelSplit ? text : m.quote,
@@ -968,6 +974,9 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
     const sourceDetails = { location: cl.location, party: decision?.party, evidence: decision?.evidence, tags: decision?.tags };
     const assessment = assessClause(cl.text, cl.section.title, verdict, { source: outcome?.source, key, tag, keep, itemHits, decision, location: cl.location });
     const { merged } = assessment;
+    if (verdict && assessment.rows.some(({ incompleteNumericEvidence }) => incompleteNumericEvidence)) {
+      outcome?.invalidateCachedVerdict?.(key);
+    }
     if (!merged.include) {
       // 有信号但没进表的都留下来，人才能看到漏了什么；完全没信号的是封面、目录这类，不存
       const reason = merged.excludedBecause || (tag.strength || tag.risks.length || tag.score > 0 ? '规则没有选中' : '');

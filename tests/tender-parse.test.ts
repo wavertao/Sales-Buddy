@@ -1101,6 +1101,7 @@ test('整段模型兜底保留确认审查项的数值与红线，不复制到�
       assert.equal(items[0].reviewItem, first.id);
       assert.equal(items[0].strength, 'prohibited');
       assert.ok(items[0].needsReview);
+      assert.equal(items[0].incompleteNumericEvidence, undefined);
       assert.ok(items[0].checks?.some((check) => check.hit && check.detail.includes('90% < 95%')));
       assert.ok(items[0].checks?.some((check) => check.hit && check.label === '模型勾选的红线'));
       assert.ok(items[0].checks?.every((check) => !check.label.includes('缺少')));
@@ -1180,6 +1181,7 @@ test('有改写的模型拆分保留原文强制义务并且不重复已覆盖�
   assert.equal(recovered?.quote, omitted);
   assert.equal(recovered?.strength, 'mandatory');
   assert.ok(recovered?.reviewReasons?.some((reason) => reason.includes('未覆盖原文义务')));
+  assert.equal(recovered?.incompleteNumericEvidence, undefined);
 });
 
 test('子项数值与语义红线需要本段原文依据，缺省和无效数值必须待复核', async () => {

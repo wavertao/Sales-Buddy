@@ -1,12 +1,10 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, CircleAlert, X } from 'lucide-react';
-import type { FullTrialJob, FullTrialSummary } from '../../../../../packages/contracts/tender';
+import type { FullTrialJob } from '../../../../../packages/contracts/tender';
+import { classifyFullTrialIssues } from './data';
 
 /** 无样本占比超过这个值，就提示「样本太少，结论参考价值有限」 */
 const LOW_COVERAGE = 0.5;
-
-const hasDifference = (issue: FullTrialSummary['issues'][number]) =>
-  issue.extra > 0 || issue.missing > 0 || issue.wrong > 0;
 
 /**
  * 全量试跑：运行中是一条细进度条；跑完是一张紧凑的结果卡。
@@ -30,8 +28,7 @@ export function FullTrialPanel({ job, cancelling, onCancel, onClose, onJump }: {
   if (job.status === 'cancelled' && !summary) return null;
 
   const t = summary?.totals;
-  const differences = summary?.issues.filter(hasDifference) ?? [];
-  const pending = summary?.issues.filter((issue) => (issue.pending ?? 0) > 0) ?? [];
+  const { differences, pending } = classifyFullTrialIssues(summary?.issues);
   const issueHeading = pending.length
     ? differences.length ? '有差异或待复核的审查项' : '待复核的审查项'
     : '有差异的审查项';

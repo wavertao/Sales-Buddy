@@ -213,6 +213,19 @@ test('纯规则拆分补回完整废标条款后不再重复计否决', async ()
   assert.equal(items[0].strength, 'prohibited');
   assert.equal(items[0].source, 'rule');
   assert.ok(items[0].needsReview);
+  assert.equal(items[0].incompleteNumericEvidence, undefined);
+
+  first.redLines = [{
+    id: 'minimum-bond', text: '保证金少于 5 万元', level: 'veto',
+    compiled: { mode: 'check', field: '保证金', op: '<', value: 5, unit: '万元' },
+  }];
+  const { rows } = createTenderClauseAssessor(cfg)(text, '技术要求');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].reviewItem?.id, first.id);
+  assert.equal(rows[0].incompleteNumericEvidence, true);
+  assert.deepEqual(rows[0].checks, []);
+  const unsplit = createTenderClauseAssessor(cfg)(condition, '技术要求');
+  assert.equal(unsplit.rows[0].incompleteNumericEvidence, false);
 });
 
 test('关闭模型或缺少判定时，单项试跑仍按规则识别文字否决', async () => {

@@ -183,6 +183,7 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
       ? published.items.map((previous) => previous.id === item.id ? item : previous)
       : [...published.items, item],
   });
+  const assessRules = createTenderClauseAssessor({ ...published, items: [item] });
   const standards = published.guards?.standards || [];
   for (const { bid, clauses } of pools) {
     const selected = clauses.map((row) => ({ ...row, hit: Boolean(item.enabled && terms?.test(row.source.text)) }))
@@ -200,7 +201,12 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
       const assessWithModel = verdict && (!verdict.isRequirement || verdict.party === 'bidder');
       const assessWithRules = !verdict && (hit || related);
       if (item.enabled && (assessWithModel || assessWithRules)) {
-        for (const row of assess(source.text, source.section, verdict, { source: result?.source, key: source.clauseKey }).rows) {
+        const assessClause = verdict ? assess : assessRules;
+        const assessment = assessClause(source.text, source.section, verdict, { source: result?.source, key: source.clauseKey });
+        if (verdict && assessment.rows.some(({ incompleteNumericEvidence }) => incompleteNumericEvidence)) {
+          result?.invalidateCachedVerdict?.(source.clauseKey!);
+        }
+        for (const row of assessment.rows) {
           if (row.reviewItem?.id === item.id) {
             requirements.push(row);
           } else if (gold !== 'none' && row.alsoInvolved.includes(item.id)) {

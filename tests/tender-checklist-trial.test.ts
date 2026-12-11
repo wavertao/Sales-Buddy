@@ -86,6 +86,34 @@ test('未配置模型时，命中检索词的历史高风险条款会明确显�
   assert.match(report.bids[0].rows[0].reason!, /没有经过模型判断/);
 });
 
+test('规则回退单独判断当前审查项，保留被其他审查项遮盖的历史命中和风险', async () => {
+  const other = { ...item, id: 'ri-warranty-winner', name: '设备质保责任', terms: ['设备质保责任'] };
+  const rules = getRules();
+  const published = {
+    ...rules,
+    items: [other, item],
+    mandatory: [{ id: 'warranty-veto', label: '质保否决', pattern: '质保否决示例', strength: 'prohibited' as const, enabled: true }],
+    risks: [{ id: 'warranty-risk', label: '质保重大风险', pattern: '重大风险示例', severity: 'high' as const, category: item.moduleId, advice: '', enabled: true }],
+  };
+  const pools = [{ bid, clauses: [
+    { source: clause('high', '设备质保责任：重大风险示例'), gold: 'high' as const, marked: false },
+    { source: clause('veto', '设备质保责任：质保否决示例'), gold: 'veto' as const, marked: false },
+    { source: clause('unrelated', '重大风险示例'), gold: 'none' as const, marked: false },
+    { source: clause('unmatched-history', '旧版服务承诺'), gold: 'normal' as const, marked: true },
+  ] }];
+  for (const judge of [undefined, async () => ({
+    source: 'model' as const, model: 'fake', batches: 1, failedBatches: 1, cached: 0, verdicts: new Map(),
+  })]) {
+    const report = await compareItemTrial(item, published, pools, progress, judge);
+    assert.equal(report.passed, true);
+    assert.deepEqual(report.bids[0].rows.map(({ clauseKey, kind, now }) => ({ clauseKey, kind, now })), [
+      { clauseKey: 'unmatched-history', kind: 'missing', now: 'none' },
+      { clauseKey: 'high', kind: 'same', now: 'high' },
+      { clauseKey: 'veto', kind: 'same', now: 'veto' },
+    ]);
+  }
+});
+
 test('试跑选已审核版本，晚于审核的新版改判不改历史答案，手动标注优先', async () => {
   const { put, saveRecord } = await import('../apps/server/src/db.ts');
   const { getJob } = await import('../apps/server/src/tender/service.ts');

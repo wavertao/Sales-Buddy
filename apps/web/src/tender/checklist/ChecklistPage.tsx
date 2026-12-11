@@ -10,7 +10,7 @@ import { DEFAULT_BIDDER_ALIASES } from '../../../../../packages/contracts/tender
 import type { FullTrialJob, FullTrialScope } from '../../../../../packages/contracts/tender';
 import { FullTrialPanel } from './FullTrialPanel';
 import { MODE_HINT, MODE_LABEL } from './types';
-import { applyOps, applyPresets, currentTrialSummaries, describeOp, emptyItem, itemHash, makeSource, newModule, PublishTrialConflict, roleUsage, sameChecklist, uid, validate, type Loaded, type PublishOverride } from './data';
+import { applyOps, applyPresets, classifyFullTrialIssues, currentTrialSummaries, describeOp, emptyItem, itemHash, makeSource, newModule, PublishTrialConflict, roleUsage, sameChecklist, uid, validate, type Loaded, type PublishOverride } from './data';
 import { ItemCard, MultiRole, RoleSelect, RolesCtx, TrialPicker, type TrialState } from './ItemCard';
 import { Select } from './Select';
 import { LibraryPanel, SuggestionsPanel, VersionsPanel } from '../EvolvePanels';
@@ -220,6 +220,12 @@ export function ChecklistPage({ api }: { api: Api }) {
   }
   function onTrialDone(r: TrialReport) { setLocalTrials((t) => ({ ...t, [r.itemId]: { itemHash: r.itemHash, passed: r.passed, at: r.at, noSample: r.noSample } })); }
 
+  const { differences, pending } = classifyFullTrialIssues(fullJob?.summary?.issues);
+  const fullTrialCounts = [
+    differences.length && `差异 ${differences.length}`,
+    pending.length && `待复核 ${pending.length}`,
+  ].filter(Boolean).join(' · ');
+
   const tabs: [Tab, string][] = [['checklist', '审查清单'], ['pending', '改进建议'], ['standards', '我方资质'], ...(L.isAdmin ? [['system', '系统设置（管理员）'] as [Tab, string]] : [])];
   return (
     <RolesCtx.Provider value={draft.roles}>
@@ -234,8 +240,8 @@ export function ChecklistPage({ api }: { api: Api }) {
         {canEdit && <button className="rp-btn" disabled={!dirty || busy === 'save'} onClick={() => void stash()}>{busy === 'save' ? <Loader2 size={13} className="spin" /> : <Save size={13} />}暂存</button>}
         {supportsFull && <span className="cl-btn-group">
           <button className="rp-btn" disabled={!!runningId || !!busy || !hashesReady} onClick={() => setFullPicker(true)}><FlaskConical size={13} />全量试跑</button>
-          {fullJob?.summary && !runningId && <button className={'cl-last' + (fullJob.summary.totals.failed ? ' is-bad' : '')} title="查看上次全量试跑结果" onClick={() => setFullPanel((open) => !open)}>
-            上次 {fullJob.summary.totals.failed ? `差异 ${fullJob.summary.totals.failed}` : '无差异'}</button>}
+          {fullJob?.summary && !runningId && <button className={'cl-last' + (differences.length ? ' is-bad' : '')} title="查看上次全量试跑结果" onClick={() => setFullPanel((open) => !open)}>
+            上次 {fullTrialCounts || '无差异'}</button>}
         </span>}
         {canEdit && <button className="rp-btn primary" disabled={(!hasDraft && !changed.some((i) => legacyIds.has(i.id))) || !!busy || !hashesReady} onClick={() => setPublishing(true)}><Upload size={13} />发布新版本</button>}
         <span className="cl-more">

@@ -50,7 +50,10 @@ test('全量试跑刷新保留未暂存的单项试跑通过和普通发布入�
   const refreshed = page.waitForResponse((response) => response.url().endsWith('/api/tender/rules'), { timeout: 8000 });
   fullFinished = true;
   await (await refreshed).finished();
-  await expect(page.getByTitle('查看上次全量试跑结果')).toBeVisible();
+  const lastTrial = page.getByTitle('查看上次全量试跑结果');
+  await expect(lastTrial).toBeVisible();
+  await expect(lastTrial).toHaveText('上次 待复核 1');
+  await expect(lastTrial).not.toHaveClass(/is-bad/);
   const panel = page.getByRole('region', { name: '全量试跑结果' });
   await expect(panel.getByText('有差异 0', { exact: true })).toBeVisible();
   await expect(panel.getByText('待复核 1', { exact: true })).toBeVisible();

@@ -3,10 +3,17 @@ import type {
   StandardEntry, TrialBidOption, TrialReport, TrialRow,
 } from './types';
 import { DEFAULT_ROLES, LEGACY_ROLES, ROLE_ALIAS } from './types';
-import { checklistTrialInput, DEFAULT_BIDDER_ALIASES, type ForcedChecklistPublication, type FullTrialJob, type FullTrialScope } from '../../../../../packages/contracts/tender';
+import { checklistTrialInput, DEFAULT_BIDDER_ALIASES, type ForcedChecklistPublication, type FullTrialJob, type FullTrialScope, type FullTrialSummary } from '../../../../../packages/contracts/tender';
 
 type Api = (path: string, options?: Record<string, unknown>) => Promise<any>;
 type Any = any;
+
+export function classifyFullTrialIssues(issues: FullTrialSummary['issues'] = []) {
+  return {
+    differences: issues.filter(({ extra, missing, wrong }) => extra > 0 || missing > 0 || wrong > 0),
+    pending: issues.filter(({ pending }) => (pending ?? 0) > 0),
+  };
+}
 
 export const uid = (p: string) => `${p}-${Math.random().toString(36).slice(2, 8)}`;
 const clone = <T,>(v: T): T => structuredClone(v);
