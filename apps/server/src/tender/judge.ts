@@ -41,7 +41,7 @@ export type JudgeRunner = (cands: Candidate[], cfg: JudgeConfig, onProgress: (p:
 export type ModelCall = (system: string, user: string) => Promise<string>;
 export type Party = 'bidder' | 'owner' | 'other';
 /** 下面固定指令改动时加一，旧缓存随之失效 */
-const PROMPT_VERSION = 13;
+const PROMPT_VERSION = 14;
 
 /** 连续这么多批调用失败就停（密钥错、服务挂了），不再把整包发一遍 */
 const MAX_CONSECUTIVE_FAILURES = 3;
@@ -52,7 +52,10 @@ export function isExactSourceFragment(excerpt: string, sourceText: string): bool
   return Boolean(excerpt.trim()) && sourceText.includes(excerpt);
 }
 
-export const clauseKey = (text: string) => createHash('sha256').update(compact(text)).digest('hex').slice(0, 16);
+export function clauseKey(text: string, sourcePath?: string) {
+  const content = sourcePath === undefined ? compact(text) : JSON.stringify([sourcePath, compact(text)]);
+  return createHash('sha256').update(content).digest('hex').slice(0, 16);
+}
 
 const relatedItemsSchema = z.array(z.string().max(60)).max(20).optional().catch(undefined);
 const strengthSchema = z.enum(['prohibited', 'mandatory', 'required', 'recommended']).nullish();
@@ -158,6 +161,7 @@ export function buildPrompt(batch: Candidate[], cfg: JudgeConfig, riskLabels: st
     examples.length ? `## 标注示例\n${examples.join('\n')}` : '',
     itemsSection(batch, items),
     lockedInstructions(riskLabels, cfg.locked || DEFAULT_LOCKED),
+    '普通条款的每个 values 元素增加 evidence，逐字摘录该条款中包含数值、原文单位和相关描述的连续片段。',
     '普通条款拆成子需求时，每项填从原文逐字摘录的连续 text，以及仅适用于该原文片段的 strength 和 risks（与条款级字段格式相同，无风险时填 []）。',
     '普通条款：summary 不超过 40 个汉字，reason 不超过 35 个汉字，quote 只摘 4–80 字的最短连续依据，单条风险 advice 不超过 35 个汉字。子需求的 values、redLines 和 redLineEvidence 无命中时填空数组，其余可选数组为空时省略。',
     batch.some((c) => c.matchOnly) ? 'matchOnly=true 的结构化表格行已有规则结论，返回 key、category、reviewItem、summary（40 字以内），按同一口径填写 requirements 或未拆分条款的 alsoInvolved。无需强度、quote、理由、数值或红线。' : '',

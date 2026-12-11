@@ -207,7 +207,7 @@ function draftLegacyItemIds(state: StoredDraftState): string[] {
   return [...new Set([...(state.legacyDraftItemIds ?? []), ...rawLegacyItemIds(state.draft)])];
 }
 
-export function checklistLegacyTrialItemIds(active: TenderRuleSet, draft: TenderRuleSet = active): string[] {
+export function checklistLegacyTrialItemIds(active: TenderRuleSet, draft: { items: readonly ReviewItem[] } = active): string[] {
   const state = readChecklistDraft();
   const ids = new Set([
     ...activeLegacyTrialItemIds(active),
@@ -225,13 +225,16 @@ export function getChecklistDraft(): DraftState {
   return { ...state, draft: refreshDefaultRedLineText(draft, upgrade(active)) };
 }
 export function checklistTrialSummaries(items: readonly ReviewItem[]) {
+  const active = getRules();
+  const legacyIds = new Set(checklistLegacyTrialItemIds(active, { items }));
   return Object.fromEntries(items.flatMap((item) => {
-    const report = getTrialReport(item.id, checklistItemHash(item));
+    const report = getTrialReport(item.id, checklistItemHash(item), legacyIds.has(item.id));
     return report ? [[item.id, { itemHash: report.itemHash, passed: report.passed, at: report.at, noSample: report.noSample }] as const] : [];
   }));
 }
 
 export function checklistUnverifiedItems(active: TenderRuleSet): Record<string, number> {
+  const legacyIds = new Set(activeLegacyTrialItemIds(active));
   const versions = [active, ...list<TenderRuleSet>('tender_rules_history')
     .filter((version) => version.forced && version.version < active.version)
     .sort((a, b) => b.version - a.version)];
@@ -245,7 +248,7 @@ export function checklistUnverifiedItems(active: TenderRuleSet): Record<string, 
       const hash = pending.get(item.id);
       if (hash === undefined || hash !== checklistItemHash(item)) continue;
       pending.delete(item.id);
-      const trial = getTrialReport(item.id, hash);
+      const trial = getTrialReport(item.id, hash, legacyIds.has(item.id));
       if (trial?.itemHash !== hash || !trial.passed) result.set(item.id, version.version);
     }
   }
@@ -343,7 +346,7 @@ function validateTrials(cur: TenderRuleSet, draft: TenderRuleSet, legacyIds: Rea
   for (const item of draft.items) {
     const hash = checklistItemHash(item);
     if (before.get(item.id) === hash && !legacyIds.has(item.id)) continue;
-    const trial = getTrialReport(item.id, hash);
+    const trial = getTrialReport(item.id, hash, legacyIds.has(item.id));
     if (trial?.itemHash !== hash) missing.push(item.id);
     else if (!trial.passed) failed.push(item.id);
     else if (trial.noSample) noSample.push(item.id);

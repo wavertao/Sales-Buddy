@@ -14,6 +14,7 @@ const { LEGACY_DEFAULT_ITEMS } = await import('../apps/server/src/tender/default
 const { defaultModules, upgradeChecklist } = await import('../apps/server/src/tender/checklist-migration.ts');
 const { getRules, upgrade, getChecklistDraft, saveChecklistDraft, publishChecklistDraft, resetRules, ruleSnapshot, ruleHistory, publishRules, checklistUnverifiedItems, checklistTrialSummaries, checklistLegacyTrialItemIds, ChecklistTrialConflict } = await import('../apps/server/src/tender/rules.ts');
 const { checklistItemHash, compileChecklistItem } = await import('../apps/server/src/tender/checklist-redlines.ts');
+const { CHECKLIST_TRIAL_LOGIC_VERSION, trialReportKey } = await import('../apps/server/src/tender/checklist-trial-reports.ts');
 const { programChecks } = await import('../apps/server/src/tender/checks.ts');
 const { itemsSection } = await import('../apps/server/src/tender/judge.ts');
 
@@ -297,8 +298,15 @@ test('旧版 DOR 条目的活动规则、草稿和历史快照读取时清理，
     assert.deepEqual(checklistLegacyTrialItemIds(getRules(), saved.draft), [legacyItem.id]);
     assert.throws(() => publishChecklistDraft(admin, { draftRev: saved.draftRev }), required);
     assert.deepEqual(get('tender_item_trials', legacyItem.id), oldTrial);
-    db.prepare('DELETE FROM documents WHERE collection = ? AND id = ?').run('tender_item_trials', legacyItem.id);
-    assert.throws(() => publishChecklistDraft(admin, { draftRev: saved.draftRev }), required);
+    const key = trialReportKey(legacyItem.id, checklistItemHash(expectedItem));
+    const sameHashTrial = { ...oldTrial, itemHash: checklistItemHash(expectedItem) };
+    for (const slot of [legacyItem.id, key]) {
+      put('tender_item_trials', slot, sameHashTrial);
+      assert.deepEqual(checklistTrialSummaries(saved.draft.items), {});
+      assert.throws(() => publishChecklistDraft(admin, { draftRev: saved.draftRev }), required);
+      db.prepare('DELETE FROM documents WHERE collection = ? AND id = ?').run('tender_item_trials', slot);
+    }
+    put('tender_item_trials', legacyItem.id, sameHashTrial);
     const forced = publishChecklistDraft(admin, { draftRev: saved.draftRev, override: { acceptUntrialed: true, reason: '等待本周复核当前审查项判定结果' } });
     assert.deepEqual(forced.forced?.untrialed, [legacyItem.id]);
     assert.deepEqual(checklistUnverifiedItems(getRules()), { [legacyItem.id]: forced.version });
@@ -306,10 +314,13 @@ test('旧版 DOR 条目的活动规则、草稿和历史快照读取时清理，
     assert.throws(() => publishChecklistDraft(admin, { draftRev: second.draftRev }), required);
     assert.deepEqual(get('tender_rules_history', 'v701'), JSON.parse(JSON.stringify(stored)));
     const currentTrial = { itemHash: checklistItemHash(expectedItem), passed: true, at: '2026-12-08T08:00:00Z', noSample: false };
-    put('tender_item_trials', legacyItem.id, { itemId: legacyItem.id, ...currentTrial, passed: false });
+    put('tender_item_trials', key, { itemId: legacyItem.id, ...currentTrial, logicVersion: CHECKLIST_TRIAL_LOGIC_VERSION, passed: false });
     assert.throws(() => publishChecklistDraft(admin, { draftRev: second.draftRev }), (error: unknown) =>
       error instanceof ChecklistTrialConflict && error.trials.failed.includes(legacyItem.id));
-    put('tender_item_trials', legacyItem.id, { itemId: legacyItem.id, ...currentTrial });
+    const currentReport = { itemId: legacyItem.id, ...currentTrial, logicVersion: CHECKLIST_TRIAL_LOGIC_VERSION };
+    put('tender_item_trials', key, currentReport);
+    assert.deepEqual(checklistTrialSummaries(saved.draft.items), { [legacyItem.id]: currentTrial });
+    put('tender_item_trials', legacyItem.id, currentReport);
     const published = publishChecklistDraft(admin, { draftRev: second.draftRev });
     assert.equal(published.forced, undefined);
     assert.deepEqual(getRules(), JSON.parse(JSON.stringify(published)));
@@ -322,6 +333,9 @@ test('旧版 DOR 条目的活动规则、草稿和历史快照读取时清理，
     const changed = { ...expectedItem, ask: expectedItem.ask + ' 核对测试边界。' };
     assert.deepEqual(checklistTrialSummaries([changed]), {});
   } finally {
+    for (const slot of [legacyItem.id, trialReportKey(legacyItem.id, checklistItemHash(expectedItem))]) {
+      db.prepare('DELETE FROM documents WHERE collection = ? AND id = ?').run('tender_item_trials', slot);
+    }
     put('tender_rules', 'active', activeBefore);
     put('tender_rules', 'draft', draftBefore);
   }

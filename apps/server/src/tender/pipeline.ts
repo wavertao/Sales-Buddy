@@ -814,9 +814,11 @@ export function createTenderClauseAssessor(
       const wholeAssessment = scopedAssessment && !sourceFragment && reviewItem.id === selectedId;
       const selectedChild = scopedAssessment && modelRequirements.some((entry) =>
         entry.reviewItem === reviewItem.id && requirementTextKey(entry.text) === requirementTextKey(text));
-      const checked = selectedChild ? scopedChecklistEvidence(text, reviewItem, childValues, childRedLines, redLineEvidence) : undefined;
-      const acceptedValues = checked?.values ?? (wholeAssessment ? verdict.values ?? [] : undefined);
-      const redLines = checked?.redLines ?? (wholeAssessment ? verdict.redLines : undefined);
+      const checked = selectedChild ? scopedChecklistEvidence(text, reviewItem, childValues, childRedLines, redLineEvidence, false, clauseText)
+        : wholeAssessment ? scopedChecklistEvidence(text, reviewItem, verdict.values ?? [], verdict.redLines, undefined, true)
+          : undefined;
+      const acceptedValues = checked?.values;
+      const redLines = checked?.redLines;
       const baseStrength = m.strength;
       const baseRisks = m.risks.map(canonRisk);
       const pc = programChecks(text, reviewItem, acceptedValues ?? [], rules.guards?.standards || [], redLines);
@@ -923,6 +925,14 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
     return { w, cl, tag, keep, itemHits, decision,
       clauseKey: clauseKey(cl.location ? JSON.stringify([w.file.path, cl.location, cl.text]) : cl.text) };
   }));
+  // 跨文件的同文条款分别送审，第一份来源沿用历史键。
+  const firstSourceByClause = new Map<string, string>();
+  for (const row of rows) {
+    const path = row.w.file.path;
+    const firstSource = firstSourceByClause.get(row.clauseKey);
+    if (firstSource === undefined) firstSourceByClause.set(row.clauseKey, path);
+    else if (firstSource !== path) row.clauseKey = clauseKey(row.clauseKey, path);
+  }
   // 候选比规则的进表条件宽得多：有任何信号就交给模型，规则不再替人把条款删掉
   const candidates: Candidate[] = opts.judge ? rows.filter((r) => !r.decision?.excludedBecause && (r.decision || r.tag.strength || r.tag.risks.length || r.tag.score > 0 || r.itemHits.length)).map((r) => ({
     key: r.clauseKey, matchOnly: Boolean(r.decision), text: r.cl.text.slice(0, CLAUSE_TEXT_CAP), section: r.cl.section.title, fileName: r.w.file.name, fileRole: r.w.file.role,
@@ -956,8 +966,9 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
       continue;
     }
     for (const row of assessment.rows) {
-      if (seen.has(row.dedupe)) continue;
-      seen.add(row.dedupe);
+      const identity = JSON.stringify([w.file.path, row.dedupe]);
+      if (seen.has(identity)) continue;
+      seen.add(identity);
       const applicability = row.reviewItem?.applicability;
       const applicable = opts.projectType && applicability?.length && !applicability.includes('全部')
         ? applicability.includes(opts.projectType) : undefined;

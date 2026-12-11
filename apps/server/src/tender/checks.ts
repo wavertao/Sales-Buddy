@@ -69,7 +69,7 @@ function supportedNumber(value: number, token: string) {
 }
 
 /** 数值必须是完整原文里的一个完整数字：不能从 12 年截出 2 年，也不能把 1/2 或 2–3 当成单一值。 */
-function numericTokenIsStandalone(text: string, start: number, end: number): boolean {
+function numericTokenIsStandalone(text: string, start: number, end: number, range: { before: RegExp; after: RegExp }): boolean {
   const before = text.slice(0, start), after = text.slice(end);
   const beforeTrim = before.trimEnd(), afterTrim = after.trimStart();
   const previous = text[start - 1] ?? '', next = text[end] ?? '';
@@ -80,12 +80,10 @@ function numericTokenIsStandalone(text: string, start: number, end: number): boo
   // 千分位空格 / 空格分隔的更大数字，如「1 500 年」
   if (before.length !== beforeTrim.length && /\d/u.test(previousNonSpace)) return false;
   if (after.length !== afterTrim.length && /\d/u.test(nextNonSpace)) return false;
-  // 分数、范围、约数等不是单一完整数值
-  if (/[\/／]/u.test(previousNonSpace) || /[\/／]/u.test(nextNonSpace)) return false;
-  if (/[~～\-–—]/u.test(previousNonSpace) && /\d/u.test(beforeTrim.slice(0, -1).trimEnd().slice(-1))) return false;
-  if (/[~～\-–—]/u.test(nextNonSpace) && /\d/u.test(afterTrim.slice(1).trimStart().slice(0, 1))) return false;
-  if (/(?:至|到)$/u.test(beforeTrim) && /\d/u.test(beforeTrim.replace(/(?:至|到)$/u, '').trimEnd().slice(-1))) return false;
-  if (/^(?:至|到)\s*\d/u.test(afterTrim)) return false;
+  // NFKC 展开的 Unicode 分数使用 ⁄；两端都不能作为独立数值。
+  if (/[\/⁄∕]/u.test(previousNonSpace) || /[\/⁄∕]/u.test(nextNonSpace)) return false;
+  const startWithDash = /[-−]/u.test(text[start]) ? start + 1 : start;
+  if (range.before.test(text.slice(0, startWithDash)) || range.after.test(after)) return false;
   return true;
 }
 
@@ -96,24 +94,39 @@ function occurrencesOf(haystack: string, needle: string) {
   return out;
 }
 
-function containsValue(evidence: string, value: number, unit: string, sourceText = evidence) {
+function containsValue(evidence: string, value: number, unit: string, sourceText = evidence, requireUnique = false, scopeText = sourceText) {
   const normalized = evidence.normalize('NFKC').toLowerCase();
   const source = sourceText.normalize('NFKC').toLowerCase();
   const expectedUnit = unit.normalize('NFKC').trim().toLowerCase();
-  const starts = occurrencesOf(source, normalized);
-  return [...source.matchAll(sourceNumber)].some((match) => {
+  const escapedUnit = expectedUnit.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const rangeUnits = [escapedUnit, ...Object.keys(DAYS), '%', 'percent'].filter(Boolean).join('|');
+  const optionalUnit = '(?:(?:' + rangeUnits + ')\\s*)?';
+  const connector = '(?:至|到|[-−‐‑‒–—~〜]|\\bto\\b|\\band\\b)';
+  const range = {
+    before: new RegExp('\\d\\s*' + optionalUnit + connector + '\\s*$', 'u'),
+    after: new RegExp('^\\s*' + optionalUnit + connector + '\\s*[-+−]?(?:[.,])?\\d', 'u'),
+  };
+  const scope = scopeText.normalize('NFKC').toLowerCase();
+  const scopeStarts = scopeText === sourceText ? [0] : occurrencesOf(source, scope);
+  if (scopeStarts.length !== 1) return false;
+  const starts = occurrencesOf(scope, normalized).map((offset) => scopeStarts[0] + offset);
+  if (starts.length !== 1) return false;
+  const tokens = [...source.matchAll(sourceNumber)].flatMap((match) => {
     const start = match.index!;
     const end = start + match[0].length;
-    if (!supportedNumber(value, match[0]) || !numericTokenIsStandalone(source, start, end)) return false;
     const suffix = source.slice(end).trimStart();
-    if (!suffix.startsWith(expectedUnit) || (/[a-z]$/u.test(expectedUnit) && /^[a-z]/u.test(suffix.slice(expectedUnit.length)))) return false;
+    if (!suffix.startsWith(expectedUnit) || (/[a-z]$/u.test(expectedUnit) && /^[a-z]/u.test(suffix.slice(expectedUnit.length)))) return [];
     const unitEnd = expectedUnit ? source.length - suffix.length + expectedUnit.length : end;
-    return starts.some((evidenceStart) => evidenceStart <= start && evidenceStart + normalized.length >= unitEnd);
+    return [{ token: match[0], start, end, unitEnd }];
   });
+  if (requireUnique && tokens.length !== 1) return false;
+  return tokens.some(({ token, start, end, unitEnd }) =>
+    supportedNumber(value, token) && numericTokenIsStandalone(source, start, end, range)
+    && starts.some((evidenceStart) => evidenceStart <= start && evidenceStart + normalized.length >= unitEnd));
 }
 
-/** 子项的程序结论只能使用能定位到这个子项原文的证据。 */
-export function scopedChecklistEvidence(text: string, item: ReviewItem, values: Value[] | undefined, redLines: string[] | undefined, evidence: RedLineEvidence | undefined) {
+/** 子项数字须有原文证据；旧版整条判定只在原文中有唯一同单位数值时补足依据。 */
+export function scopedChecklistEvidence(text: string, item: ReviewItem, values: Value[] | undefined, redLines: string[] | undefined, evidence: RedLineEvidence | undefined, legacyWhole = false, sourceClause = text) {
   const reasons: string[] = [];
   const numericRules = numericRulesOf(item);
   const fields = new Map<string, Value>();
@@ -131,9 +144,10 @@ export function scopedChecklistEvidence(text: string, item: ReviewItem, values: 
     }
     const comparisonUnit = field.unit || unitOf(field.field);
     const unit = entry.unit?.trim() || comparisonUnit;
-    if (typeof entry.value !== 'number' || !entry.evidence || !isExactSourceFragment(entry.evidence, text)
-      || !containsValue(entry.evidence, entry.value, unit, text) || convert(entry.value, unit, comparisonUnit) === null) {
-      reasons.push(`「${field.field}」的数值或单位缺少可核对的子项原文依据，未比较`);
+    const quote = entry.evidence ?? (legacyWhole ? text : undefined);
+    if (typeof entry.value !== 'number' || !quote || !isExactSourceFragment(quote, text)
+      || !containsValue(quote, entry.value, unit, sourceClause, !entry.evidence, text) || convert(entry.value, unit, comparisonUnit) === null) {
+      reasons.push(`「${field.field}」的数值或单位缺少可核对的原文依据，未比较`);
       continue;
     }
     const previous = fields.get(field.field);
@@ -147,7 +161,7 @@ export function scopedChecklistEvidence(text: string, item: ReviewItem, values: 
   const complete = !numericRules.length || (values !== undefined && !reasons.length);
   if (!complete && !reasons.length) reasons.push('子项数值未返回或格式无效，无法确认是否缺少数值，请人工核对');
 
-  const matched = (redLines || []).filter((id) => {
+  const matched = legacyWhole ? redLines ?? [] : (redLines || []).filter((id) => {
     const line = item.redLines.find((candidate) => candidate.id === id && candidate.compiled?.mode !== 'check');
     if (!line) return false;
     const supported = evidence?.some((entry) => entry.id === id && typeof entry.evidence === 'string'

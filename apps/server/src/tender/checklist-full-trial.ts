@@ -9,7 +9,7 @@ import { callJudgeModel, clauseKey, isExactSourceFragment, makeJudge, type Model
 import { parsePackage } from './pipeline.ts';
 import { checklistLegacyTrialItemIds, getChecklistDraft, getRules } from './rules.ts';
 import { getRun, loadRunSources } from './service.ts';
-import { getTrialReport, saveTrialReport } from './checklist-trial-reports.ts';
+import { CHECKLIST_TRIAL_LOGIC_VERSION, getTrialReport, saveTrialReport } from './checklist-trial-reports.ts';
 
 const jobs = 'tender_full_trials';
 type StoredJob = FullTrialJob & { bidIds: string[]; startedAt: number };
@@ -58,10 +58,12 @@ function compareBid(sample: Sample, current: TenderParseResult, items: ReviewIte
   history: ReturnType<typeof trialHistory>, answers: TrialAnswersByItem | undefined) {
   const gold = indexItems(sample.run.items);
   const recent = indexItems(current.items);
-  const historicalPaths = new Map(sample.run.files.map(({ id, path }) => [id, path]));
-  const currentPaths = new Map(current.files.map(({ id, path }) => [id, path]));
-  const sourceKey = (piece: DecompItem | ExcludedClause, path: string | undefined) =>
-    clauseKey(piece.location ? JSON.stringify([path, piece.location, piece.text]) : piece.text);
+  const historicalPaths = new Map(sample.run.files.map(({ id, path, name }) => [id, path || name]));
+  const currentPaths = new Map(current.files.map(({ id, path, name }) => [id, path || name]));
+  const isSourceKey = (key: string, piece: DecompItem | ExcludedClause, path: string | undefined) => {
+    const legacy = clauseKey(piece.location ? JSON.stringify([path, piece.location, piece.text]) : piece.text);
+    return key === legacy || (path !== undefined && key === clauseKey(legacy, path));
+  };
   const oldFiles = new Map(sample.run.files.map((file) => [file.path || file.name, file.id]));
   const fileIds = new Map(current.files.map((file) => [file.id, oldFiles.get(file.path || file.name)]));
   const result = new Map<string, TrialBid>();
@@ -126,9 +128,9 @@ function compareBid(sample: Sample, current: TenderParseResult, items: ReviewIte
       }
       if (key !== parentKey(key)) continue;
       const historical = priorClause(key)!;
-      if (sourceKey(historical, historicalPaths.get(historical.fileId)) === key && isExactSourceFragment(next.text, text)) {
+      if (isSourceKey(key, historical, historicalPaths.get(historical.fileId)) && isExactSourceFragment(next.text, text)) {
         addRow(key, [key], [key], 'split');
-      } else if (sourceKey(next, currentPaths.get(next.fileId)) === key && isExactSourceFragment(text, next.text)) {
+      } else if (isSourceKey(key, next, currentPaths.get(next.fileId)) && isExactSourceFragment(text, next.text)) {
         addRow(key, [key], [key], 'merge');
       }
     }
@@ -253,7 +255,7 @@ export function startFullTrial(
   const items = draft.items.filter((item) => {
     if (scope === 'all') return item.enabled;
     const hash = checklistItemHash(item);
-    const trial = getTrialReport(item.id, hash);
+    const trial = getTrialReport(item.id, hash, legacyIds.has(item.id));
     if (legacyIds.has(item.id)) return trial?.itemHash !== hash || !trial.passed;
     return hash !== publishedHashes.get(item.id) && hash !== trial?.itemHash;
   });
@@ -340,7 +342,7 @@ function finish(job: StoredJob, user: User, draftRev: number, draft: ReturnType<
       hasDiffs ? '多了 ' + extra + ' 条，少了 ' + missing + ' 条，判错 ' + wrong + ' 条' : '',
       pending ? '有 ' + pending + ' 条红线数值证据待复核' : '',
     ].filter(Boolean);
-    reports.push({ itemId: item.id, itemHash: checklistItemHash(item), at, durationMs, mode: 'compare', bids, suggestions: [],
+    reports.push({ itemId: item.id, itemHash: checklistItemHash(item), logicVersion: CHECKLIST_TRIAL_LOGIC_VERSION, at, durationMs, mode: 'compare', bids, suggestions: [],
       passed: !hasDiffs && pending === 0, noSample, blockers });
   }
   summary.byModule = [...moduleTotals.values()];

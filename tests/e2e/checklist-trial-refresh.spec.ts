@@ -9,7 +9,12 @@ test('全量试跑刷新保留未暂存的单项试跑通过和普通发布入�
   const running: FullTrialJob = { id: 'full-refresh', status: 'running', progress: { bidsDone: 0, bidsTotal: 1, message: '正在试跑' } };
   const done: FullTrialJob = {
     ...running, status: 'done', progress: { bidsDone: 1, bidsTotal: 1, message: '完成' },
-    summary: { draftRev: 0, at, by: '测试', bids: [{ id: bid.bidId, name: bid.name }], totals: { items: 1, passed: 1, failed: 0, noSample: 0 }, byModule: [], issues: [] },
+    summary: {
+      draftRev: 0, at, by: '测试', bids: [{ id: bid.bidId, name: bid.name }],
+      totals: { items: 1, passed: 0, failed: 1, noSample: 0 },
+      byModule: [{ moduleId: 'technical', name: '技术规范', passed: 0, failed: 1, noSample: 0 }],
+      issues: [{ itemId: 'numeric-evidence', name: '设备容量', moduleId: 'technical', extra: 0, missing: 0, wrong: 0, pending: 2 }],
+    },
   };
   let fullFinished = false;
   let report: TrialReport | null = null;
@@ -46,6 +51,14 @@ test('全量试跑刷新保留未暂存的单项试跑通过和普通发布入�
   fullFinished = true;
   await (await refreshed).finished();
   await expect(page.getByTitle('查看上次全量试跑结果')).toBeVisible();
+  const panel = page.getByRole('region', { name: '全量试跑结果' });
+  await expect(panel.getByText('有差异 0', { exact: true })).toBeVisible();
+  await expect(panel.getByText('待复核 1', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/^待复核的审查项/)).toBeVisible();
+  await expect(panel.getByRole('button', { name: '设备容量 红线数值证据待复核 2 条', exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: '按模块查看' }).click();
+  await expect(panel.getByRole('columnheader', { name: '待复核' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: '技术规范 — — 1 —', exact: true })).toBeVisible();
   await expect(card.getByText(/已试跑 ·/)).toBeVisible();
   await page.getByRole('button', { name: '发布新版本', exact: true }).click();
   const dialog = page.locator('.cl-modal');

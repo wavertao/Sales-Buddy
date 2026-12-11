@@ -7,24 +7,30 @@ import { get, list, put } from '../db.ts';
  */
 const trials = 'tender_item_trials';
 const SEP = '::';
+export const CHECKLIST_TRIAL_LOGIC_VERSION = 1;
 
 export const trialReportKey = (itemId: string, itemHash: string) => `${itemId}${SEP}${itemHash}`;
 
 const valid = (report: TrialReport | undefined): report is TrialReport =>
   Boolean(report && typeof report.itemId === 'string' && typeof report.itemHash === 'string');
 
-/** 先看旧版单槽（可能刚被测试或旧接口写入），再找当前指纹。 */
-export function getTrialReport(itemId: string, itemHash: string): TrialReport | undefined {
-  const legacy = get<TrialReport>(trials, itemId);
-  if (valid(legacy) && legacy.itemId === itemId && legacy.itemHash === itemHash) return legacy;
-  const exact = get<TrialReport>(trials, trialReportKey(itemId, itemHash));
-  return valid(exact) && exact.itemId === itemId && exact.itemHash === itemHash ? exact : undefined;
+// Only items marked by the legacy attribution migration require a fresh logic version.
+function eligible(report: TrialReport | undefined, itemId: string, requireCurrentLogic: boolean): report is TrialReport {
+  return valid(report) && report.itemId === itemId
+    && (!requireCurrentLogic || report.logicVersion === CHECKLIST_TRIAL_LOGIC_VERSION);
 }
 
-function allTrialReports(): TrialReport[] {
+export function getTrialReport(itemId: string, itemHash: string, requireCurrentLogic = false): TrialReport | undefined {
+  const legacy = get<TrialReport>(trials, itemId);
+  if (eligible(legacy, itemId, requireCurrentLogic) && legacy.itemHash === itemHash) return legacy;
+  const exact = get<TrialReport>(trials, trialReportKey(itemId, itemHash));
+  return eligible(exact, itemId, requireCurrentLogic) && exact.itemHash === itemHash ? exact : undefined;
+}
+
+function allTrialReports(itemId: string, requireCurrentLogic: boolean): TrialReport[] {
   const latest = new Map<string, TrialReport>();
   for (const report of list<TrialReport>(trials)) {
-    if (!valid(report)) continue;
+    if (!eligible(report, itemId, requireCurrentLogic)) continue;
     const key = trialReportKey(report.itemId, report.itemHash);
     const prior = latest.get(key);
     if (!prior || report.at >= prior.at) latest.set(key, report);
@@ -32,10 +38,10 @@ function allTrialReports(): TrialReport[] {
   return [...latest.values()];
 }
 
-export function latestTrialReport(itemId: string): TrialReport | undefined {
+export function latestTrialReport(itemId: string, requireCurrentLogic = false): TrialReport | undefined {
   const preferred = get<TrialReport>(trials, itemId);
-  if (valid(preferred) && preferred.itemId === itemId) return preferred;
-  return allTrialReports().filter((report) => report.itemId === itemId)
+  if (eligible(preferred, itemId, requireCurrentLogic)) return preferred;
+  return allTrialReports(itemId, requireCurrentLogic)
     .sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''))[0];
 }
 

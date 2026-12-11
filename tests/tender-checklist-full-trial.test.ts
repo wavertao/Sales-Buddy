@@ -13,6 +13,7 @@ const { put, get, saveRecord, list } = await import('../apps/server/src/db.ts');
 const { parseUpload, loadRunSources } = await import('../apps/server/src/tender/service.ts');
 const { getRules } = await import('../apps/server/src/tender/rules.ts');
 const { startItemTrial } = await import('../apps/server/src/tender/checklist-trial.ts');
+const { CHECKLIST_TRIAL_LOGIC_VERSION, trialReportKey } = await import('../apps/server/src/tender/checklist-trial-reports.ts');
 const { checklistItemHash } = await import('../apps/server/src/tender/checklist-redlines.ts');
 
 const admin = { id: 'full-admin', name: '全量管理员', role: 'admin' as const, teamId: 'full-team' };
@@ -406,7 +407,9 @@ test('只跑需要的会补跑移除归属后仍未通过的未编辑项', async
   put('tender_rules', 'active', { ...draft, items: [legacy, related] });
   saveDraft(15, [main, related]);
   for (const item of [main, related]) {
-    put('tender_item_trials', item.id, { itemId: item.id, itemHash: checklistItemHash(item), passed: false });
+    const oldReport = { itemId: item.id, itemHash: checklistItemHash(item), passed: true };
+    put('tender_item_trials', item.id, oldReport);
+    put('tender_item_trials', trialReportKey(item.id, oldReport.itemHash), oldReport);
   }
   const { jobId, items: scheduled } = startFullTrial(admin, { draftRev: 15, bidIds: [bidIds[0]], scope: 'needed' },
     { modelCall: async (_system, prompt) => modelAnswer(prompt) });
@@ -414,8 +417,48 @@ test('只跑需要的会补跑移除归属后仍未通过的未编辑项', async
   const job = await settled(jobId);
   assert.equal(job.status, 'done', job.error);
   assert.equal(report(main.id)?.passed, true);
-  assert.equal(report(related.id)?.passed, false);
+  assert.equal(report(main.id)?.logicVersion, CHECKLIST_TRIAL_LOGIC_VERSION);
+  assert.equal(report(related.id)?.logicVersion, undefined);
+  assert.equal(report(related.id)?.passed, true);
   const repeat = startFullTrial(admin, { draftRev: 15, bidIds: [bidIds[0]], scope: 'needed' });
   assert.equal(repeat.items, 0);
   assert.equal((await settled(repeat.jobId)).status, 'done');
+});
+
+
+test('整条判定没有原文证据的分数数值即使风险相同也阻止全量试跑通过', async () => {
+  const bidId = 'full-whole-unverified-number';
+  const name = '历史标书包含分数质保期';
+  const text = '投标人必须提供设备全生命周期质保协议。投标人承诺的设备质保期为 1/2 年，并须在正式投标响应文件中提交书面质保承诺及设备质保技术协议。';
+  const target: ReviewItem = { ...main, redLines: [{
+    id: 'full-whole-veto', text: '质保期（年） < 5 年', level: 'veto',
+    compiled: { mode: 'check', field: '质保期', unit: '年', op: '<', value: 5 },
+  }] };
+  saveRecord({ id: bidId, type: 'bid', name, customerId: 'full-customer' });
+  const files = [{ name: 'RFP.txt', path: 'package/RFP.txt', bytes: Buffer.from(text) }];
+  const run = await parseUpload(admin.name, name, files);
+  const { makeJudge } = await import('../apps/server/src/tender/judge.ts');
+  const { parsePackage } = await import('../apps/server/src/tender/pipeline.ts');
+  const answer = (values?: { field: string; value: number; unit: string }[]) => async (_system: string, prompt: string) =>
+    JSON.stringify(JSON.parse(prompt).map(({ key, text }: { key: string; text: string }) => ({
+      key, quote: text.slice(0, 10), isRequirement: true, party: 'bidder', category: moduleId, strength: 'required', reviewItem: main.id, values, confidence: 1,
+    })));
+  const historical = await parsePackage(draft, name, files, 'upload', { judge: makeJudge(answer(), 'model', 'historical-test') });
+  const parent = historical.items.find((row) => row.text.includes('1/2'));
+  assert.ok(parent?.clauseKey, JSON.stringify({items: historical.items.map((row) => row.text), judge: historical.judge}));
+  put('tender_runs', run.id, { ...run, items: [{ ...parent, fileId: run.files[0].id }] });
+  saveRecord({ id: bidId + '-doc', type: 'bid_doc', bidId, customerId: 'full-customer', tenderRunId: run.id,
+    name, bsd: { status: 'approved', reviewedAt: '2026-11-30' } });
+  saveDraft(21, [target]);
+  const { jobId } = startFullTrial(admin, { draftRev: 21, bidIds: [bidId], scope: 'all' }, {
+    modelCall: answer([{ field: '质保期', value: 2, unit: '年' }]),
+  });
+  const job = await settled(jobId);
+  assert.equal(job.status, 'done', job.error);
+  const result = report(trialReportKey(main.id, checklistItemHash(target)));
+  assert.equal(result?.passed, false);
+  assert.equal(result.bids[0]?.pending, 1);
+  assert.equal(result.bids[0]?.rows[0]?.gold, 'normal');
+  assert.equal(result.bids[0]?.rows[0]?.now, 'normal');
+  assert.match(result.blockers.join(''), /数值证据待复核/);
 });

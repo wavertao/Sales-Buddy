@@ -166,6 +166,8 @@ export interface TrialBid {
 export interface TrialSuggestion { id: string; text: string; ops: ChecklistOp[] }
 export interface TrialReport {
   itemId: string; itemHash: string; at: string; durationMs: number;
+  /** 缺省为移除旧归属逻辑前的报告。 */
+  logicVersion?: number;
   mode: 'compare' | 'label'; bids: TrialBid[]; suggestions: TrialSuggestion[];
   passed: boolean; blockers: string[];
   noSample?: boolean;

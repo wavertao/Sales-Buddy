@@ -3,11 +3,13 @@ import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { ExcludedClause, ReviewItem } from '../packages/contracts/tender.ts';
+import type { DecompItem, ExcludedClause, ReviewItem } from '../packages/contracts/tender.ts';
 
 process.env.DATABASE_PATH = join(mkdtempSync(join(tmpdir(), 'tender-checklist-trial-')), 'test.sqlite');
 
-const { classifyTrialRow, compareItemTrial, getItemTrial, listTrialBids, saveItemAnswer, startItemTrial } = await import('../apps/server/src/tender/checklist-trial.ts');
+const { attributedTrialOutcome, classifyTrialRow, compareItemTrial, getItemTrial, listTrialBids, saveItemAnswer, startItemTrial } = await import('../apps/server/src/tender/checklist-trial.ts');
+const { CHECKLIST_TRIAL_LOGIC_VERSION, trialReportKey } = await import('../apps/server/src/tender/checklist-trial-reports.ts');
+const { checklistItemHash } = await import('../apps/server/src/tender/checklist-redlines.ts');
 const { getRules } = await import('../apps/server/src/tender/rules.ts');
 delete process.env.MODEL_NAME;
 
@@ -98,29 +100,56 @@ test('试跑选已审核版本，晚于审核的新版改判不改历史答案�
   saveRecord({ ...doc, id: 'trial-doc-pending', version: 'v2', tenderRunId: 'r2', bsd: { status: 'pending' } });
   saveRecord({ ...historicalBid, id: 'other-bid' });
   const history = clause('old', '长期服务承诺');
+  const primaryCheck = { label: '质保商务：质保年限 2年', hit: true, level: 'veto' as const, detail: '质保年限 2年 < 5年 → 否决' };
+  const historicalItem = { ...history, reviewItem: 'ri-other', alsoInvolved: [item.id],
+    strength: 'prohibited', ruleStrength: 'required', risks: [], checks: [primaryCheck] } as unknown as DecompItem;
+  assert.equal(attributedTrialOutcome(historicalItem, 'ri-other'), 'veto');
+  assert.equal(attributedTrialOutcome(historicalItem, item.id), 'normal');
+  assert.equal(attributedTrialOutcome({ ...historicalItem, ruleStrength: 'prohibited' }, item.id), 'veto');
+  const primaryGap = { label: '质保商务：缺少质保年限', level: 'high' as const, hit: true, detail: '整个「质保商务」都没有写明质保年限 → 高风险' };
+  const qualification = { label: '资质缺口：ISO 9001', level: 'high' as const, hit: true, detail: '标书要求 ISO 9001，我方没有' };
+  const primaryRisk = { label: '质保商务：未写明质保年限', severity: 'high' as const, advice: '' };
+  const sharedRisk = { label: qualification.label, severity: 'high' as const, advice: '' };
+  assert.equal(attributedTrialOutcome({ ...historicalItem, checks: [primaryCheck, primaryGap], risks: [primaryRisk] }, item.id), 'normal');
+  assert.equal(attributedTrialOutcome({ ...historicalItem, checks: [primaryCheck, qualification], risks: [sharedRisk] }, item.id), 'high');
+  assert.equal(attributedTrialOutcome({ ...historicalItem, baseRisks: [], baseStrength: 'required' }, item.id), 'normal');
+  assert.equal(attributedTrialOutcome({ ...historicalItem, checks: undefined, reviewReasons: ['程序校验：' + primaryCheck.detail] }, item.id), 'normal');
   for (const runId of [bid.runId, 'r2']) {
     const folder = join(dirname(process.env.DATABASE_PATH!), 'tender-uploads', runId);
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, '标书.txt'), runId);
     put('tender_runs', runId, {
       id: runId, source: 'upload', files: [{ id: history.fileId, name: '标书.txt', ext: 'txt' }],
-      items: runId === bid.runId ? [{ ...history, reviewItem: 'ri-other', alsoInvolved: [item.id], strength: 'prohibited', risks: [] }] : [],
+      items: runId === bid.runId ? [historicalItem] : [],
     });
   }
   put('tender_feedback', `${bid.bidId}:old`, {
     bidId: bid.bidId, clauseKey: 'old', isRequirement: false, at: '2026-11-05', runId: bid.runId,
   });
   assert.deepEqual(listTrialBids(admin), [{ ...bid, estimatedCandidates: 1 }]);
+  const trialItem = { ...item, enabled: false };
+  const rules = getRules();
+  put('tender_rules', 'active', { ...rules, items: [...rules.items, trialItem], legacyTrialItemIds: [item.id] });
+  const itemHash = checklistItemHash(trialItem);
+  const oldReport = { itemId: item.id, itemHash, passed: true, bids: [] };
+  put('tender_item_trials', item.id, oldReport);
+  put('tender_item_trials', trialReportKey(item.id, itemHash), oldReport);
+  assert.equal(getItemTrial(admin, item.id, itemHash), null);
+  assert.equal(getItemTrial(admin, item.id), null);
   const run = async () => {
-    const initial = startItemTrial(admin, item.id, [bid.bidId], { ...item, enabled: false });
+    const initial = startItemTrial(admin, item.id, [bid.bidId], trialItem);
     for (let i = 0; i < 20 && getJob(initial.id).status === 'running'; i++) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     assert.equal(getJob(initial.id).status, 'done');
     return getItemTrial(admin, item.id)!;
   };
-  const row = (await run()).bids[0].rows[0];
-  assert.equal(row.gold, 'veto');
+  const current = await run();
+  assert.equal(current.logicVersion, CHECKLIST_TRIAL_LOGIC_VERSION);
+  assert.deepEqual(getItemTrial(admin, item.id, itemHash), current);
+  const row = current.bids[0].rows[0];
+  assert.equal(current.passed, true);
+  assert.equal(row.gold, 'normal');
   assert.equal(row.fileId, `${bid.runId}:${history.fileId}`);
   assert.equal(new TextDecoder().decode((await tenderFile(admin, bid.bidId, row.fileId)).bytes), bid.runId);
   assert.equal(new TextDecoder().decode((await tenderFile(admin, bid.bidId, history.fileId)).bytes), 'r2');
@@ -129,7 +158,7 @@ test('试跑选已审核版本，晚于审核的新版改判不改历史答案�
   put('tender_feedback', `${bid.bidId}:old`, {
     bidId: bid.bidId, clauseKey: 'old', isRequirement: false, at: bid.approvedAt, runId: bid.runId,
   });
-  assert.equal((await run()).bids[0].rows[0].gold, 'veto');
+  assert.equal((await run()).bids[0].rows[0].gold, 'normal');
   saveItemAnswer(admin, item.id, { bidId: bid.bidId, clauseKey: 'old', correct: true, level: 'low' });
   const marked = await run();
   assert.equal(marked.bids[0].rows[0].gold, 'low');

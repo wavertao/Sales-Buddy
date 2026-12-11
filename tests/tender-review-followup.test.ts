@@ -70,29 +70,97 @@ test('模型子项逐项校验：坏子项不连累有效子项，并触发遗�
   assert.ok(assessment.rows[0].needsReview);
 });
 
-test('数值证据必须在完整原文里是完整数字，分数和截断数字都要人工复核', () => {
+test('数值证据在整条原文中排除截断数字、分数和带单位范围的两个端点', () => {
   const threshold = {
     id: 'warranty', text: '质保期不得短于五年', level: 'high' as const,
     compiled: { mode: 'check' as const, field: '质保期', op: '<' as const, value: 5, unit: '年' },
   };
   const target = item({ redLines: [threshold] });
-  const check = (text: string, evidence: string, value = 2) =>
-    scopedChecklistEvidence(text, target, [{ field: '质保期', value, unit: '年', evidence }], [], []);
-  for (const [text, evidence, value] of [
+  const check = (text: string, evidence: string, value: number, unit = '年', parent = text) =>
+    scopedChecklistEvidence(text, target, [{ field: '质保期', value, unit, evidence }], [], [], false, parent);
+  for (const [text, evidence, value, unit, parent] of [
     ['质保期为 12 年', '2 年', 2],
     ['质保期为 1/2 年', '1/2 年', 2],
     ['质保期为 1/2 年', '2 年', 2],
     ['质保期为 .2 年', '2 年', 2],
     ['质保期为 -2 年', '2 年', 2],
+    ['质保期为 ½ 年', '½ 年', 2],
+    ['质保期为 1⁄2 年', '1⁄2 年', 2],
+    ['质保期为 2 年至 3 年', '2 年', 2],
+    ['质保期为 2 年至 3 年', '3 年', 3],
+    ['Warranty is 2 years to 3 years', '2 years', 2, 'years'],
+    ['Warranty is 2 years to 3 years', '3 years', 3, 'years'],
+    ['Warranty is between 2 years and 3 years', '3 years', 3, 'years'],
+    ['质保期为 2 年', '2 年', 2, '年', '质保期为 2 年至 3 年，部件寿命为 2 年'],
+    ['3 年质保', '3 年', 3, '年', '2 年至 3 年质保'],
+    ['2 年质保', '2 年', 2, '年', '原厂 1/2 年质保，部件另有 2 年质保'],
   ] as const) {
-    const result = check(text, evidence, value);
+    const result = check(text, evidence, value, unit, parent);
     assert.equal(result.values.length, 0, text + ' / ' + evidence);
     assert.equal(result.complete, false);
     assert.ok(result.reasons.some((reason) => reason.includes('原文依据')));
   }
-  const supported = check('质保期为 3 年', '3 年', 3);
+  const supported = check('质保期为 24 个月', '24 个月', 24, '个月');
   assert.equal(supported.values.length, 1);
   assert.equal(supported.complete, true);
+  assert.ok(programChecks('质保期为 24 个月', target, supported.values, []).checks.some(({ detail, hit }) => hit && detail.includes('2年')));
+  const separate = check('部件寿命为 2 年', '2 年', 2, '年', '质保期为 2 年至 3 年，部件寿命为 2 年');
+  assert.equal(separate.complete, true);
+});
+
+test('整条模型判定缺少引文时只比较可唯一定位的单值，歧义交复核且不判缺项', async () => {
+  const cfg = rules();
+  cfg.options.minCharsPerPage = 8;
+  cfg.options.clauseMinLength = 8;
+  const target = item({ redLines: [{
+    id: 'warranty', text: '质保期不得短于五年', level: 'veto',
+    compiled: { mode: 'check', field: '质保期', op: '<', value: 5, unit: '年' },
+  }, {
+    id: 'missing', text: '未写明质保期', level: 'veto',
+    compiled: { mode: 'check', field: '质保期', op: 'missing' },
+  }] });
+  cfg.items = [target];
+  const invalid = '投标人须明确承诺设备质保期为 1/2 年';
+  const valid = '投标人须提供另一套设备的质保期 2 年';
+  const judge = makeJudge(async (_system, user) => JSON.stringify(JSON.parse(user).map(({ key, text }: { key: string; text: string }) => ({
+    key, isRequirement: true, party: 'bidder', category: target.moduleId, strength: 'required', quote: text, confidence: .9,
+    reviewItem: target.id, values: [{ field: '质保期', unit: '年', value: 2 }],
+  }))), 'model', 'followup-whole-numeric');
+  const { items } = await parsePackage(cfg, '整条数值校验', [txt('招标文件.txt', ['第四章 技术要求', invalid + '。', valid + '。'].join('\n'))], 'upload', { judge });
+  const pending = items.find(({ text }) => text.includes(invalid));
+  assert.ok(pending?.incompleteNumericEvidence && pending.needsReview);
+  assert.notEqual(pending.strength, 'prohibited');
+  assert.equal(pending.checks, undefined);
+  const checked = items.find(({ text }) => text.includes(valid));
+  assert.equal(checked?.strength, 'prohibited');
+  assert.equal(checked.incompleteNumericEvidence, undefined);
+  assert.ok(checked.checks?.some(({ hit, detail }) => hit && detail.includes('2年')));
+});
+
+test('跨文件保留拆出与整条的同文义务，并区分不同文件的同文父条款', async () => {
+  const cfg = rules();
+  cfg.options.minCharsPerPage = 8;
+  cfg.options.clauseMinLength = 8;
+  const target = item();
+  cfg.items = [target];
+  const obligation = '投标人应提交设备质保协议并写明具体期限';
+  const judge = makeJudge(async (_system, user) => JSON.stringify(JSON.parse(user)
+    .filter(({ text }: { text: string }) => text.includes(obligation))
+    .map(({ key, text, file }: { key: string; text: string; file: string }) => ({
+      key, isRequirement: true, party: 'bidder', category: target.moduleId, strength: 'required', quote: text, confidence: .9,
+      reviewItem: target.id, requirements: [{ text: obligation, reviewItem: target.id }],
+      summary: file, reason: '',
+    }))), 'model', 'followup-cross-file');
+  const files = [
+    txt('技术要求A.txt', '第四章 技术要求\n' + obligation + '，一并列明售后联系人'),
+    txt('技术要求B.txt', '第五章 技术要求\n' + obligation),
+    txt('技术要求C.txt', '第六章 技术要求\n' + obligation),
+  ];
+  const { items } = await parsePackage(cfg, '文件各自归因', files, 'upload', { judge });
+  const retained = items.filter(({ text, reviewItem }) => text === obligation && reviewItem === target.id);
+  assert.deepEqual(retained.map(({ fileName }) => fileName).sort(), files.map(({ name }) => name));
+  assert.equal(new Set(retained.map(({ clauseKey }) => clauseKey)).size, 3);
+  assert.equal(retained.find(({ fileName }) => fileName === files[2].name)?.summary, files[2].name);
 });
 
 test('整体质保期和部件质保期按精确字段绑定，模糊歧义交复核', () => {
