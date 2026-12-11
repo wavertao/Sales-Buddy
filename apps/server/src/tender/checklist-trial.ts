@@ -13,8 +13,8 @@ import { CLAUSE_TEXT_CAP, createTenderClauseAssessor } from './pipeline.ts';
 import { excludedOf, feedbackForBid } from './review.ts';
 import { getRules } from './rules.ts';
 import { startJob } from './service.ts';
+import { getTrialReport, latestTrialReport, saveTrialReport, trialReportKey } from './checklist-trial-reports.ts';
 
-const trials = 'tender_item_trials';
 const answers = 'tender_item_answers';
 const activeTrials = new Map<string, { started: number; completed: number; pending: number }>();
 type Answer = { bidId: string; clauseKey: string; correct: boolean; level?: RiskLevel | 'normal' };
@@ -64,6 +64,18 @@ export function riskOutcome(strength: DecompItem['strength'], risks: DecompItem[
   return strength === 'prohibited' ? 'veto' : riskOrder.find((level) => risks.some((risk) => risk.severity === level)) || 'normal';
 }
 
+function attributedTrialRisks(clause: DecompItem, itemId: string): DecompItem['risks'] {
+  if (clause.reviewItem === itemId || clause.baseRisks === undefined) return clause.risks;
+  const shared = new Set(clause.checks?.filter((check) => check.hit && check.label.startsWith('资质缺口：'))
+    .map(({ label }) => label.replace(/\s+/g, '')));
+  return [...clause.baseRisks, ...clause.risks.filter(({ label }) => shared.has(label.replace(/\s+/g, '')))];
+}
+
+export function attributedTrialOutcome(clause: DecompItem, itemId: string, humanStrength?: DecompItem['strength']): Outcome {
+  const strength = clause.reviewItem !== itemId && clause.baseRisks !== undefined ? clause.baseStrength : clause.strength;
+  return riskOutcome(humanStrength ?? strength, attributedTrialRisks(clause, itemId));
+}
+
 export function trialHistory(bid: TrialBidRef, run: TenderParseResult) {
   // 改判会直接写回当次解析。晚于审核的全局改判可能来自新版，不能覆盖已审核快照。
   const feedback = new Map(feedbackForBid(bid.bidId).filter((f) => f.at < bid.approvedAt).map((f) => [f.clauseKey, f]));
@@ -77,7 +89,7 @@ export function trialHistory(bid: TrialBidRef, run: TenderParseResult) {
     if (!('reviewItem' in source) || source.applicable === false || (source.reviewItem !== itemId && !source.alsoInvolved?.includes(itemId)) || (human && (!human.isRequirement || human.party === 'owner' || human.party === 'other'))) {
       return { source, gold: 'none', marked: false };
     }
-    return { source, gold: riskOutcome(human ? human.strength : source.strength, source.risks), marked: false };
+    return { source, gold: attributedTrialOutcome(source, itemId, human?.strength), marked: false };
   };
   return { pieces, resolve };
 }
@@ -146,10 +158,12 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
   const blockers: string[] = [];
   const suggestions: TrialReport['suggestions'] = [];
   const bids: TrialReport['bids'] = [];
-  const assess = judge ? createTenderClauseAssessor({
+  const assess = createTenderClauseAssessor({
     ...published,
-    items: [...published.items.filter((previous) => previous.id !== item.id), item],
-  }) : undefined;
+    items: published.items.some((previous) => previous.id === item.id)
+      ? published.items.map((previous) => previous.id === item.id ? item : previous)
+      : [...published.items, item],
+  });
   const standards = published.guards?.standards || [];
   for (const { bid, clauses } of pools) {
     const selected = clauses.map((row) => ({ ...row, hit: Boolean(item.enabled && terms?.test(row.source.text)) }))
@@ -164,19 +178,18 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
       const verdict = result?.verdicts.get(source.clauseKey!);
       const related = 'alsoInvolved' in source && source.alsoInvolved?.includes(item.id);
       const requirements: TrialRequirement[] = [];
-      if (item.enabled && verdict && (!verdict.isRequirement || verdict.party === 'bidder') && assess) {
+      const assessWithModel = verdict && (!verdict.isRequirement || verdict.party === 'bidder');
+      const assessWithRules = !verdict && (hit || related);
+      if (item.enabled && (assessWithModel || assessWithRules)) {
         for (const row of assess(source.text, source.section, verdict, { source: result?.source, key: source.clauseKey }).rows) {
           if (row.reviewItem?.id === item.id) {
             requirements.push(row);
           } else if (gold !== 'none' && row.alsoInvolved.includes(item.id)) {
-            // 历史交叉命中保留该子句本身的判断，主审查项的红线证据只属于主审查项。
+            // 主审查项的红线证据只属于主审查项，交叉命中只使用自身规则。
             const check = programChecks(row.text, item, [], standards);
             requirements.push({ text: row.text, strength: check.strength ?? row.baseStrength, risks: [...row.baseRisks, ...check.risks] });
           }
         }
-      } else if (item.enabled && !verdict && (hit || related)) {
-        const check = programChecks(source.text, item, [], standards);
-        requirements.push({ text: source.text, strength: check.strength, risks: check.risks });
       }
       return { source, gold, hit, verdict, requirements };
     });
@@ -261,8 +274,9 @@ export function startItemTrial(user: User, itemId: string, bidIds: string[], ite
   });
   const published = getRules();
   const previous = published.items.find((candidate) => candidate.id === itemId);
-  const order = activeTrials.get(itemId) ?? { started: 0, completed: 0, pending: 0 };
-  activeTrials.set(itemId, order);
+  const trialKey = trialReportKey(itemId, checklistItemHash(item));
+  const order = activeTrials.get(trialKey) ?? { started: 0, completed: 0, pending: 0 };
+  activeTrials.set(trialKey, order);
   const sequence = ++order.started;
   order.pending++;
   return startJob(user.name, `审查清单试跑 · ${item.name}`, undefined, async (progress) => {
@@ -273,18 +287,18 @@ export function startItemTrial(user: User, itemId: string, bidIds: string[], ite
         configured && published.judge.enabled ? makeJudge() : undefined,
         configured ? defaultModelCall : undefined);
       if (sequence > order.completed) {
-        put(trials, itemId, result);
+        saveTrialReport(result, 'force');
         order.completed = sequence;
       }
       return { result };
     } finally {
-      if (--order.pending === 0) activeTrials.delete(itemId);
+      if (--order.pending === 0) activeTrials.delete(trialKey);
     }
   }, user.id);
 }
 
-export function getItemTrial(user: User, itemId: string): TrialReport | null {
-  const report = get<TrialReport>(trials, itemId);
+export function getItemTrial(user: User, itemId: string, itemHash?: string): TrialReport | null {
+  const report = itemHash ? getTrialReport(itemId, itemHash) : latestTrialReport(itemId);
   if (!report || report.bids.some(({ bidId }) => {
     const bid = record(bidId);
     return !bid || !canAccess(user, bid.customerId);

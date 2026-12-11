@@ -30,6 +30,8 @@ export type Verdict = {
     redLineEvidence?: { id: string; evidence: string }[];
   }[];
   redLines?: string[]; reviewItem?: string; values?: { field: string; value: number | null; unit?: string | null; evidence?: string }[];
+  /** 模型返回了 requirements，但其中部分子项无法逐项通过校验；这些子项要回到遗漏义务兜底 */
+  requirementsRejected?: number;
 };
 export type JudgeOutcome = {
   verdicts: Map<string, Verdict>; source: JudgeSource; model: string | null;
@@ -39,7 +41,7 @@ export type JudgeRunner = (cands: Candidate[], cfg: JudgeConfig, onProgress: (p:
 export type ModelCall = (system: string, user: string) => Promise<string>;
 export type Party = 'bidder' | 'owner' | 'other';
 /** 下面固定指令改动时加一，旧缓存随之失效 */
-const PROMPT_VERSION = 11;
+const PROMPT_VERSION = 12;
 
 /** 连续这么多批调用失败就停（密钥错、服务挂了），不再把整包发一遍 */
 const MAX_CONSECUTIVE_FAILURES = 3;
@@ -62,20 +64,32 @@ const valuesSchema = z.array(z.object({
   field: z.string().min(1).max(60), value: z.number().nullable(), unit: z.string().max(10).nullish(),
   evidence: z.string().max(600).optional(),
 })).max(10);
-const requirementsSchema = z.array(z.object({
+const requirementsSchema = z.object({
   text: z.string().trim().min(1).max(3000), category: z.string().max(60).nullish(), reviewItem: z.string().max(60).nullish(),
   alsoInvolved: relatedItemsSchema,
   strength: strengthSchema.catch(undefined), risks: risksSchema.optional().catch(undefined),
   values: valuesSchema.optional().catch(undefined), redLines: redLinesSchema.optional().catch(undefined),
   redLineEvidence: z.array(z.object({ id: z.string().min(1).max(60), evidence: z.string().min(1).max(600) })).max(50).optional().catch(undefined),
-})).max(16).optional().catch(undefined);
+});
+const MAX_REQUIREMENTS = 16;
+/** 逐项校验模型拆出的子需求：一个坏子项只丢自己，不能连累同组有效子项。 */
+function parseRequirements(value: unknown): { requirements?: NonNullable<Verdict['requirements']>; rejected: number } {
+  if (value === undefined) return { requirements: undefined, rejected: 0 };
+  if (!Array.isArray(value)) return { requirements: undefined, rejected: 1 };
+  const requirements: NonNullable<Verdict['requirements']> = [];
+  let rejected = Math.max(0, value.length - MAX_REQUIREMENTS);
+  for (const item of value.slice(0, MAX_REQUIREMENTS)) {
+    const parsed = requirementsSchema.safeParse(item);
+    if (parsed.success) requirements.push(parsed.data); else rejected++;
+  }
+  return { requirements, rejected };
+}
 
 const matchSchema = z.object({
   key: z.string(),
   category: z.string().min(1).max(60),
   reviewItem: z.string().max(60).nullish(),
   summary: z.string().max(200).default(''),
-  requirements: requirementsSchema,
 });
 
 const verdictSchema = z.object({
@@ -90,7 +104,6 @@ const verdictSchema = z.object({
   reason: z.string().max(300).default(''),
   confidence: z.number().min(0).max(1),
   reviewItem: z.string().max(60).nullish().catch(null),
-  requirements: requirementsSchema,
   redLines: redLinesSchema.default([]),
   values: valuesSchema.default([]).catch([]),
 }).refine((v) => !v.isRequirement || !!v.category, '要求必须有类别');
@@ -165,10 +178,12 @@ export function parseVerdicts(raw: string, batch: Candidate[]): { ok: Map<string
     const match = matchSchema.safeParse(r);
     const candidate = match.success ? byKey.get(match.data.key) : undefined;
     if (match.success && candidate?.matchOnly) {
-      const { category, reviewItem, summary, requirements } = match.data;
+      const { category, reviewItem, summary } = match.data;
+      const parsed = parseRequirements((r as { requirements?: unknown }).requirements);
       ok.set(candidate.key, {
         isRequirement: true, party: 'bidder', category, reviewItem: reviewItem || undefined,
-        risks: [], summary, requirements, quote: '', reason: '', confidence: 1,
+        risks: [], summary, requirements: parsed.requirements, requirementsRejected: parsed.rejected || undefined,
+        quote: '', reason: '', confidence: 1,
       });
       continue;
     }
@@ -177,7 +192,11 @@ export function parseVerdicts(raw: string, batch: Candidate[]): { ok: Map<string
     const c = byKey.get(v.data.key);
     if (!c || !compact(c.text).includes(compact(v.data.quote))) continue;
     const { key: _k, category, strength, reviewItem, ...rest } = v.data;
-    ok.set(c.key, { ...rest, category: category || undefined, strength: strength || undefined, reviewItem: reviewItem || undefined });
+    const parsed = parseRequirements((r as { requirements?: unknown }).requirements);
+    ok.set(c.key, {
+      ...rest, category: category || undefined, strength: strength || undefined, reviewItem: reviewItem || undefined,
+      requirements: parsed.requirements, requirementsRejected: parsed.rejected || undefined,
+    });
   }
   return { ok, bad: batch.filter((c) => !ok.has(c.key)).map((c) => c.key) };
 }

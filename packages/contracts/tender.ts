@@ -160,6 +160,8 @@ export interface TrialBid {
   bidId: string; name: string;
   counts: Record<TrialRow['kind'], number>;
   summary: string; rows: TrialRow[];
+  /** 本份标书里数值证据仍待人工复核的条款数；有值时不能直接算通过 */
+  pending?: number;
 }
 export interface TrialSuggestion { id: string; text: string; ops: ChecklistOp[] }
 export interface TrialReport {
@@ -174,7 +176,7 @@ export interface FullTrialSummary {
   draftRev: number; at: string; by: string; bids: { id: string; name: string }[];
   totals: { items: number; passed: number; failed: number; noSample: number };
   byModule: { moduleId: string; name: string; passed: number; failed: number; noSample: number }[];
-  issues: { itemId: string; name: string; moduleId: string; extra: number; missing: number; wrong: number }[];
+  issues: { itemId: string; name: string; moduleId: string; extra: number; missing: number; wrong: number; pending?: number }[];
   incompleteBids?: string[];
 }
 export interface FullTrialJob {
@@ -286,6 +288,10 @@ export interface DecompItem extends ClauseTableDetails {
   needsReview?: boolean; reviewReasons?: string[];
   /** 规则原本的判断，模型改过时用来对照 */
   ruleCategory?: TenderCategory; ruleStrength?: Strength;
+  /** 程序校验前的结论，交叉引用项只能用自己的这部分证据 */
+  baseStrength?: Strength; baseRisks?: { label: string; severity: Severity; advice: string }[];
+  /** 数值证据缺失或无法确认归属，发布前必须人工复核 */
+  incompleteNumericEvidence?: boolean;
   /** 人工指定的所属工作项，优先于模型归纳 */
   workItemKey?: string;
 }

@@ -4,14 +4,14 @@ import { canAccess } from '../crm.ts';
 import { db, get, list, now, put, record, uid } from '../db.ts';
 import { modelStatus } from '../model.ts';
 import { checklistItemHash } from './checklist-redlines.ts';
-import { classifyTrialRow, clauseExcerpt, indexTrialAnswers, listTrialBids, reference, riskOutcome, trialHistory, type TrialAnswersByItem } from './checklist-trial.ts';
+import { attributedTrialOutcome, classifyTrialRow, clauseExcerpt, indexTrialAnswers, listTrialBids, reference, trialHistory, type TrialAnswersByItem } from './checklist-trial.ts';
 import { callJudgeModel, clauseKey, isExactSourceFragment, makeJudge, type ModelCall } from './judge.ts';
 import { parsePackage } from './pipeline.ts';
 import { checklistLegacyTrialItemIds, getChecklistDraft, getRules } from './rules.ts';
 import { getRun, loadRunSources } from './service.ts';
+import { getTrialReport, saveTrialReport } from './checklist-trial-reports.ts';
 
 const jobs = 'tender_full_trials';
-const trials = 'tender_item_trials';
 type StoredJob = FullTrialJob & { bidIds: string[]; startedAt: number };
 type Sample = { id: string; name: string; run: TenderParseResult };
 type Completed = { sample: Sample; comparisons: Map<string, TrialBid> };
@@ -93,7 +93,7 @@ function compareBid(sample: Sample, current: TenderParseResult, items: ReviewIte
       const goldLevel = highestOutcome(historical.map(({ gold }) => gold));
       // A cross-reference alone does not add a requirement without positive historical evidence.
       const eligible = next.filter((clause) => clause.reviewItem === id || goldLevel !== 'none');
-      const currentLevel = highestOutcome(eligible.map((clause) => riskOutcome(clause.strength, clause.risks)));
+      const currentLevel = highestOutcome(eligible.map((clause) => attributedTrialOutcome(clause, id)));
       const kind = classifyTrialRow(goldLevel, currentLevel);
       counts[kind]++;
       const reason = { same: next.length && !eligible.length ? '本次条款也涉及此审查项' : undefined, extra: '这次判断条款归这个审查项，历史记录没有归入', missing: '这次判断没有将条款归入这个审查项', wrong: '这次判出的风险等级和历史不同' }[kind];
@@ -102,7 +102,8 @@ function compareBid(sample: Sample, current: TenderParseResult, items: ReviewIte
       const fileId = original?.fileId ?? fileIds.get(source.fileId);
       rows.push({ kind, clauseKey: key, ref: reference(source), excerpt: clauseExcerpt(source, !alignment ? next[0]?.summary : undefined),
         fileId: fileId ? sample.run.id + ':' + fileId : '', page: source.page, gold: goldLevel, now: currentLevel,
-        reason: [alignmentReason, reason].filter(Boolean).join('。') || undefined });
+        reason: [alignmentReason, reason, next.some((clause) => clause.reviewItem === id && clause.incompleteNumericEvidence)
+          ? '缺少可核验的红线数值证据，请人工复核' : undefined].filter(Boolean).join('。') || undefined });
     };
 
     const sourcedTogether = (previousKey: string, currentKey: string) => {
@@ -173,8 +174,12 @@ function compareBid(sample: Sample, current: TenderParseResult, items: ReviewIte
       if (!matchedHistorical.has(key)) addRow(key, [key], []);
     }
     const diffs = counts.extra + counts.missing + counts.wrong;
+    // 本审查项自己的条款里有数值证据待复核时，不能因为前后强度都是普通就判通过。
+    const pending = [...actual.values()].filter((clause) => clause.reviewItem === id && clause.incompleteNumericEvidence).length;
     result.set(id, { bidId: sample.id, name: sample.name, counts,
-      summary: !rows.length ? '这份标书没有相关条款' : diffs ? '有 ' + diffs + ' 处和历史不一样' : '和历史完全一致',
+      summary: !rows.length ? '这份标书没有相关条款' : diffs ? '有 ' + diffs + ' 处和历史不一样'
+        : pending ? '有 ' + pending + ' 条红线数值证据待复核' : '和历史完全一致',
+      ...(pending ? { pending } : {}),
       rows: [...rows.filter((row) => row.kind !== 'same'), ...rows.filter((row) => row.kind === 'same')] });
   }
   return result;
@@ -248,11 +253,10 @@ export function startFullTrial(
   const items = draft.items.filter((item) => {
     if (scope === 'all') return item.enabled;
     const hash = checklistItemHash(item);
-    const trial = get<TrialReport>(trials, item.id);
+    const trial = getTrialReport(item.id, hash);
     if (legacyIds.has(item.id)) return trial?.itemHash !== hash || !trial.passed;
     return hash !== publishedHashes.get(item.id) && hash !== trial?.itemHash;
   });
-  const previousReports = new Map(items.map(({ id }) => [id, get<TrialReport>(trials, id)]));
   const answers = items.length ? indexTrialAnswers(selectedIds) : undefined;
   const histories = items.length ? selected.map((sample) => trialHistory(sample.bid, sample.run)) : [];
   const judgeEnabled = draft.judge.enabled && Boolean(deps.modelCall || modelStatus().configured);
@@ -295,7 +299,7 @@ export function startFullTrial(
         failures.push(sample.name + '：' + (error instanceof Error ? error.message : String(error)));
       }
     }
-    if (!signal.aborted) finish(job, user, draftRev, draft, items, completed, failures, incompleteBids, previousReports);
+    if (!signal.aborted) finish(job, user, draftRev, draft, items, completed, failures, incompleteBids);
   };
 
   void Promise.resolve().then(run).catch((error: unknown) => {
@@ -306,7 +310,7 @@ export function startFullTrial(
 }
 
 function finish(job: StoredJob, user: User, draftRev: number, draft: ReturnType<typeof getRules>, items: ReviewItem[],
-  completed: Completed[], failures: string[], incompleteBids: string[], previousReports: Map<string, TrialReport | undefined>) {
+  completed: Completed[], failures: string[], incompleteBids: string[]) {
   const at = now();
   const durationMs = Date.now() - job.startedAt;
   const summary: FullTrialSummary = { draftRev, at, by: user.name, bids: completed.map(({ sample }) => ({ id: sample.id, name: sample.name })),
@@ -320,37 +324,34 @@ function finish(job: StoredJob, user: User, draftRev: number, draft: ReturnType<
     const extra = bids.reduce((total, bid) => total + bid.counts.extra, 0);
     const missing = bids.reduce((total, bid) => total + bid.counts.missing, 0);
     const wrong = bids.reduce((total, bid) => total + bid.counts.wrong, 0);
+    const pending = bids.reduce((total, bid) => total + (bid.pending ?? 0), 0);
     const noSample = bids.every((bid) => !bid.rows.length);
     const hasDiffs = extra + missing + wrong > 0;
-    const bucket = noSample ? 'noSample' : hasDiffs ? 'failed' : 'passed';
+    const bucket = noSample ? 'noSample' : hasDiffs || pending > 0 ? 'failed' : 'passed';
     const module = moduleTotals.get(item.moduleId) ?? { moduleId: item.moduleId, name: modules.get(item.moduleId) || item.moduleId, passed: 0, failed: 0, noSample: 0 };
     moduleTotals.set(item.moduleId, module);
     module[bucket]++;
     summary.totals[bucket]++;
     summary.totals.items++;
-    if (hasDiffs) summary.issues.push({ itemId: item.id, name: item.name, moduleId: item.moduleId, extra, missing, wrong });
+    if (hasDiffs || pending) {
+      summary.issues.push({ itemId: item.id, name: item.name, moduleId: item.moduleId, extra, missing, wrong, ...(pending ? { pending } : {}) });
+    }
+    const blockers = [
+      hasDiffs ? '多了 ' + extra + ' 条，少了 ' + missing + ' 条，判错 ' + wrong + ' 条' : '',
+      pending ? '有 ' + pending + ' 条红线数值证据待复核' : '',
+    ].filter(Boolean);
     reports.push({ itemId: item.id, itemHash: checklistItemHash(item), at, durationMs, mode: 'compare', bids, suggestions: [],
-      passed: !hasDiffs, noSample, blockers: hasDiffs ? ['多了 ' + extra + ' 条，少了 ' + missing + ' 条，判错 ' + wrong + ' 条'] : [] });
+      passed: !hasDiffs && pending === 0, noSample, blockers });
   }
   summary.byModule = [...moduleTotals.values()];
-  summary.issues.sort((a, b) => (b.extra + b.missing + b.wrong) - (a.extra + a.missing + a.wrong));
+  summary.issues.sort((a, b) => (b.extra + b.missing + b.wrong + (b.pending ?? 0)) - (a.extra + a.missing + a.wrong + (a.pending ?? 0)));
   const failed = failures.length > 0;
   const finished: StoredJob = { ...job, durationMs, status: failed ? 'failed' : 'done', summary,
     error: failures.length ? failures.join('；') : undefined,
     progress: { ...job.progress, message: failed ? '部分标书未完成' : '全量试跑完成' } };
-  const current = getChecklistDraft().draft ?? getRules();
-  const currentHashes = new Map(current.items.map((item) => [item.id, checklistItemHash(item)]));
   db.exec('BEGIN');
   try {
-    if (!failed) for (const report of reports) {
-      const existing = get<TrialReport>(trials, report.itemId);
-      if (existing && existing.itemHash !== report.itemHash) {
-        const previous = previousReports.get(report.itemId);
-        const savedDuringJob = !previous || existing.itemHash !== previous.itemHash || existing.at !== previous.at;
-        if (savedDuringJob || existing.itemHash === currentHashes.get(report.itemId)) continue;
-      }
-      put(trials, report.itemId, report);
-    }
+    if (!failed) for (const report of reports) saveTrialReport(report, 'preserve');
     put(jobs, job.id, finished);
     db.exec('COMMIT');
   } catch (error) {

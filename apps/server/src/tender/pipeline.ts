@@ -214,7 +214,18 @@ function omittedRuleGuards(c: Compiled, text: string, fragmentTexts: string[], r
       const missing = omitted.get(part) ?? { risks: [] };
       if (!risk) {
         missing.prohibited = true;
-        if (!ruleSplit && containingPart) {
+        if (ruleSplit) {
+          // 规则拆分的条件片段和后果片段可能各自带否决词；补回完整废标条款后，
+          // 已被这条完整依据覆盖的片段不能再单独计一次否决。
+          if (part === whole) {
+            for (const span of spans) {
+              const spanContentEnd = span.start + requirementTextKey(span.text).length;
+              const related = linked ? span.start >= evidenceStart && spanContentEnd <= evidenceEnd
+                : span.start < end && spanContentEnd > start;
+              if (related && hasVeto(span) && !independentVetoNeighbor.test(span.text)) superseded.set(span.text, part);
+            }
+          }
+        } else if (containingPart) {
           vetoParts.add(containingPart);
           if (linked) vetoParts.add(linked);
           for (const span of spans) {
@@ -692,12 +703,17 @@ export function createTenderClauseAssessor(
     const requirements = matched.length ? matched : [verdict?.isRequirement && (!decision || selectedId)
       ? { text: clauseText, reviewItem: selectedId }
       : fallback];
-    const incompleteModelSplit = modelRequirements.length > 0 && modelRequirements.length < (verdict?.requirements?.length ?? 0);
-    const invalidModelSplit = Boolean(verdict?.isRequirement && verdict.requirements?.length && !modelRequirements.length);
-    const splitAttempted = invalidModelSplit || matched.some(({ text }) => text !== clauseText);
+    const rejectedModelSplit = verdict?.requirementsRejected ?? 0;
+    const incompleteModelSplit = Boolean(verdict?.isRequirement) && (rejectedModelSplit > 0
+      || modelRequirements.length < (verdict?.requirements?.length ?? 0));
+    const invalidModelSplit = Boolean(verdict?.isRequirement
+      && (rejectedModelSplit > 0 || verdict.requirements?.length)
+      && !modelRequirements.length);
+    const splitAttempted = invalidModelSplit || incompleteModelSplit || matched.some(({ text }) => text !== clauseText);
     const ruleSplit = ruleRequirements.length > 0;
-    const guards = splitAttempted && !matched.some(({ text }) => text === clauseText)
-      && (tag.strength === 'prohibited' || (!ruleSplit && tag.strength === 'mandatory')
+    // 结构化行已有完整规则结论；模型未给出可用拆分时保留该行并标注待复核。
+    const guards = splitAttempted && !(decision && invalidModelSplit) && !matched.some(({ text }) => text === clauseText)
+      && (invalidModelSplit || tag.strength === 'prohibited' || (!ruleSplit && tag.strength === 'mandatory')
         || incompleteModelSplit || ruleRisks.some((risk) => ruleSplit || risk.severity === 'high'))
       ? omittedRuleGuards(c, clauseText, [...new Set(matched.map(({ text }) => text))], ruleSplit, incompleteModelSplit) : undefined;
     const missing = guards?.missing ?? [];
@@ -816,7 +832,7 @@ export function createTenderClauseAssessor(
 
       return {
         ...m, itemKey, dedupe, text, reviewItem, alsoInvolved, values, baseStrength, baseRisks,
-        incompleteNumericEvidence: checked?.complete === false,
+        incompleteNumericEvidence: checked?.complete === false || pc.incompleteNumeric === true,
         risks: [...new Map(m.risks.map(canonRisk).map((x) => [x.label, x])).values()],
         summary: sourceFragment ? undefined : m.summary,
         quote: sourceFragment || invalidModelSplit ? text : m.quote,
@@ -954,6 +970,8 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
         score: tag.score, amended: amendedSections.has(`${w.file.name}::${cl.section.title}`),
         clauseKey: row.itemKey, source: row.source, summary: row.summary,
         quote: row.quote, reason: row.reason, confidence: row.confidence,
+        baseStrength: row.baseStrength, baseRisks: row.baseRisks,
+        incompleteNumericEvidence: row.incompleteNumericEvidence || undefined,
         needsReview: row.needsReview || undefined, reviewReasons: row.reviewReasons.length ? row.reviewReasons : undefined,
         ruleCategory: tag.category, ruleStrength: row.ruleStrength,
         reviewItem: row.reviewItem?.id, applicable, alsoInvolved: row.alsoInvolved.length ? row.alsoInvolved : undefined, checks: row.checks.length ? row.checks : undefined,

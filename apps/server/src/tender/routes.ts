@@ -96,7 +96,10 @@ r.get('/tender/rules/trial/full/latest', (_req, res) => res.json(getLatestFullTr
 r.get('/tender/rules/trial/full/:jobId', (req, res) => res.json(getFullTrial(editor(res), req.params.jobId)));
 r.post('/tender/rules/trial/full/:jobId/cancel', (req, res) => res.json(cancelFullTrial(editor(res), req.params.jobId)));
 r.get('/tender/rules/trial/bids', (_req, res) => res.json(listTrialBids(user(res))));
-r.get('/tender/rules/items/:itemId/trial', (req, res) => res.json(getItemTrial(user(res), req.params.itemId)));
+r.get('/tender/rules/items/:itemId/trial', (req, res) => {
+  const itemHash = z.string().regex(/^[a-f0-9]{12}$/).optional().parse(req.query.itemHash);
+  res.json(getItemTrial(user(res), req.params.itemId, itemHash));
+});
 r.post('/tender/rules/items/:itemId/trial', (req, res) => {
   const u = editor(res);
   const body = z.object({ bidIds: z.array(z.string().min(1).max(100)).min(1).max(5), item: reviewItemSchema }).parse(req.body);

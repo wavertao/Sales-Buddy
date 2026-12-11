@@ -5,12 +5,13 @@ import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
 import { checklistApplicabilitySchema, checklistRoleEntrySchema, checklistRoleSchema, checklistRolesInUse } from '../../../../packages/contracts/checklist-ops.ts';
 import { DEFAULT_BIDDER_ALIASES } from '../../../../packages/contracts/tender.ts';
-import type { ChecklistModule, OwnerRule, ReviewItem, TenderRuleSet, TrialReport } from '../../../../packages/contracts/tender.ts';
+import type { ChecklistModule, OwnerRule, ReviewItem, TenderRuleSet } from '../../../../packages/contracts/tender.ts';
 import { DEFAULT_RULES } from './default-rules.ts';
 import { DEFAULT_GUARDS, LEGACY_DEFAULT_ITEMS } from './default-checklist.ts';
 import { DEFAULT_LOCKED, type ModelCall } from './judge.ts';
 import { defaultModules, legacyCheckText, upgradeChecklist, upgradeSubcategoryIds, type LegacyItem } from './checklist-migration.ts';
 import { checklistItemHash, compileChecklistItem, compiledRedLineSchema, riskLevelSchema } from './checklist-redlines.ts';
+import { getTrialReport } from './checklist-trial-reports.ts';
 
 /** 规则存储：documents 表 tender_rules/active 存当前版本，tender_rules_history/v{n} 留每次保存的快照。 */
 const ACTIVE = 'active';
@@ -224,11 +225,9 @@ export function getChecklistDraft(): DraftState {
   return { ...state, draft: refreshDefaultRedLineText(draft, upgrade(active)) };
 }
 export function checklistTrialSummaries(items: readonly ReviewItem[]) {
-  const current = new Map(items.map((item) => [item.id, item]));
-  return Object.fromEntries(list<TrialReport>('tender_item_trials').flatMap(({ itemId, itemHash, passed, at, noSample }) => {
-    const item = current.get(itemId);
-    if (!item || checklistItemHash(item) !== itemHash) return [];
-    return [[itemId, { itemHash, passed, at, noSample }] as const];
+  return Object.fromEntries(items.flatMap((item) => {
+    const report = getTrialReport(item.id, checklistItemHash(item));
+    return report ? [[item.id, { itemHash: report.itemHash, passed: report.passed, at: report.at, noSample: report.noSample }] as const] : [];
   }));
 }
 
@@ -246,7 +245,7 @@ export function checklistUnverifiedItems(active: TenderRuleSet): Record<string, 
       const hash = pending.get(item.id);
       if (hash === undefined || hash !== checklistItemHash(item)) continue;
       pending.delete(item.id);
-      const trial = get<TrialReport>('tender_item_trials', item.id);
+      const trial = getTrialReport(item.id, hash);
       if (trial?.itemHash !== hash || !trial.passed) result.set(item.id, version.version);
     }
   }
@@ -344,7 +343,7 @@ function validateTrials(cur: TenderRuleSet, draft: TenderRuleSet, legacyIds: Rea
   for (const item of draft.items) {
     const hash = checklistItemHash(item);
     if (before.get(item.id) === hash && !legacyIds.has(item.id)) continue;
-    const trial = get<TrialReport>('tender_item_trials', item.id);
+    const trial = getTrialReport(item.id, hash);
     if (trial?.itemHash !== hash) missing.push(item.id);
     else if (!trial.passed) failed.push(item.id);
     else if (trial.noSample) noSample.push(item.id);

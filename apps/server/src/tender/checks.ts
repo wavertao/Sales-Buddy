@@ -14,6 +14,8 @@ export type CheckResult = {
   risks: { label: string; severity: Severity; advice: string }[];
   reasons: string[];
   checks: { label: string; hit: boolean; level?: RiskLevel; detail: string }[];
+  /** 有数值因字段归属或原文边界无法确认，需要人工复核 */
+  incompleteNumeric?: boolean;
 };
 
 const LEVEL_LABEL: Record<RiskLevel, string> = { veto: '否决', high: '高风险', medium: '中风险', low: '低风险' };
@@ -22,6 +24,25 @@ const norm = (s: string) => s.replace(/[\s（）()]/g, '').replace(/[%％]/g, ''
 const sameField = (a: string, b: string) => { const x = norm(a), y = norm(b); return Boolean(x && y && (x === y || x.includes(y) || y.includes(x))); };
 /** 标准号比对：去掉空格、斜杠、连字符，UL9540A / UL 9540A / UL-9540A 视为同一个 */
 const code = (s: string) => s.replace(/[\s/\-_.]/g, '').toLowerCase();
+
+type NumericRule = Extract<NonNullable<ReviewItem['redLines'][number]['compiled']>, { mode: 'check' }>;
+const numericRulesOf = (item: ReviewItem) => item.redLines.flatMap(({ compiled }) => compiled?.mode === 'check' ? [compiled] : []);
+const numericFieldsOf = (rules: NumericRule[]) => [...new Set(rules.map(({ field }) => field))];
+
+/** 精确同名优先；只有唯一一个模糊候选时才绑定，多个模糊候选必须交人核对。 */
+function bindField(entry: string, fields: readonly string[]): { field?: string; ambiguous?: boolean } {
+  const exact = fields.filter((field) => norm(field) === norm(entry));
+  if (exact.length === 1) return { field: exact[0] };
+  if (exact.length > 1) return { ambiguous: true };
+  const fuzzy = fields.filter((field) => sameField(entry, field));
+  if (fuzzy.length === 1) return { field: fuzzy[0] };
+  if (fuzzy.length > 1) return { ambiguous: true };
+  return {};
+}
+function bindNumericField(entry: string, rules: NumericRule[]) {
+  const binding = bindField(entry, numericFieldsOf(rules));
+  return { rule: binding.field ? rules.find((rule) => rule.field === binding.field) : undefined, ambiguous: binding.ambiguous };
+}
 
 /** 数值名里括号中的单位，如「质保期（年）」→ 年 */
 const unitOf = (field: string) => (field.match(/[（(]([^（）()]*)[）)]\s*$/)?.[1] || '').replace(/^占合同价\s*/, '').trim();
@@ -47,25 +68,63 @@ function supportedNumber(value: number, token: string) {
   return false;
 }
 
-function containsValue(evidence: string, value: number, unit: string) {
+/** 数值必须是完整原文里的一个完整数字：不能从 12 年截出 2 年，也不能把 1/2 或 2–3 当成单一值。 */
+function numericTokenIsStandalone(text: string, start: number, end: number): boolean {
+  const before = text.slice(0, start), after = text.slice(end);
+  const beforeTrim = before.trimEnd(), afterTrim = after.trimStart();
+  const previous = text[start - 1] ?? '', next = text[end] ?? '';
+  const previousNonSpace = beforeTrim.slice(-1), nextNonSpace = afterTrim.slice(0, 1);
+  if (/\d/u.test(previous) || /\d/u.test(next)) return false;
+  if (/[.,，]/u.test(previous) && /\d/u.test(text[start - 2] ?? '')) return false;
+  if (/[.,，]/u.test(next) && /\d/u.test(text[end + 1] ?? '')) return false;
+  // 千分位空格 / 空格分隔的更大数字，如「1 500 年」
+  if (before.length !== beforeTrim.length && /\d/u.test(previousNonSpace)) return false;
+  if (after.length !== afterTrim.length && /\d/u.test(nextNonSpace)) return false;
+  // 分数、范围、约数等不是单一完整数值
+  if (/[\/／]/u.test(previousNonSpace) || /[\/／]/u.test(nextNonSpace)) return false;
+  if (/[~～\-–—]/u.test(previousNonSpace) && /\d/u.test(beforeTrim.slice(0, -1).trimEnd().slice(-1))) return false;
+  if (/[~～\-–—]/u.test(nextNonSpace) && /\d/u.test(afterTrim.slice(1).trimStart().slice(0, 1))) return false;
+  if (/(?:至|到)$/u.test(beforeTrim) && /\d/u.test(beforeTrim.replace(/(?:至|到)$/u, '').trimEnd().slice(-1))) return false;
+  if (/^(?:至|到)\s*\d/u.test(afterTrim)) return false;
+  return true;
+}
+
+function occurrencesOf(haystack: string, needle: string) {
+  const out: number[] = [];
+  if (!needle) return out;
+  for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + 1)) out.push(at);
+  return out;
+}
+
+function containsValue(evidence: string, value: number, unit: string, sourceText = evidence) {
   const normalized = evidence.normalize('NFKC').toLowerCase();
+  const source = sourceText.normalize('NFKC').toLowerCase();
   const expectedUnit = unit.normalize('NFKC').trim().toLowerCase();
-  return [...normalized.matchAll(sourceNumber)].some((match) => {
-    if (!supportedNumber(value, match[0])) return false;
-    if (!expectedUnit) return true;
-    const suffix = normalized.slice(match.index! + match[0].length).trimStart();
-    return suffix.startsWith(expectedUnit) && !(/[a-z]$/u.test(expectedUnit) && /^[a-z]/u.test(suffix.slice(expectedUnit.length)));
+  const starts = occurrencesOf(source, normalized);
+  return [...source.matchAll(sourceNumber)].some((match) => {
+    const start = match.index!;
+    const end = start + match[0].length;
+    if (!supportedNumber(value, match[0]) || !numericTokenIsStandalone(source, start, end)) return false;
+    const suffix = source.slice(end).trimStart();
+    if (!suffix.startsWith(expectedUnit) || (/[a-z]$/u.test(expectedUnit) && /^[a-z]/u.test(suffix.slice(expectedUnit.length)))) return false;
+    const unitEnd = expectedUnit ? source.length - suffix.length + expectedUnit.length : end;
+    return starts.some((evidenceStart) => evidenceStart <= start && evidenceStart + normalized.length >= unitEnd);
   });
 }
 
 /** 子项的程序结论只能使用能定位到这个子项原文的证据。 */
 export function scopedChecklistEvidence(text: string, item: ReviewItem, values: Value[] | undefined, redLines: string[] | undefined, evidence: RedLineEvidence | undefined) {
   const reasons: string[] = [];
-  const numericRules = item.redLines.flatMap(({ compiled }) => compiled?.mode === 'check' ? [compiled] : []);
+  const numericRules = numericRulesOf(item);
   const fields = new Map<string, Value>();
   const conflicts = new Set<string>();
   for (const entry of values || []) {
-    const field = numericRules.find((rule) => sameField(entry.field, rule.field));
+    const binding = bindNumericField(entry.field, numericRules);
+    if (binding.ambiguous) {
+      reasons.push(`「${entry.field}」无法唯一匹配到当前审查项的数值字段，未比较`);
+      continue;
+    }
+    const field = binding.rule;
     if (!field) {
       if (numericRules.length) reasons.push(`「${entry.field}」不是当前审查项所需的数值字段，未比较`);
       continue;
@@ -73,7 +132,7 @@ export function scopedChecklistEvidence(text: string, item: ReviewItem, values: 
     const comparisonUnit = field.unit || unitOf(field.field);
     const unit = entry.unit?.trim() || comparisonUnit;
     if (typeof entry.value !== 'number' || !entry.evidence || !isExactSourceFragment(entry.evidence, text)
-      || !containsValue(entry.evidence, entry.value, unit) || convert(entry.value, unit, comparisonUnit) === null) {
+      || !containsValue(entry.evidence, entry.value, unit, text) || convert(entry.value, unit, comparisonUnit) === null) {
       reasons.push(`「${field.field}」的数值或单位缺少可核对的子项原文依据，未比较`);
       continue;
     }
@@ -101,6 +160,13 @@ export function scopedChecklistEvidence(text: string, item: ReviewItem, values: 
 
 export function programChecks(text: string, item: ReviewItem | undefined, values: Value[], standards: StandardEntry[], matchedRedLines: string[] = []): CheckResult {
   const out: CheckResult = { risks: [], reasons: [], checks: [] };
+  const numericRules = item ? numericRulesOf(item) : [];
+  const ambiguous = new Set<string>();
+  for (const entry of values) if (bindNumericField(entry.field, numericRules).ambiguous) ambiguous.add(entry.field);
+  if (ambiguous.size) {
+    out.incompleteNumeric = true;
+    out.reasons.push(`数值字段「${[...ambiguous].join('、')}」无法唯一匹配，未比较，请人工核对`);
+  }
   const raise = (level: RiskLevel, label: string, detail: string) => {
     out.checks.push({ label, hit: true, level, detail });
     if (level === 'veto') out.strength = 'prohibited';
@@ -116,10 +182,15 @@ export function programChecks(text: string, item: ReviewItem | undefined, values
     }
     // 「没找到」要看整个审查项的所有条款，在 missingChecks 里统一判
     if (c.op === 'missing') continue;
-    const raw = values.find((x) => sameField(x.field, c.field) && typeof x.value === 'number');
+    const raw = values.find((x) => typeof x.value === 'number' && bindNumericField(x.field, numericRules).rule?.field === c.field);
     if (!raw || typeof c.value !== 'number') continue;
     // AI 按原文单位抽数（不换算），程序换成校验要求的单位；换不了的不比，免得「24 个月」被当成 24 年
     const unit = c.unit || unitOf(c.field);
+    if (raw.evidence && !containsValue(raw.evidence, raw.value as number, raw.unit || unit, text)) {
+      out.incompleteNumeric = true;
+      out.reasons.push(`「${c.field}」的数值依据不在完整原文的数字边界内，未比较，请人工核对`);
+      continue;
+    }
     const n = convert(raw.value as number, raw.unit || '', unit);
     if (n === null) { out.checks.push({ label: `${item!.name}：${c.field}`, hit: false, detail: `抽到 ${raw.value}${raw.unit || ''}，单位和「${c.field}」对不上，未比较` }); continue; }
     const t = c.value;
@@ -148,10 +219,15 @@ export function missingChecks(items: { reviewItem?: string; strength?: Strength;
   for (const ri of reviewItems) {
     const mine = items.filter((i) => i.reviewItem === ri.id);
     if (!mine.length || mine.some((i) => i.incompleteNumericEvidence)) continue;
+    const numericFields = numericFieldsOf(numericRulesOf(ri));
     for (const line of ri.redLines) {
       const c = line.compiled;
       if (c?.mode !== 'check' || c.op !== 'missing') continue;
-      if (mine.some((i) => (i.values || []).some((v) => sameField(v.field, c.field) && typeof v.value === 'number'))) continue;
+      const present = mine.some((i) => (i.values || []).some((v) => {
+        const binding = bindField(v.field, numericFields);
+        return !binding.ambiguous && binding.field === c.field && typeof v.value === 'number';
+      }));
+      if (present) continue;
       const top = [...mine].sort((a, b) => (rank[b.strength || 'recommended'] || 0) - (rank[a.strength || 'recommended'] || 0))[0];
       const detail = `整个「${ri.name}」都没有写明${c.field} → ${LEVEL_LABEL[line.level]}`;
       top.mark({ strength: line.level === 'veto' ? 'prohibited' : undefined, risks: line.level === 'veto' ? [] : [{ label: `${ri.name}：未写明${c.field}`, severity: line.level, advice: `程序校验：${detail}，请人工核对` }], reasons: [`程序校验：${detail}`], checks: [{ label: `${ri.name}：缺少${c.field}`, hit: true, level: line.level, detail }] });
