@@ -255,6 +255,70 @@ export interface OverrideLink {
   /** 被修订的原条款（能定位到时） */
   target?: { fileName: string; section: string; page: number };
 }
+/**
+ * 客户需求的两项确认（参照海外 BESS DOR Master Checklist，做了简化）：
+ * - 有效性：拆解阶段由 BSPD 确认。不适用要写原因（原来的「不是要求」「归他方」并到这里）。
+ * - 符合性（能否达成）：执行阶段由交付物主责在待办里填。DOR 的 Not Applicable 由有效性承担。
+ */
+export type RequirementValidity = 'valid' | 'na' | 'tbc';
+export const VALIDITY_LABEL: Record<RequirementValidity, string> = { valid: '有效', na: '不适用', tbc: '待确认' };
+export type NaReason = 'not_requirement' | 'owner' | 'other_contractor' | 'superseded' | 'out_of_scope';
+export const NA_REASON_LABEL: Record<NaReason, string> = {
+  not_requirement: '不是要求', owner: '业主责任', other_contractor: '其他承包商', superseded: '已被修订 / 澄清作废', out_of_scope: '不在我方范围',
+};
+export type Compliance = 'comply' | 'conditional' | 'partial' | 'not_comply' | 'clarify' | 'unverified' | 'pending';
+export const COMPLIANCE_LABEL: Record<Compliance, string> = {
+  comply: '满足', conditional: '有条件满足', partial: '部分满足', not_comply: '不满足', clarify: '需澄清', unverified: '待验证', pending: '待评估',
+};
+/** 页面上给交付物主责选的顺序（待评估是默认值，不用选） */
+export const COMPLIANCE_OPTIONS: Compliance[] = ['comply', 'conditional', 'partial', 'not_comply', 'clarify', 'unverified'];
+/** 有条件满足 / 部分满足 / 不满足写偏差说明（有条件满足写前提）；需澄清写澄清问题 */
+export const complianceNeedsNote = (c?: Compliance) => (c === 'partial' || c === 'not_comply' || c === 'conditional' ? 'deviation' : c === 'clarify' ? 'clarification' : null);
+/** 进偏差表的：有条件满足按偏差项算 */
+export const isDeviation = (c?: Compliance) => c === 'conditional' || c === 'partial' || c === 'not_comply';
+/** 审查进度：和能否达成分开管（前端先行，后端待接） */
+export type ReviewProgress = 'todo' | 'reviewing' | 'wait_customer' | 'wait_internal' | 'closed';
+export const PROGRESS_LABEL: Record<ReviewProgress, string> = { todo: '未开始', reviewing: '审查中', wait_customer: '等客户', wait_internal: '等内部', closed: '已关闭' };
+/** 历史参考：其他投标里同一审查项判过满足 / 有条件满足的记录，GET /tender/history/compliance */
+export interface ComplianceHistory { bidId: string; bidName: string; clauseKey: string; refined?: string; compliance: Compliance; deviation?: string; basis?: string; complianceBy?: string; complianceAt?: string }
+/** 风险判定标准（014）：AI 只按影响面判，不判我方能不能做到 */
+export const RISK_CRITERIA: Record<'veto' | 'high' | 'medium' | 'low', string> = {
+  veto: '不满足即废标、不予评审、取消资格（红线否决级，或否决条款）',
+  high: '影响核心性能指标（容量 / 寿命 / 效率 / 功率 / 可用率）、技术可行性、并网准入，或带来重大成本（违约金、无上限责任、长期担保）或交期风险',
+  medium: '影响配置、成本或进度，但属于常规可处理的要求（一般技术参数、常规认证、文件交付、常规商务条款）',
+  low: '一般性、程序性要求，对方案和报价影响小',
+};
+/** 按能否达成调整风险：满足降一档（否决降为高）；不满足至少高；其余不变；none 不变 */
+export function effectiveRisk(base: RiskLevel | 'none', compliance?: Compliance): RiskLevel | 'none' {
+  if (base === 'none') return 'none';
+  const order: RiskLevel[] = ['low', 'medium', 'high', 'veto'];
+  const at = order.indexOf(base);
+  if (compliance === 'comply') return order[Math.max(0, at - 1)];
+  if (compliance === 'not_comply') return order[Math.max(at, 2)];
+  return base;
+}
+/** 没确认过的旧数据：applicable=false 或归他方视为不适用，待确认视为待确认，其余按有效 */
+export function validityOf(it: { validity?: RequirementValidity; applicable?: boolean; party?: string; needsReview?: boolean }): RequirementValidity {
+  if (it.validity) return it.validity;
+  if (it.applicable === false || it.party === 'owner' || it.party === 'other') return 'na';
+  return it.needsReview ? 'tbc' : 'valid';
+}
+/** 每条需求上的确认信息；后端 012 落库 */
+export interface RequirementConfirm {
+  validity?: RequirementValidity; naReason?: NaReason; validityBy?: string; validityAt?: string;
+  compliance?: Compliance; deviation?: string; clarification?: string; complianceBy?: string; complianceAt?: string;
+  /** 依据（选填，014）；审查进度（前端先行）；风险：基准 / 调整后 / 说明（014） */
+  basis?: string; reviewProgress?: ReviewProgress; riskBase?: RiskLevel | 'none'; riskLevel?: RiskLevel | 'none'; riskAdjust?: string;
+  /** 整理后的要求：人可改，原文 text 永远不改；没有时用模型的中文要点 */
+  refined?: string; refinedBy?: string;
+  /** 人工新增的需求（不是从文件解析出来的），出处必填 */
+  manual?: boolean;
+}
+/** 人工新增一条需求：出处必填 */
+export interface ManualRequirement {
+  workItemKey: string; fileName: string; page: number; section?: string; text: string; refined?: string; strength?: Strength;
+}
+
 export const TENDER_REQUIREMENT_TYPE_LABEL = { confirmation: '要求确认', fill: '填报', attachment: '附件' } as const;
 
 interface ClauseTableDetails {
@@ -264,7 +328,7 @@ interface ClauseTableDetails {
   party?: 'bidder' | 'owner' | 'other';
 }
 
-export interface DecompItem extends ClauseTableDetails {
+export interface DecompItem extends ClauseTableDetails, RequirementConfirm {
   requirementType?: keyof typeof TENDER_REQUIREMENT_TYPE_LABEL;
   applicable?: boolean;
   alsoInvolved?: string[];
@@ -302,6 +366,7 @@ export interface TenderWorkItem {
   suggestedOwner?: TeamRole; ownerReason?: string;
   /** 包含的要求，按 clauseKey 记，改判、重排编号后仍能对上 */
   requirementKeys: string[]; source: 'model' | 'fallback';
+  customerFolder?: string; customerFileName?: string;
 }
 /** 人工改判：同一投标下按 clauseKey 记一条，重传新版后继续生效；也是后续自进化的标准答案。 */
 export interface ClauseReview {
@@ -310,12 +375,14 @@ export interface ClauseReview {
   /** 归他方：业主或其他承包商的责任，移出我方分解表 */
   party?: 'bidder' | 'owner' | 'other';
   /** 移到指定工作项（工作项的 key，即分解条目的 tenderKey） */
-  workItemKey?: string;
+  workItemKey?: string;  /** 有效性确认（BSPD）和整理后的要求；validity=na 时等同排除 */
+  validity?: RequirementValidity; naReason?: NaReason; refined?: string;
 }
 export interface TenderFeedback extends ClauseReview {
   bidId: string; clauseKey: string; text: string; fileName: string; section: string;
   before: { isRequirement: boolean; category?: TenderCategory; strength?: Strength; source?: JudgeSource };
   by: string; at: string;
+  validityBy?: string; validityAt?: string; refinedBy?: string;
   /** 改判时那次解析用的规则版本和解析编号，按版本统计改判率用；早期记录没有 */
   ruleVersion?: number; runId?: string;
 }
@@ -324,7 +391,8 @@ export interface JudgeSummary {
   cached: number; unverified: number; excluded: number; needsReview: number; note?: string;
 }
 /** 没进分解表的条款（模型判定不是要求、规则没选中、人工排除），留着供核对和捞回。 */
-export interface ExcludedClause extends ClauseTableDetails {
+export interface ExcludedClause extends ClauseTableDetails, RequirementConfirm {
+  workItemKey?: string;
   clauseKey: string; text: string; fileId: string; fileName: string; fileRole: FileRole; section: string; page: number; reason: string;
   score: number; amended: boolean; ruleCategory?: TenderCategory; ruleStrength?: Strength;
 }
@@ -349,7 +417,15 @@ export interface TenderModelUsage {
   promptChars: { avg: number; max: number };
 }
 
+export interface TenderSubmission {
+  root: string;
+  folders: string[];
+  templates: { path: string; fileName: string }[];
+  evidence?: string;
+}
+
 export interface TenderParseResult {
+  submission?: TenderSubmission;
   modules?: { id: string; name: string; order: number }[];
   timing?: TenderParseTiming;
   modelUsage?: TenderModelUsage;
@@ -365,6 +441,7 @@ export interface TenderParseResult {
     byCategory: Record<TenderCategory, number>; conflicts: number;
   };
   warnings: string[];
+  /** 新结果固定为 false，历史结果可为 true，表示当时的分解表已截断。 */
   truncated: boolean;
   /** 旧解析记录没有这一项，视同纯规则 */
   judge?: JudgeSummary;

@@ -1,12 +1,13 @@
 import type { DeliveryEditor } from './delivery';
-import { projectTodoRows, personalTaskGroups, personalTaskLabels, type PersonalTaskFilter } from '../project-todos';
+import { projectTodoRows, personalTaskGroups, personalTaskLabels } from '../project-todos';
 import { type DeliveryTask } from '../../../../../packages/contracts/bid-delivery';
 // P9.7 待办与澄清：列表（勾选 / 评论 / 详情）· 待办详情（完成结果 + 评论时间线）· 完成确认弹层 · 评论弹层
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUp, AtSign, BellRing, Check, CircleCheck, CircleCheckBig, CloudUpload, FileText, ListTodo, MessageSquare, Mic, Paperclip, PenLine, Plus, RotateCcw, Smile, Trash2, X } from 'lucide-react';
 import * as D from '../demo';
 import { useP9 } from '../store';
-import { Avatar, Btn, Check as Checkbox, Modal, Pill, RoundTag, cx } from '../ui';
+import { Avatar, Btn, Check as Checkbox, Modal, Pill, cx } from '../ui';
+import { RoundBadge } from '../round-tag';
 
 const isDone = (t: D.Todo) => ['已完成', '已归档', '已取消'].includes(t.status);
 const AV: Record<string, 'blue' | 'purple' | 'orange'> = { 王强: 'blue', 李明: 'purple', 陈磊: 'blue', 王芳: 'orange', 张伟: 'blue' };
@@ -24,11 +25,16 @@ function Chips<T extends string>({ value, onChange, counts }: { value: T; onChan
 export function ProjectTodos({editor,onBack,backLabel}: {
   editor: DeliveryEditor; onBack:()=>void; backLabel:string;
 }) {
-  const { todos: projectTodos, clars, todoId, setTodoId, setModal, notify, user, clarComments, clarId, setClarId, bid, personalFilter, setPersonalFilter } = useP9();
-  const {links, byRecord, deliveryRows, todos} = projectTodoRows(editor.board,projectTodos,bid.round);
+  const { todos: projectTodos, clars, todoId, setTodoId, setModal, notify, user, clarComments, clarId, setClarId, bid, personalFilter, setPersonalFilter, rounds, curRound } = useP9();
+  const {links, byRecord, deliveryRows, todos} = projectTodoRows(editor.board,projectTodos);
+  // 轮次筛选：「当前轮」= 本轮事项 + 以前轮次还没办完的事项（带原轮次标签）
+  const [rf, setRf] = useState('当前轮');
+  const lockedRounds = new Set(rounds.filter(r => r.locked).map(r => r.no));
+  const inRound = (round: string, done: boolean) => rf === '全部' || (rf === '当前轮' ? round === curRound.no || (!done && !lockedRounds.has(round)) : round === rf);
   const personal = personalTaskGroups(todos);
-  const [showProjectTasks, setShowProjectTasks] = useState(() => !personal.全部.length);
+  const [showProjectTasks, setShowProjectTasks] = useState(() => personalFilter === '全部' || !personal.全部.length);
   const [cf, setCf] = useState('全部');
+  const [deliveryComment, setDeliveryComment] = useState<{taskId:string; todo:D.Todo}|null>(null);
   const clar = clars.find(c => c.id === clarId);
   if (clar) return <ClarDetail clar={clar} onBack={() => setClarId(null)} />;
   if (todoId) {
@@ -41,37 +47,49 @@ export function ProjectTodos({editor,onBack,backLabel}: {
       commentId={link ? (link.task.recordId && byRecord.has(link.task.recordId) ? link.task.recordId : undefined) : todo.id}
       actions={link && editor.detail(link.task,link.stage)}/>;
   }
-  const taskFilters = {...personal, 项目全部: todos};
-  const taskFilter = showProjectTasks ? '项目全部' : personalFilter;
-  const tRows = taskFilters[taskFilter];
-  function selectTaskFilter(filter: PersonalTaskFilter | '项目全部') {
-    setShowProjectTasks(filter === '项目全部');
-    if (filter !== '项目全部') setPersonalFilter(filter);
+  const linkByRow = new Map(links.map(link=>['delivery:'+link.task.id, link]));
+  // 交付物行：已关联原待办记录的沿用原评论；其余走交付物评论接口。
+  function openComments(t: D.Todo) {
+    const link = linkByRow.get(t.id);
+    if (!link) return setModal({kind:'comment', todoId:t.id});
+    const recordId = link.task.recordId;
+    if (recordId && byRecord.has(recordId)) return setModal({kind:'comment', todoId:recordId});
+    setDeliveryComment({taskId:link.task.id, todo:t});
+  }
+  // 筛选：我的（剩余）/ 逾期 / 已完成 / 全部（= 项目全部待办）。原来的「全部（我的全部）」和「项目全部」重复，已合并。
+  const taskFilters = {我的: personal.我的, 逾期: personal.逾期, 已完成: personal.已完成, 全部: todos};
+  type TaskFilter = keyof typeof taskFilters;
+  const taskFilter: TaskFilter = showProjectTasks || personalFilter === '全部' ? '全部' : personalFilter;
+  const tRows = taskFilters[taskFilter].filter(t => inRound(t.round, isDone(t)));
+  function selectTaskFilter(filter: TaskFilter) {
+    setShowProjectTasks(filter === '全部');
+    if (filter !== '全部') setPersonalFilter(filter);
   }
   const isMineClar = (c: D.Clar) => c.owner === user?.name;
-  const cRows = clars.filter(c => cf === '全部' || (cf === '我的' ? isMineClar(c) : c.status === '待答复'));
+  const cRows = clars.filter(c => inRound(c.round, c.status === '已答复') && (cf === '全部' || (cf === '我的' ? isMineClar(c) : c.status === '待答复')));
+  const roundFilter = <label className="p9-round-filter">轮次<select value={rf} onChange={e => setRf(e.target.value)}><option value="当前轮">当前轮（{curRound.no}）+ 未完成</option><option value="全部">全部轮次</option>{rounds.filter(r => r.state !== 'cancelled').map(r => <option key={r.no} value={r.no}>{r.no} · {r.label}</option>)}</select></label>;
   const open = clars.filter(c => c.status === '待答复').length;
   return (
     <div className="p9-col is-gap12">
       <section className="p9-card">
         <header className="p9-card-head">
-          <div className="p9-card-head-left"><ListTodo size={13} className="ic-blue" /><h3>{showProjectTasks ? '项目全部待办' : personalTaskLabels[personalFilter]} · {tRows.length} 项</h3><span className="p9-card-hint tone-purple">按交付物查看与办理</span></div>
-          <div className="p9-card-head-right">{editor.archive}<Chips value={taskFilter} onChange={selectTaskFilter} counts={(Object.keys(taskFilters) as (keyof typeof taskFilters)[]).map(key=>[key,taskFilters[key].length])} /><Btn kind="primary" size="sm" icon={Plus} onClick={() => notify('新建待办：默认挂当前轮次 R2，可关联计划条目')}>新建</Btn></div>
+          <div className="p9-card-head-left"><ListTodo size={13} className="ic-blue" /><h3>{taskFilter === '全部' ? '项目全部待办' : personalTaskLabels[taskFilter]} · {tRows.length} 项</h3><span className="p9-card-hint tone-purple">按交付物查看与办理</span></div>
+          <div className="p9-card-head-right">{roundFilter}{editor.archive}<Chips value={taskFilter} onChange={selectTaskFilter} counts={(Object.keys(taskFilters) as (keyof typeof taskFilters)[]).map(key=>[key,taskFilters[key].length])} /><Btn kind="primary" size="sm" icon={Plus} onClick={() => notify(`新建待办：默认挂当前轮次 ${curRound.no} · ${curRound.label}，可关联计划条目`)}>新建</Btn></div>
         </header>
-        <div className="p9-table" style={{ '--cols': '18px minmax(0,1fr) 34px 88px 54px 50px 40px 86px' } as React.CSSProperties}>
-          <div className="p9-tr is-head"><div /><div className="p9-th">待办事项</div><div className="p9-th is-center">轮次</div><div className="p9-th">来源</div><div className="p9-th">负责人</div><div className="p9-th">截止</div><div className="p9-th">优先级</div><div className="p9-th is-right">办理状态</div></div>
-          {!tRows.length && <div className="p9-empty-row">{taskFilter==='全部' ? '当前没有分配给我的待办。' : '当前筛选下没有待办。'}</div>}
+        <div className="p9-table p9-todo-table" style={{ '--cols': '18px minmax(0,1fr) 34px 88px 54px 50px 40px 108px' } as React.CSSProperties}>
+          <div className="p9-tr is-head"><div /><div className="p9-th">待办事项</div><div className="p9-th is-center">轮次</div><div className="p9-th">来源</div><div className="p9-th">负责人</div><div className="p9-th">截止</div><div className="p9-th">优先级</div><div className="p9-th is-right">评论 · 办理状态</div></div>
+          {!tRows.length && <div className="p9-empty-row">{taskFilter==='我的' ? '当前没有分配给我的待办。' : '当前筛选下没有待办。'}</div>}
           {tRows.map(t => (
             <div key={t.id} data-task-row={t.id} className="p9-tr is-36">
-              {t.id.startsWith('delivery:') ? <span aria-hidden="true"/> : <Checkbox checked={isDone(t)} onChange={() => isDone(t) ? notify('已完成的待办可在详情里「重新打开」') : setModal({ kind: 'complete', todoId: t.id })} label={t.title} />}
+              {t.id.startsWith('delivery:') ? <span aria-hidden="true"/> : <Checkbox checked={isDone(t)} onChange={() => lockedRounds.has(t.round) ? notify(`${t.round} 已锁定，任务和待办只能查看`) : isDone(t) ? notify('已完成的待办可在详情里「重新打开」') : setModal({ kind: 'complete', todoId: t.id })} label={t.title} />}
               <button type="button" className={cx('p9-todo-title', isDone(t) && 'is-done')} onClick={() => setTodoId(t.id)}><span>{t.title}</span>{t.deliveryRequirement && <small className="todo-requirement">{t.deliveryRequirement}</small>}</button>
-              <div className="p9-td-c is-center"><RoundTag round={t.round} /></div>
+              <div className="p9-td-c is-center"><RoundBadge round={t.round} /></div>
               <div className="p9-td-c is-muted">{t.src}</div>
               <div className="p9-td-c">{t.owner}</div>
               <div className={cx('p9-td-c is-bold', t.due === '今天' && !isDone(t) ? 'tone-red' : 'is-muted')}>{t.due}</div>
               <div><span className={'p9-pri is-' + t.pri}>{t.pri}</span></div>
               <div className="p9-row-ops">
-                {!t.id.startsWith('delivery:') && <button type="button" className="p9-cmt" onClick={()=>setModal({kind:'comment',todoId:t.id})} aria-label="评论"><MessageSquare size={10}/></button>}
+                <button type="button" className="p9-cmt" onClick={()=>openComments(t)} aria-label="评论"><MessageSquare size={10}/>{t.comments.some(c=>!c.system) ? t.comments.filter(c=>!c.system).length : null}</button>
                 <WorkflowStatus status={t.status} title={t.title} onOpen={()=>setTodoId(t.id)}/>
               </div>
             </div>
@@ -82,7 +100,7 @@ export function ProjectTodos({editor,onBack,backLabel}: {
       <section className="p9-card">
         <header className="p9-card-head">
           <div className="p9-card-head-left"><h3>澄清条目</h3><span className="p9-card-hint tone-orange">{clars.length} 条 · 未闭环 {open}</span></div>
-          <div className="p9-card-head-right"><Chips value={cf} onChange={setCf} counts={[['我的', clars.filter(isMineClar).length], ['全部', clars.length], ['待答复', open]]} /><Btn kind="primary" size="sm" icon={Plus} onClick={() => notify('新建澄清：选择方向（pre-bid / post-bid）与类别（技术 / 商务 / 偏差）')}>新建</Btn></div>
+          <div className="p9-card-head-right">{roundFilter}<Chips value={cf} onChange={setCf} counts={[['我的', clars.filter(isMineClar).length], ['全部', clars.length], ['待答复', open]]} /><Btn kind="primary" size="sm" icon={Plus} onClick={() => notify('新建澄清：选择方向（pre-bid / post-bid）与类别（技术 / 商务 / 偏差）')}>新建</Btn></div>
         </header>
         <div className="p9-table" style={{ '--cols': '18px 52px 34px 60px minmax(0,1fr) 60px 52px 56px 54px' } as React.CSSProperties}>
           <div className="p9-tr is-head"><div /><div className="p9-th is-center">类型</div><div className="p9-th is-center">轮次</div><div className="p9-th">来源</div><div className="p9-th">问题</div><div className="p9-th">责任方</div><div className="p9-th">截止</div><div className="p9-th">状态</div><div className="p9-th is-right">评论</div></div>
@@ -90,7 +108,7 @@ export function ProjectTodos({editor,onBack,backLabel}: {
             <div key={c.id} className="p9-tr is-34">
               <Checkbox checked={c.status === '已答复'} label={c.q} onChange={() => notify(c.status === '已答复' ? '已答复的澄清可在详情中重开' : '请先填写答复内容再关闭')} />
               <div className="p9-td-c is-center"><Pill tone={c.type === '技术' ? 'blue' : c.type === '商务' ? 'purple' : 'green'} shape="tag">{c.type}</Pill></div>
-              <div className="p9-td-c is-center"><RoundTag round={c.round} /></div>
+              <div className="p9-td-c is-center"><RoundBadge round={c.round} /></div>
               <div className="p9-td-c is-muted p9-mono">{c.dir}</div>
               <button type="button" className="p9-todo-title is-normal" onClick={() => setClarId(c.id)}>{c.q}</button>
               <div className="p9-td-c">{c.owner}</div>
@@ -102,7 +120,41 @@ export function ProjectTodos({editor,onBack,backLabel}: {
         </div>
         <footer className="p9-card-foot"><span>已答复 {clars.length - open} · 待答复 {open} · pre-bid {clars.filter(c => c.dir === 'pre-bid').length} / post-bid {clars.filter(c => c.dir === 'post-bid').length}</span><button type="button" className="p9-link" onClick={() => setCf('全部')}>查看全部</button></footer>
       </section>
+      {deliveryComment && <DeliveryCommentModal taskId={deliveryComment.taskId} todo={deliveryComment.todo}
+        onClose={()=>setDeliveryComment(null)} onOpenDetail={()=>{ setDeliveryComment(null); setTodoId(deliveryComment.todo.id); }}/>}
     </div>
+  );
+}
+
+/** 交付物待办的评论弹层：与普通待办评论弹层同一套样式，数据走交付物评论接口。 */
+function DeliveryCommentModal({ taskId, todo, onClose, onOpenDetail }: { taskId: string; todo: D.Todo; onClose: () => void; onOpenDetail: () => void }) {
+  const { api, bid, notify } = useP9();
+  const path = '/bids/'+encodeURIComponent(bid.id)+'/delivery/'+encodeURIComponent(taskId)+'/comments';
+  const [comments, setComments] = useState<D.Comment[] | null>(null);
+  const [text, setText] = useState('');
+  useEffect(()=>{
+    let active=true;
+    api(path).then(rows=>{ if(active) setComments(rows); }).catch(e=>{ if(active){ setComments([]); notify(e.message); } });
+    return ()=>{ active=false; };
+  },[api,path,notify]);
+  const send = async () => {
+    const value = text.trim();
+    if (!value) return;
+    try { setComments(await api(path,{method:'POST',body:{text:value}})); setText(''); } catch(e) { notify((e as Error).message); }
+  };
+  return (
+    <Modal icon={MessageSquare} title={`评论 · ${comments ? comments.filter(c => !c.system).length : '…'} 条`} width={480} onClose={onClose} className="is-comment" footer={<>
+      <span className="p9-modal-foot-note">评论会同步给负责人与提出人</span><span className="p9-grow" />
+      <button type="button" className="p9-link" onClick={onOpenDetail}>查看完整详情 ›</button>
+      <Btn kind="primary" size="lg" icon={ArrowUp} onClick={() => void send()}>发送</Btn>
+    </>}>
+      <div className="p9-cm-todo"><b>{todo.full || todo.title}</b><small>负责人 {todo.owner} · 截止 {todo.due} · 来源 {todo.src}</small></div>
+      <div className="p9-cm-list">{comments ? <CommentList comments={comments} hideSystem /> : <div className="p9-empty-row">正在读取评论…</div>}</div>
+      <div className="p9-cm-input">
+        <textarea value={text} onChange={e => setText(e.target.value)} placeholder="追加评论，@ 可提醒同事…" onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(); }} />
+        <div className="p9-cm-tools"><AtSign size={11} /><Paperclip size={11} /><Smile size={11} /><Mic size={11} /><span className="p9-grow" /><small>Ctrl + Enter 发送</small></div>
+      </div>
+    </Modal>
   );
 }
 
@@ -160,7 +212,7 @@ function TodoDetail({ todo, onBack, backLabel, delivery, actions, commentId }: {
             <div className="p9-td-tags">
               <WorkflowStatus status={todo.status}/>
               <span className={'p9-pri is-' + todo.pri}>{todo.pri}</span>
-              <RoundTag round={todo.round} label={todo.round === 'R1' ? '首轮' : '次轮'} />
+              <RoundBadge round={todo.round} withName />
               <Pill tone="gray">{todo.src}</Pill>
             </div>
           </div>
@@ -284,7 +336,7 @@ function ClarDetail({ clar, onBack }: { clar: D.Clar; onBack: () => void }) {
             <div className="p9-td-tags">
               <WorkflowStatus status={clar.status}/>
               <Pill tone={clar.type === '技术' ? 'blue' : clar.type === '商务' ? 'purple' : 'green'}>{clar.type}</Pill>
-              <RoundTag round={clar.round} label={clar.round === 'R1' ? '首轮' : '次轮'} />
+              <RoundBadge round={clar.round} withName />
               <Pill tone="gray">{clar.dir}</Pill>
             </div>
           </div>

@@ -1,0 +1,46 @@
+/* 待办 · 交付物下的客户需求清单：逐条填能否达成 */
+.source-pane h5 .dr-count { margin-left: 8px; font-weight: normal; color: #536977; font-size: 12px; }
+.dr-list { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; border: 1px solid #e3ebef; border-radius: 6px; }
+.dr-list li { padding: 8px 10px; border-bottom: 1px solid #e3ebef; cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
+.dr-list li:last-child { border-bottom: 0; }
+.dr-list li.on { background: #f3f8fb; box-shadow: inset 3px 0 0 #235f87; }
+.dr-head { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.dr-head b { font-weight: 600; font-size: 13px; line-height: 1.5; }
+.dr-head em { font-style: normal; font-size: 11px; color: #8B5CF6; }
+.dr-head small { color: #536977; font-size: 11.5px; }
+.dr-comply { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dr-comply small { color: #536977; }
+.dr-comply input { flex: 1 1 240px; min-width: 0; border: 1px solid #d5e1e7; border-radius: 5px; padding: 4px 8px; font: inherit; font-size: 12px; }
+.dr-radio { display: inline-flex; gap: 4px; }
+.dr-radio button { border: 1px solid #d5e1e7; background: #fff; border-radius: 5px; padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer; color: #536977; }
+.dr-radio button.on.is-comply { border-color: #34C759; background: #EAF8EE; color: #1F9D47; font-weight: 600; }
+.dr-radio button.on.is-partial { border-color: #FF9500; background: #FFF4E5; color: #C77700; font-weight: 600; }
+.dr-radio button.on.is-not_comply { border-color: #FF3B30; background: #FFEFEE; color: #D92D20; font-weight: 600; }
+.dr-radio button.on.is-clarify { border-color: #8B5CF6; background: #F3EEFF; color: #8B5CF6; font-weight: 600; }
+.dr-save { border: 0; background: #4F6CF7; color: #fff; border-radius: 5px; padding: 4px 12px; font: inherit; font-size: 12px; cursor: pointer; }
+.dr-save:disabled { opacity: .5; cursor: default; }
+.dr-chip { font-size: 11.5px; border-radius: 10px; padding: 1px 8px; background: #F5F6FA; color: #8E8EA0; font-weight: 600; }
+.dr-chip.is-comply { background: #EAF8EE; color: #1F9D47; } .dr-chip.is-partial { background: #FFF4E5; color: #C77700; }
+.dr-chip.is-not_comply { background: #FFEFEE; color: #D92D20; } .dr-chip.is-clarify { background: #F3EEFF; color: #8B5CF6; }
+.dr-warn { margin: 0 0 8px; color: #C77700; font-size: 12px; }
+.p9-btn.is-disabled { opacity: .6; cursor: not-allowed; }
+
+/* 能否达成扩展：有条件满足 / 待验证、依据、历史参考、审查进度 */
+.dr-radio { flex-wrap: wrap; }
+.dr-radio button.on.is-conditional { border-color: #FF9500; background: #FFF4E5; color: #C77700; font-weight: 600; }
+.dr-radio button.on.is-unverified { border-color: #0EA5E9; background: #E8F6FD; color: #0B7FB5; font-weight: 600; }
+.dr-chip.is-conditional { background: #FFF4E5; color: #C77700; } .dr-chip.is-unverified { background: #E8F6FD; color: #0B7FB5; }
+.dr-hint { flex-basis: 100%; }
+.dr-evidence { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dr-evidence > small { flex-basis: 100%; }
+.dr-ev { display: inline-flex; align-items: center; gap: 4px; background: #EAF8EE; color: #1F9D47; border-radius: 10px; padding: 1px 8px; font-size: 11.5px; }
+.dr-ev button { border: 0; background: none; color: inherit; cursor: pointer; padding: 0; }
+.dr-history { flex-basis: 100%; display: flex; gap: 8px; align-items: center; background: #F3F6FF; border-radius: 5px; padding: 4px 8px; font-size: 11.5px; color: #3A4F8C; }
+.dr-history button { border: 1px solid #4F6CF7; background: #fff; color: #4F6CF7; border-radius: 5px; padding: 1px 8px; font: inherit; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+.dr-progress-pick { display: inline-flex; gap: 4px; align-items: center; }
+.dr-progress-pick select { border: 1px solid #d5e1e7; border-radius: 5px; padding: 2px 4px; font: inherit; font-size: 12px; }
+.dr-progress { font-size: 11.5px; color: #536977; border: 1px solid #d5e1e7; border-radius: 10px; padding: 0 8px; }
+.dr-risk { font-size: 11.5px; border-radius: 10px; padding: 1px 8px; cursor: help; background: #F5F6FA; color: #536977; }
+.dr-risk.is-veto, .dr-risk.is-high { background: #FFEFEE; color: #D92D20; } .dr-risk.is-medium { background: #FFF4E5; color: #C77700; } .dr-risk.is-low { background: #EAF8EE; color: #1F9D47; }
+.dr-history-list { flex-basis: 100%; margin: 0; padding-left: 18px; font-size: 11.5px; color: #536977; }
+.dr-history-list button { border: 0; background: none; color: #4F6CF7; cursor: pointer; font: inherit; }

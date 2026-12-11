@@ -23,13 +23,13 @@
 .sb-calendar-toolbar h2 { margin: 0; font-size: 19px; font-weight: 700; white-space: nowrap; }
 .sb-calendar-toolbar-today { height: 34px; padding: 0 12px; border: 1px solid var(--sb-border); border-radius: 8px; background: var(--sb-card); font-size: 13px; }
 .sb-calendar-toolbar-today:hover { color: var(--sb-primary); }
-.sb-calendar .sb-calendar-search { display: flex; flex-direction: row; align-items: center; margin: 0; gap: 8px; width: 268px; height: 40px; padding: 0 12px; background: var(--sb-card); border: 1px solid var(--sb-border); border-radius: 10px; color: var(--sb-text-2); }
-.sb-calendar-search:focus-within { border-color: var(--sb-primary); }
-.sb-calendar-search svg { flex: none; }
-.sb-calendar-search input { flex: 1; min-width: 0; margin: 0; padding: 0; border: 0; outline: 0; box-shadow: none; color: var(--sb-text); background: transparent; font: inherit; font-size: 13px; }
-.sb-calendar-search input:focus { border: 0; outline: 0; box-shadow: none; }
-.sb-calendar-search input::placeholder { color: var(--sb-text-2); }
-.sb-calendar-search kbd { font: inherit; font-size: 10.5px; white-space: nowrap; }
+
+
+
+
+
+
+
 .sb-calendar-view-segment { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--sb-bg); }
 .sb-calendar-view-segment button { height: 28px; padding: 0 14px; border-radius: 8px; font-size: 13px; color: var(--sb-text-2); }
 .sb-calendar-view-segment button[aria-pressed=true] { background: var(--sb-card); color: var(--sb-text); font-weight: 600; }
@@ -85,7 +85,7 @@
 @container (max-width: 660px) {
   .sb-calendar-toolbar { flex-wrap: wrap; }
   .sb-calendar-toolbar > .sb-calendar-tools { flex-wrap: wrap; }
-  .sb-calendar .sb-calendar-search { width: min(268px, 100%); }
+  
 }
 @media (max-width: 600px) {
   .sb-calendar-title .desc { display: none; }
@@ -101,3 +101,6 @@
 .sb-calendar-form label { font-size: 12px; font-weight: 600; }
 .sb-calendar-form :is(input, select, textarea) { width: 100%; padding: 8px; border: 1px solid var(--sb-border); border-radius: 8px; font: inherit; background: var(--sb-bg); color: var(--sb-text); }
 .sb-calendar-form .sb-calendar-create { justify-self: end; }
+
+/* 搜索框只保留页面级尺寸，外观由 .sb-search 统一提供 */
+.sb-calendar-search { width: 268px; height: 40px; }

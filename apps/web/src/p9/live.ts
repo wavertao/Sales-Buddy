@@ -1,7 +1,7 @@
 // P9 读侧接线：后端 /api/bids* → 页面视图模型。接口不通或字段缺失时，调用方继续用 demo.ts 的设计稿数据。
 // 只映射后端真实拥有的字段（列表、待办、澄清、会议、文件、健康度），AI 文案与样例对话不从这里来。
-import type { BidRow, Clar, Comment, FileRow, Meeting, PlanItem, Status, Todo } from './demo';
-import { NODES } from './demo';
+import type { BidRow, Clar, Comment, FileRow, Meeting, PlanItem, Round, Status, Todo } from './demo';
+import { NODES, defaultRoundName } from './demo';
 
 type Json = Record<string, any>;
 export type Api = (path: string, options?: Json) => Promise<any>;
@@ -9,6 +9,25 @@ export type Api = (path: string, options?: Json) => Promise<any>;
 const day = (v: unknown) => String(v || '').slice(0, 10);
 const mmdd = (v: unknown, today: string | null) => { const d = day(v); return !d ? '—' : today && d === today ? '今天' : d.slice(5); };
 const hm = (v: unknown) => { const m = String(v || '').match(/^\d{4}-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/); return m ? `${m[1]}-${m[2]} ${m[3]}:${m[4]}` : String(v || '—'); };
+/** 记录所属轮次：后端 roundNo（011 起）优先，旧字段 roundLabel 兜底，都没有算 R1（旧数据不迁移）。 */
+export const roundCode = (r: Json) => Number(r?.roundNo) > 0 ? 'R' + Number(r.roundNo) : /^R\d+$/.test(String(r?.roundLabel || '')) ? String(r.roundLabel) : 'R1';
+
+/** 后端 bid_round → 轮次卡片。旧数据没有 current/done 状态时，按编号最大的一轮算当前轮。 */
+export function mapRounds(rows: Json[]): Round[] {
+  const list = (rows || []).filter(r => Number(r.roundNo) > 0).sort((a, b) => a.roundNo - b.roundNo);
+  const live = list.filter(r => r.status !== 'cancelled');
+  const curNo = (live.find(r => r.status === 'current') || live[live.length - 1])?.roundNo;
+  return list.map((r): Round => {
+    const state: Round['state'] = r.status === 'cancelled' ? 'cancelled' : r.roundNo === curNo ? 'now' : 'done';
+    const name = String(r.name || '').trim() || (/^R\d+$/.test(String(r.label || '')) ? '' : String(r.label || '')) || defaultRoundName(r.roundNo);
+    return {
+      no: 'R' + r.roundNo, roundNo: r.roundNo, label: name, state,
+      date: day(r.startedAt || r.createdAt).slice(5), due: day(r.dueAt) || undefined, final: !!r.final, locked: !!r.locked,
+      note: state === 'cancelled' ? '已撤销（回退）' : state === 'now' ? '进行中' : r.locked ? '已结束 · 待办已锁定' : '已结束',
+    };
+  });
+}
+
 export const daysBetween = (from: string, to: string) => Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86400000);
 
 function bidStatus(b: Json, today: string | null): Status {
@@ -27,7 +46,7 @@ export function mapBidRow(b: Json, today: string | null, userId?: string): BidRo
   return {
     id: b.id, number: b.number || b.id,
     customer: b.customerName || customer || '', project: b.projectName || rest.join(' · '),
-    round: b.roundLabel || '首轮', node: Math.max(1, Number(b.currentNode ?? 1)),
+    round: b.currentRound?.roundNo ? 'R' + b.currentRound.roundNo : 'R1', roundName: b.currentRound?.name || defaultRoundName(Number(b.currentRound?.roundNo) || 1), node: Math.max(1, Number(b.currentNode ?? 1)),
     owner: b.ownerName || '—', team: b.sppTeam || '—', due,
     left: n === null ? '—' : n < 0 ? '已过' : n + ' 天', leftTone: n === null ? undefined : n < 0 ? 'red' : n <= 7 ? 'orange' : undefined,
     from: b.creatorName || b.ownerName || '—', fromDate: day(b.createdAt), status: bidStatus(b, today),
@@ -41,7 +60,7 @@ const srcLabel = (node: unknown, source: string) => source && !/^(manual|seed|de
 
 export function mapTodos(rows: Json[], today: string | null, overdueIds: Set<string>, userId?: string): Todo[] {
   return (rows || []).map(t => ({
-    id: t.id, title: t.title, round: t.roundLabel || 'R1', src: srcLabel(t.node, t.source || ''),
+    id: t.id, title: t.title, round: roundCode(t), roundNo: Number(t.roundNo) || 1, src: srcLabel(t.node, t.source || ''),
     owner: t.assigneeName || '未派', due: mmdd(t.dueAt, today), pri: (t.priority || 'P2') as Todo['pri'],
     status: TODO_STATUS[t.status] || '待开始', mine: !!userId && t.assigneeId === userId, overdue: overdueIds.has(t.id),
     comments: (t.comments || []).slice().reverse().map((c: Json): Comment => ({ who: c.author, time: hm(c.at), text: c.text, system: c.author === '系统' })),
@@ -52,14 +71,14 @@ export function mapTodos(rows: Json[], today: string | null, overdueIds: Set<str
 const CLAR_TYPE: Record<string, Clar['type']> = { technical: '技术', business: '商务', deviation: '偏差' };
 export function mapClars(rows: Json[], today: string | null): Clar[] {
   return (rows || []).map(c => ({
-    id: c.id, type: CLAR_TYPE[c.clarType] || '技术', round: c.roundLabel || 'R1', dir: c.phase === 'post-bid' ? 'post-bid' : 'pre-bid',
+    id: c.id, type: CLAR_TYPE[c.clarType] || '技术', round: roundCode(c), dir: c.phase === 'post-bid' ? 'post-bid' : 'pre-bid',
     q: c.question, owner: c.ownerName || '—', due: mmdd(c.dueAt, today), status: c.status === 'open' ? '待答复' : '已答复', comments: (c.comments || []).length,
   }));
 }
 
 export function mapMeetings(rows: Json[]): Meeting[] {
-  return (rows || []).map((m, i) => ({
-    id: m.id, name: m.title, round: m.roundLabel || (i < 4 ? 'R1' : 'R2'), roundLabel: m.roundLabel ? '' : (i < 4 ? '首轮' : '短名单'),
+  return (rows || []).map((m) => ({
+    id: m.id, name: m.title, round: roundCode(m), roundLabel: '',
     type: m.meetingType || '内部会', time: hm(m.startsAt), people: m.participantsCount || (m.participants || []).length,
     host: m.organizer || '—', rec: m.recording || '未录音', todo: '—', concl: '—',
     status: (['待开', '待纪要', '已出纪要'].includes(m.status) ? m.status : m.status === 'scheduled' ? '待开' : '已出纪要') as Meeting['status'],
@@ -74,7 +93,8 @@ export function mapFiles(rows: Json[]): FileRow[] {
       status: (['进行中', '历史', '已归档'].includes(d.status) ? d.status : '进行中') as FileRow['status'],
       folder: ['会议文档', '澄清材料', '招标文件原件'].includes(d.category) ? d.category : '投标文件', sub: name.startsWith('商务') ? '商务标' : name.startsWith('技术') ? '技术标' : name.startsWith('报价') ? '报价文件' : '资质业绩',
       kind: /\.(xlsx|xlsm|xls|csv)$/i.test(name) ? 'xls' : /\.pdf$/i.test(name) ? 'pdf' : 'doc',
-      fileId: d.tenderFileId || undefined, note: d.parseNote || undefined,
+      fileId: d.tenderFileId || undefined, note: d.parseNote || undefined, round: roundCode(d),
+      path: Array.isArray(d.path) && d.path.length ? d.path : undefined, delivery: d.delivery,
     };
   });
 }
@@ -104,6 +124,7 @@ export interface LiveBundle {
   files: FileRow[];
   plan: PlanItem[];
   quoteVisible: boolean | null;
+  rounds: Round[];
 }
 
 /** 拉取单个投标的读侧数据；任何一个接口失败只让该块回落演示数据。 */
@@ -129,6 +150,7 @@ export async function loadBundle(api: Api, bidId: string, userId?: string): Prom
     files: files ? mapFiles(files) : [],
     plan: Array.isArray(plan?.items) ? mapPlan(plan.items, today) : [],
     quoteVisible: quote ? !!(quote.visible ?? quote.canView) : null,
+    rounds: mapRounds(detail.rounds || []),
   };
 }
 

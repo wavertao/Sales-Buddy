@@ -15,7 +15,7 @@ function NodeCell({ node }: { node: number }) {
   return <div className="p9-nodecell"><b>{D.NODES[node] === '投标策略' ? '投标策略制定' : D.NODES[node]}</b><span className="p9-mini-track is-wide"><i className="tone-blue" style={{ width: nodePct(node) + '%' }} /></span></div>;
 }
 
-const SEARCH_FIELDS: [string, string][] = [['客户', '默认搜索字段'], ['商机', '默认搜索字段'], ['投标编号', '如 BID-20261010-003'], ['轮次', '首轮 / 第二轮'], ['SPP 团队', '储能 / 光伏 / 汽车'], ['当前节点', '如 标书分解'], ['发起人', '姓名'], ['负责人', '姓名'], ['交标日', '如 2026-11']];
+const SEARCH_FIELDS: [string, string][] = [['客户', '默认搜索字段'], ['商机', '默认搜索字段'], ['投标编号', '如 BID-20261010-003'], ['轮次', '如 R2 / BAFO'], ['SPP 团队', '储能 / 光伏 / 汽车'], ['当前节点', '如 标书分解'], ['发起人', '姓名'], ['负责人', '姓名'], ['交标日', '如 2026-11']];
 
 /** P9.0.4 搜索下拉面板：最近搜索 + 按字段搜索。 */
 function SearchPanel({ onClose, onSearch }: { onClose: () => void; onSearch: (q: string) => void }) {
@@ -108,7 +108,7 @@ export function BidList() {
                 {rows.map(b => (
                   <div key={b.id} className="p9-tr is-click is-56" role="button" onClick={() => openBid(b.id)}>
                     <div className="p9-td-stack"><b className="p9-mono">{b.number}</b><small>{b.customer} · {b.project}</small></div>
-                    <div className="p9-td-c">{b.round}</div>
+                    <div className="p9-td-c">{b.round}{b.roundName ? ' · ' + b.roundName : ''}</div>
                     <NodeCell node={b.node} />
                     <div className="p9-td-c">{b.owner}</div>
                     <div className="p9-td-c is-muted">{b.team}</div>

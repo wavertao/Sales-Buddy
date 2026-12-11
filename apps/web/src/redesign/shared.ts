@@ -22,6 +22,20 @@ export function relTime(v?: string | null, now = Date.now()) {
   return `${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
+/** 会话列表的相对时间：刚刚 / N分钟前 / N小时前 / 昨天 / N天前（不再换成月日） */
+export function listTime(v?: string | null, now = Date.now()) {
+  if (!v) return '';
+  const t = Date.parse(v);
+  if (Number.isNaN(t)) return '';
+  const mins = Math.floor(Math.max(0, now - t) / 60000);
+  if (mins < 1) return '刚刚';
+  if (mins < 60) return mins + '分钟前';
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return hours + '小时前';
+  const days = Math.floor(hours / 24);
+  return days === 1 ? '昨天' : days + '天前';
+}
+
 export function clock(v?: string | null) {
   if (!v) return '';
   const t = Date.parse(v);

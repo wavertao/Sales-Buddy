@@ -1,4 +1,4 @@
-import {VoiceComposer} from './VoiceInput';
+import {MobileInputBar} from './VoiceInput';
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowRight,ArrowUp,Building2,Calendar,CalendarDays,Check,ChevronRight,ChevronsLeft,ChevronsRight,Ellipsis,Globe,List,MapPin,Mic,Plus,Search,Sparkles,SquarePen,Users,UsersRound,Zap,MessageSquare} from 'lucide-react';
 import type {Any} from './types';
@@ -206,9 +206,8 @@ export function MobileCrm({ctx}: {ctx: Ctx}) {
   </div>;
 }
 
-export function MobileInputBar({placeholder = '说一句，或问点什么…', onSend, noNav}: {placeholder?: string; onSend: (t: string) => void; noNav?: boolean}) {
-  return <div className={'sb-minput-host' + (noNav ? ' no-nav' : '')}><VoiceComposer placeholder={placeholder} onSend={onSend}/></div>;
-}
+/* 标准对话框已抽到 VoiceInput，这里只做转出保持既有引用 */
+export {MobileInputBar} from './VoiceInput';
 
 function MicIcon() {
   return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8E8EA0" strokeWidth="2" strokeLinecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg>;

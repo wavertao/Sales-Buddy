@@ -921,6 +921,34 @@ test('唯一同文子项按自己的强度和风险判定，并保留规则命�
   assert.equal(items[0].source, 'model');
 });
 
+test('容量测试用于验证性能保证时保留一条由容量测试负责的确认项', async () => {
+  const cfg = rules();
+  cfg.modules = DEFAULT_CHECKLIST.modules;
+  const capacity = DEFAULT_CHECKLIST.items.find((item) => item.id === 'ri-000021')!;
+  const guarantee = DEFAULT_CHECKLIST.items.find((item) => item.id === 'ri-00003h')!;
+  cfg.items = [guarantee, capacity];
+  const requirement = '4.2 联合验收报告：投标人须提交用于验证性能保证的容量测试完整原始记录。';
+  const files = [txt('招标文件正文.txt', `第四章 技术要求\n${requirement}`)];
+  const judge = makeJudge(async (_system, user) => {
+    const batch = JSON.parse(user) as { key: string; text: string }[];
+    return JSON.stringify({ results: batch.map(({ key, text }) => ({
+      key, isRequirement: true, party: 'bidder', category: capacity.moduleId, strength: 'required',
+      reviewItem: capacity.id, alsoInvolved: [guarantee.id],
+      quote: text.slice(0, 12), confidence: .9,
+    })) });
+  }, 'model', 'test-capacity-guarantee');
+
+  const byRules = await parsePackage(cfg, '容量测试验收', files, 'upload');
+  const byModel = await parsePackage(cfg, '容量测试验收', files, 'upload', { judge });
+  assert.equal(byModel.judge?.mode, 'model');
+  for (const result of [byRules, byModel]) {
+    assert.equal(result.items.length, 1, JSON.stringify({ files: result.files, judge: result.judge, warnings: result.warnings }));
+    assert.equal(result.items[0].reviewItem, capacity.id);
+    assert.equal(result.items[0].owner, capacity.owner);
+    assert.deepEqual(result.items[0].alsoInvolved, [guarantee.id]);
+  }
+});
+
 test('纯规则保留归属重复的独立子需求，并标注共享精确术语的审查项', async () => {
   const cfg = rules();
   cfg.modules = DEFAULT_CHECKLIST.modules;

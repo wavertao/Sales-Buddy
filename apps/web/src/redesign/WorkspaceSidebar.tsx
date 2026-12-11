@@ -1,16 +1,32 @@
 import React, {useState} from 'react';
-import {Activity, Archive, X, BookOpen, ChevronDown, ChevronRight, Compass, LayoutGrid, ListTodo, MessageCircle, PanelLeft, Plus, ScanSearch, Settings, Shield, ShieldCheck, SlidersHorizontal} from 'lucide-react';
+import {Activity, Archive, X, BookOpen, ChevronDown, ChevronRight, ChevronUp, Compass, FolderKanban, LayoutGrid, MessageCircle, MessageSquare, PanelLeft, Plus, ScanSearch, Search, Settings, Shield, ShieldCheck, SlidersHorizontal} from 'lucide-react';
 import {CueAvatar} from './blocks';
 import {initials, useQuery} from './shared';
 import {TOOLS} from './ToolboxPage';
 import type {Any} from './types';
 
-const nav = [
+/** PC 功能栏（pen C17.13/14/1a 的 Feature Body）：小Cue / 对话 / 客户经营 / 项目空间 / 工具箱，去掉「待办」入口 */
+const pcNav = [
   {id: 'home', label: '小Cue'},
+  {id: 'chats', label: '对话', icon: MessageCircle},
   {id: 'crm', label: '客户经营', icon: Compass},
-  {id: 'goals', label: '待办', icon: ListTodo},
+  {id: 'spaces', label: '项目空间', icon: FolderKanban},
   {id: 'toolbox', label: '工具箱', icon: LayoutGrid},
 ];
+
+/** 缩略时间：今天显示时间、昨天显示「昨天」、更早显示 MM-DD */
+function shortTime(v?: string) {
+  if (!v) return '';
+  const t = Date.parse(v);
+  if (Number.isNaN(t)) return '';
+  const now = new Date();
+  const day = new Date(t);
+  const sameDay = day.toDateString() === now.toDateString();
+  if (sameDay) return String(day.getHours()).padStart(2, '0') + ':' + String(day.getMinutes()).padStart(2, '0');
+  const yesterday = new Date(now.getTime() - 86400000);
+  if (day.toDateString() === yesterday.toDateString()) return '昨天';
+  return String(day.getMonth() + 1).padStart(2, '0') + '-' + String(day.getDate()).padStart(2, '0');
+}
 
 export const adminLinks = [
   {id: 'navigatorKnowledge', label: '赢单领航员知识库', icon: BookOpen},
@@ -42,7 +58,6 @@ export function WorkspaceSidebar({api, user, page, chatId, historyVersion, onNav
   const tools = TOOLS.filter(tool => !admin || tool.id !== 'tender');
   const [collapsed, setCollapsed] = useState(() => sessionStorage.getItem(collapseKey) === 'true');
   const [showFeatures, setShowFeatures] = useState(true);
-  const [showTools, setShowTools] = useState(false);
   const [showAdmin, setShowAdmin] = useState(true);
   const [showHistory, setShowHistory] = useState(true);
   const convs = useQuery<Any[]>(() => api('/conversations'), [user.id, page, chatId, historyVersion]);
@@ -80,15 +95,19 @@ export function WorkspaceSidebar({api, user, page, chatId, historyVersion, onNav
     }
   }
 
+  /** 聊天记录行（pen RguR4）：34 高 r8 pad[0,8] gap8，图标 14、标题 12.5、时间 9.5 */
   function historyRow(conversation: Any) {
     const title = conversation.title || '新的对话';
-    const action = '归档会话';
-    return <div key={conversation.id} className={'sb-history-row' + (conversation.id === chatId ? ' on' : '')}>
-      <button className="sb-history-open" onClick={() => onOpenChat(conversation)}>
-        <span>{title}</span><time>{new Date(conversation.lastMessageAt || conversation.createdAt).toLocaleDateString('zh-CN', {month: 'numeric', day: 'numeric'})}</time>
+    const when = conversation.lastMessageAt || conversation.createdAt;
+    const on = conversation.id === chatId;
+    return <div key={conversation.id} className={'sb-history-row' + (on ? ' on' : '')}>
+      <button type="button" className="sb-history-open" onClick={() => onOpenChat(conversation)}>
+        <MessageSquare size={14}/>
+        <span className="t">{title}</span>
+        <time>{shortTime(when)}</time>
       </button>
-      <button className="sb-history-archive" aria-label={action + '：' + title} title={action} disabled={archiveBusy} onClick={() => void changeArchive(conversation, true)}>
-        <Archive size={14}/>
+      <button type="button" className="sb-history-archive" aria-label={'归档会话：' + title} title="归档会话" disabled={archiveBusy} onClick={() => void changeArchive(conversation, true)}>
+        <Archive size={13}/>
       </button>
     </div>;
   }
@@ -104,7 +123,7 @@ export function WorkspaceSidebar({api, user, page, chatId, historyVersion, onNav
     {collapsed
       ? <>
         <nav className="sb-panel sb-rail" aria-label="主导航">
-          {nav.map(item => <button key={item.id} aria-label={item.label} data-tooltip={item.label} className={'sb-feat' + (page === item.id || item.id === 'toolbox' && toolboxActive ? ' on' : '')} onClick={() => onNavigate(item.id)}>
+          {pcNav.filter(item => item.id !== 'toolbox').map(item => <button key={item.id} aria-label={item.label} data-tooltip={item.label} className={'sb-feat' + (page === item.id ? ' on' : '')} onClick={() => onNavigate(item.id)}>
             {item.icon ? <item.icon size={18}/> : <CueAvatar size={18}/>}
           </button>)}
           {admin && <button className={'sb-feat' + (adminActive ? ' on' : '')} aria-label="管理员" data-tooltip="管理员" onClick={() => {setShowFeatures(true); setShowAdmin(true); changeCollapse(false);}}><Shield size={18}/></button>}
@@ -118,45 +137,40 @@ export function WorkspaceSidebar({api, user, page, chatId, historyVersion, onNav
         </button>
       </>
       : <>
-        <div className="sb-panel">
+        {/* Feature Panel（pen Syu2z）：白卡 r14 1px 描边，header 40 高；本版按 pen 去掉「待办」入口 */}
+        <div className={'sb-panel sb-panel--feature' + (showFeatures ? '' : ' is-folded')}>
           <div className="sb-panel-head">
             <span className="l"><LayoutGrid size={15}/>功能</span>
-            <button className="mini" aria-label={showFeatures ? '收起功能' : '展开功能'} aria-expanded={showFeatures} onClick={() => setShowFeatures(!showFeatures)}>{showFeatures ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}</button>
-          </div>
-          <nav hidden={!showFeatures} className="sb-panel-body" aria-label="主导航">
-            {nav.map(item => item.id === 'toolbox'
-              ? <div key={item.id} className={'sb-toolbox-row' + (page === item.id ? ' on' : '')}>
-                <button className="sb-feat" aria-current={page === item.id ? 'page' : undefined} onClick={() => onNavigate(item.id)}><LayoutGrid size={16}/>{item.label}</button>
-                <button className="sb-disclose" aria-label={showTools ? '收起工具箱菜单' : '展开工具箱菜单'} aria-expanded={showTools} onClick={() => setShowTools(!showTools)}>{showTools ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}</button>
-                </div>
-              : <button key={item.id} className={'sb-feat' + (page === item.id ? ' on' : '')} aria-current={page === item.id ? 'page' : undefined} onClick={() => onNavigate(item.id)}>
-                {item.icon ? <item.icon size={16}/> : <CueAvatar size={18}/>}
-                {item.label}
-                </button>)}
-            {showTools && tools.map(tool => <button key={tool.id} className={'sb-sub' + (page === tool.id ? ' on' : '')} aria-current={page === tool.id ? 'page' : undefined} onClick={() => onNavigate(tool.id)}><tool.icon size={14}/>{tool.name}</button>)}
-            {admin && <>
-              <button className="sb-feat" aria-expanded={showAdmin} onClick={() => setShowAdmin(!showAdmin)}><Shield size={16}/>管理员{showAdmin ? <ChevronDown size={14} className="chev"/> : <ChevronRight size={14} className="chev"/>}</button>
-              {showAdmin && <div className="sb-admin-links" role="group" aria-label="管理菜单">{adminLinks.map(link => <button key={link.id} className={'sb-sub' + (page === link.id ? ' on' : '')} aria-current={page === link.id ? 'page' : undefined} onClick={() => onNavigate(link.id)}><link.icon size={14}/>{link.label}</button>)}</div>}
-            </>}
-          </nav>
-        </div>
-        <div className={'sb-panel sb-history' + (showHistory ? '' : ' is-folded')}>
-          <div className="sb-panel-head">
-            <span className="l"><MessageCircle size={14}/>聊天记录</span>
-            <span className="sb-history-actions">
-              <button className="mini sb-new-chat" aria-label="新建普通对话" title="新建对话" onClick={onNewChat}><Plus size={14}/></button>
-              <button className="mini" aria-label={showHistory ? '收起聊天记录' : '展开聊天记录'} aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}>{showHistory ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}</button>
+            <span className="sb-head-actions">
+              <button className="mini" aria-label={showFeatures ? '收起功能' : '展开功能'} aria-expanded={showFeatures} onClick={() => setShowFeatures(!showFeatures)}>{showFeatures ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}</button>
             </span>
           </div>
-          {showHistory && <>
-            <button className={'main' + (inChat && !chatId ? ' on' : '')} onClick={() => onNavigate('conversations')}><MessageCircle size={14}/>主聊天</button>
-            <div className="divider"><i/></div>
-            <div className="grouplabel">旁聊</div>
-            <div className="list">
-              {(convs.data || []).slice(0, 12).map(historyRow)}
-              {!convs.data?.length && <p className="sb-history-state">{convs.error ? '无法读取聊天记录' : convs.loading ? '正在读取聊天记录…' : '还没有会话'}</p>}
-            </div>
-          </>}
+          {showFeatures && <nav className="sb-panel-body" aria-label="主导航">
+            {pcNav.map(item => <button key={item.id} type="button" className={'sb-feat' + (page === item.id ? ' on' : '')} aria-current={page === item.id ? 'page' : undefined} onClick={() => onNavigate(item.id)}>
+              {item.icon ? <item.icon size={16}/> : <CueAvatar size={18}/>}
+              <span className="label">{item.label}</span>
+            </button>)}
+            {admin && <>
+              <button type="button" className="sb-feat sb-feat--group" aria-expanded={showAdmin} onClick={() => setShowAdmin(!showAdmin)}><Shield size={16}/><span className="label">管理员</span>{showAdmin ? <ChevronDown size={14} className="chev"/> : <ChevronRight size={14} className="chev"/>}</button>
+              {showAdmin && <div className="sb-admin-links" role="group" aria-label="管理菜单">{adminLinks.map(link => <button key={link.id} type="button" className={'sb-sub' + (page === link.id ? ' on' : '')} aria-current={page === link.id ? 'page' : undefined} onClick={() => onNavigate(link.id)}><link.icon size={14}/>{link.label}</button>)}</div>}
+            </>}
+          </nav>}
+        </div>
+
+        {/* History Panel（pen W3zp5）：白卡 r14；header 44 高，右侧 搜索 / 新建 / 收起 三枚 26 方钮 */}
+        <div className={'sb-panel sb-history sb-panel--history' + (showHistory ? '' : ' is-folded')}>
+          <div className="sb-panel-head">
+            <span className="l"><MessageCircle size={14}/>聊天记录</span>
+            <span className="sb-head-actions">
+              <button type="button" className="mini keyed" aria-label="搜索聊天记录" title="搜索聊天记录" onClick={() => onNavigate('conversations')}><Search size={14}/></button>
+              <button type="button" className="mini keyed primary" aria-label="新建普通对话" title="新建对话" onClick={onNewChat}><Plus size={14}/></button>
+              <button type="button" className="mini keyed" aria-label={showHistory ? '收起聊天记录' : '展开聊天记录'} aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}>{showHistory ? <ChevronUp size={15}/> : <ChevronDown size={15}/>}</button>
+            </span>
+          </div>
+          {showHistory && <div className="list" role="navigation" aria-label="聊天记录">
+            {(convs.data || []).slice(0, 12).map(historyRow)}
+            {!convs.data?.length && <p className="sb-history-state">{convs.error ? '无法读取聊天记录' : convs.loading ? '正在读取聊天记录…' : '还没有会话'}</p>}
+          </div>}
         </div>
         {extras}
         <button className="sb-user" onClick={() => onNavigate('preferences')}>

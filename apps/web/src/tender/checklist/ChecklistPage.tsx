@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bot, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Download, FlaskConical, History, Loader2, MoreHorizontal, Plus, RotateCcw, Save, Send, SlidersHorizontal, Trash2, Upload, Users, X,
+  Bot, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Download, FlaskConical, History, Loader2, MoreHorizontal, Plus, RotateCcw, Save, Send, SlidersHorizontal, Sparkles, Trash2, Upload, Users, X,
 } from 'lucide-react';
 import '../tender.css';
 import '../rules-page.css';
@@ -10,7 +10,7 @@ import { DEFAULT_BIDDER_ALIASES } from '../../../../../packages/contracts/tender
 import type { FullTrialJob, FullTrialScope } from '../../../../../packages/contracts/tender';
 import { FullTrialPanel } from './FullTrialPanel';
 import { MODE_HINT, MODE_LABEL } from './types';
-import { applyOps, currentTrialSummaries, describeOp, emptyItem, itemHash, makeSource, newModule, PublishTrialConflict, roleUsage, sameChecklist, uid, validate, type Loaded, type PublishOverride } from './data';
+import { applyOps, applyPresets, currentTrialSummaries, describeOp, emptyItem, itemHash, makeSource, newModule, PublishTrialConflict, roleUsage, sameChecklist, uid, validate, type Loaded, type PublishOverride } from './data';
 import { ItemCard, MultiRole, RoleSelect, RolesCtx, TrialPicker, type TrialState } from './ItemCard';
 import { Select } from './Select';
 import { LibraryPanel, SuggestionsPanel, VersionsPanel } from '../EvolvePanels';
@@ -147,7 +147,8 @@ export function ChecklistPage({ api }: { api: Api }) {
     return [[item.id, `v${version} 强制发布时${version === L.version ? (L.forced?.untrialed.includes(item.id) ? '未试跑' : '试跑未通过') : '尚未验证'}`]];
   }));
   const mod = draft.modules.find((m) => m.id === sel.moduleId) || draft.modules[0];
-  const items = draft.items.filter((i) => i.moduleId === mod?.id && (!sel.subId || i.subcategoryId === sel.subId));
+  const items = draft.items.filter((i) => i.moduleId === mod?.id && (!sel.subId || i.subcategoryId === sel.subId))
+    .map((i, k) => ({ i, k })).sort((a, b) => Number(!!b.i.firstRound) - Number(!!a.i.firstRound) || a.k - b.k).map((x) => x.i); // 首轮必审排最前
 
   const label = (i: CkItem) => `${draft.modules.find((m) => m.id === i.moduleId)?.name.slice(0, 2) || ''} ${i.name}`;
   const jump = (id: string, scrollToCard = true) => {
@@ -266,6 +267,7 @@ export function ChecklistPage({ api }: { api: Api }) {
             <div className="cl-main-head"><b>{mod?.name}</b>{sel.subId && <span className="rp-tag is-gray">{mod?.subcategories.find((s) => s.id === sel.subId)?.name}</span>}</div>
             {mod && <Defaults m={mod} onChange={setModule} disabled={!canEdit} />}
             <div className="cl-part-head"><span className="cl-no is-solid">1</span><b>审查项与红线</b><small>告诉 AI 这一类要看什么、红线在哪</small><span className="rp-grow" />
+              {canEdit && mod && <button className="rp-btn" title="加入 Retrofit / Repowering / 光储专项、并网仿真模型、控制权限，并补充 grid code / RfG / G99 等欧洲检索词" onClick={() => { const r = applyPresets(draft, mod.id); if (!r.added.length && !r.termsAdded.length) { flash('green', '推荐的专项审查项和检索词都已经有了'); return; } setDraft(r.next); flash('green', `已加入 ${r.added.length} 个审查项${r.termsAdded.length ? `，补充检索词：${r.termsAdded.join('、')}` : ''}。请试跑后发布。`); }}><Sparkles size={13} />补充推荐专项</button>}
               {canEdit && mod && <button className="rp-btn" onClick={() => { const it = emptyItem(mod.id, sel.subId); setDraft({ ...draft, items: [...draft.items, it] }); setOpen((o) => [...o, it.id]); }}><Plus size={13} />新增审查项</button>}
             </div>
             <div className="cl-items">

@@ -34,11 +34,12 @@ function FileProgress({task}: {task:DeliveryTask}) {
 }
 
 function TaskDetail({ t, stageKey, today, action }: { t: DeliveryTask; stageKey: string; today: string; action: Action }) {
-  const { openArchiveFolder } = useP9();
-  const folders = t.state === '已归档' && t.filename ? deliveryFileFolders(stageKey, t) : null;
+  const { openArchiveFolder, rounds } = useP9();
+  const folders = t.state === '已归档' && t.filename ? deliveryFileFolders(stageKey, t, no => rounds.find(r => r.roundNo === no)?.label) : null;
   const [reason, setReason] = useState('');
   const [reject, setReject] = useState(false);
   const warnings = risks(t, today);
+  const [pending, setPending] = useState(0);
   const folderLink = folders && <button type="button" className="delivery-folder-link" aria-label={'定位到文件夹：文件 / '+folders.join(' / ')+'，'+t.filename}
     onClick={e=>{ e.preventDefault(); e.stopPropagation(); openArchiveFolder({folders, taskId:t.id}); }}>
     <FolderOpen size={15}/><span>文件 / {folders.join(' / ')}</span><b>定位到文件夹 ›</b></button>;
@@ -50,11 +51,11 @@ function TaskDetail({ t, stageKey, today, action }: { t: DeliveryTask; stageKey:
       <dt>应交材料</dt><dd>{t.output}</dd><dt>交付要求</dt><dd>{t.requirement}</dd>
       <dt>交付风险</dt><dd>{warnings.join('；') || (delivered(t) ? '交付任务已完成' : t.state === '待审核' ? '等待审核结论，请预留修改时间。' : !t.due ? '日期待 RFP 确认，请跟进客户通知。' : '尚有排期余量，请在截止前留足审核时间。')}</dd>
       {t.reason && <><dt>驳回意见</dt><dd>{t.reason}</dd></>}
-    </dl><DeliveryFiles task={t}/><div className="delivery-actions">
+    </dl><DeliveryFiles task={t} onPending={setPending}/><div className="delivery-actions">
       {t.state==='已完成' && t.filename && <span data-status="已归档"><Btn kind="primary" onClick={()=>void action('archive',t)}>归档此交付物</Btn></span>}
       {t.filename && <Btn icon={Download} onClick={() => void action('file',t)}>下载 {t.filename}</Btn>}
-      {(!t.filename || t.state === '审核驳回') && <label data-status="待上传" className="p9-btn kind-outline size-md delivery-upload">
-        {t.state === '审核驳回' ? '修改后重新上传' : delivered(t) ? '补传归档文件' : '上传交付物'}<input type="file" aria-label="上传交付物" onChange={e => { const f=e.target.files?.[0]; if(f) void action('upload',t,f); e.target.value=''; }}/></label>}
+      {(!t.filename || t.state === '审核驳回') && (pending > 0 && !delivered(t) ? <span className="p9-btn kind-outline size-md is-disabled" title="先在上方逐条填写能否达成">还有 {pending} 条需求未填能否达成</span> : <label data-status="待上传" className="p9-btn kind-outline size-md delivery-upload">
+        {t.state === '审核驳回' ? '修改后重新上传' : delivered(t) ? '补传归档文件' : '上传交付物'}<input type="file" aria-label="上传交付物" onChange={e => { const f=e.target.files?.[0]; if(f) void action('upload',t,f); e.target.value=''; }}/></label>)}
       {t.state === '待审核' && <><span data-status="已完成"><Btn kind="primary" onClick={() => void action('approve',t)}>审核通过</Btn></span><span data-status="审核驳回"><Btn onClick={() => setReject(!reject)}>驳回</Btn></span></>}
     </div>{reject && t.state === '待审核' && <div className="delivery-reject"><input aria-label="驳回原因" placeholder="说明需要补充或修改的内容" value={reason} onChange={e=>setReason(e.target.value)} />
       <span data-status="审核驳回"><Btn disabled={!reason.trim()} onClick={() => void action('reject',t,reason)}>确认驳回</Btn></span></div>}</div>

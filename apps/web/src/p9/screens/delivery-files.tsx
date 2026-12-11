@@ -2,7 +2,14 @@ import React, { useEffect, useState } from 'react';
 import JSZip from 'jszip';
 import type { DeliverySource } from '../../../../../packages/contracts/delivery-source';
 import { sourceDocumentHtml } from '../../../../../packages/contracts/delivery-source-examples';
-import type { DeliveryTask } from '../../../../../packages/contracts/bid-delivery';
+import { delivered, type DeliveryTask } from '../../../../../packages/contracts/bid-delivery';
+import { COMPLIANCE_LABEL, COMPLIANCE_OPTIONS, PROGRESS_LABEL, RISK_CRITERIA, complianceNeedsNote, type Compliance, type ComplianceHistory, type ReviewProgress } from '../../../../../packages/contracts/tender';
+
+/** 后端 014：PATCH …/sources/:source/compliance 的请求体（reviewProgress 是前端先行，后端待接） */
+type ComplianceBody = { compliance: Compliance; deviation?: string; clarification?: string; basis?: string; reviewProgress?: ReviewProgress };
+const RISK_NAME = { veto: '否决', high: '高', medium: '中', low: '低', none: '无' } as const;
+const RISK_TIP = (['veto','high','medium','low'] as const).map(k=>RISK_NAME[k]+'：'+RISK_CRITERIA[k]).join('\n')+'\n\nAI 只判影响；填完能否达成后：满足降一档，不满足至少高，其余不变。';
+import './delivery-requirements.css';
 import { useP9 } from '../store';
 
 const xmlElements = (node: Document | Element, tag: string) => Array.from(node.getElementsByTagNameNS('*',tag));
@@ -124,7 +131,64 @@ function sourceLocation(s:DeliverySource) {
   const position=!s.page ? '' : /\.pdf$/i.test(s.name) ? '第 '+s.page+' 页' : /\.xls[xm]$/i.test(s.name) ? '第 '+s.page+' 个工作表' : '文本段 '+s.page;
   return [s.version,position,s.section].filter(Boolean).join(' · ');
 }
-export function DeliveryFiles({task}:{task:DeliveryTask}) {
+/** 一条客户需求的「能否达成」：交付物主责逐条填。
+ * 有条件满足写前提（写在偏差说明里，自动进偏差表）；部分满足 / 不满足写偏差说明；需澄清写澄清问题；
+ * 满足 / 有条件满足可以写依据（选填，014 的 basis）。 */
+function ComplianceEditor({src,editable,onSave,history}:{src:DeliverySource;editable:boolean;onSave:(body:ComplianceBody)=>Promise<void>;history?:ComplianceHistory[]}) {
+  const noteOf=(x:DeliverySource)=>x.deviation || x.clarification || '';
+  const [c,setC]=useState<Compliance>(src.compliance || 'pending');
+  const [note,setNote]=useState(noteOf(src));
+  const [basis,setBasis]=useState(src.basis || '');
+  const [progress,setProgress]=useState<ReviewProgress>(src.reviewProgress || 'todo');
+  const [busy,setBusy]=useState(false);
+  useEffect(()=>{setC(src.compliance || 'pending');setNote(noteOf(src));setBasis(src.basis || '');setProgress(src.reviewProgress || 'todo');},
+    [src.id,src.compliance,src.deviation,src.clarification,src.basis,src.reviewProgress]);
+  const need=complianceNeedsNote(c);
+  const dirty=c!==(src.compliance || 'pending') || note!==noteOf(src) || basis!==(src.basis || '') || progress!==(src.reviewProgress || 'todo');
+  const ok=c!=='pending' && (!need || !!note.trim());
+  async function save() {
+    setBusy(true);
+    try { await onSave({compliance:c, deviation:need==='deviation'?note.trim():undefined, clarification:need==='clarification'?note.trim():undefined,
+      basis:c==='comply' || c==='conditional' ? basis.trim() || undefined : undefined, reviewProgress:progress}); }
+    finally { setBusy(false); }
+  }
+  const riskChange=src.riskBase && src.riskLevel && src.riskBase!==src.riskLevel;
+  const risk=src.riskLevel && src.riskLevel!=='none' ? <span className={'dr-risk is-'+src.riskLevel} title={RISK_TIP}>{'风险 '+RISK_NAME[src.riskLevel]}{riskChange && src.riskBase && ' ← AI 判'+RISK_NAME[src.riskBase]}</span> : null;
+  const usable=(history || []).filter(h=>h.compliance==='comply' || h.compliance==='conditional');
+  const [showHist,setShowHist]=useState(false);
+  if (!editable) return <div className="dr-comply"><span className={'dr-chip is-'+(src.compliance || 'pending')}>{COMPLIANCE_LABEL[src.compliance || 'pending']}</span>
+    {risk}
+    {src.reviewProgress && src.reviewProgress!=='todo' && <span className="dr-progress">{PROGRESS_LABEL[src.reviewProgress]}</span>}
+    {(src.deviation || src.clarification) && <small>{src.compliance==='conditional' ? '前提：'+src.deviation : src.deviation ? '偏差：'+src.deviation : '澄清：'+src.clarification}</small>}
+    {src.basis && <small>依据：{src.basis}</small>}</div>;
+  return <div className="dr-comply" onClick={e=>e.stopPropagation()}>
+    <div className="dr-radio" role="radiogroup" aria-label="能否达成">
+      {COMPLIANCE_OPTIONS.map(k=><button type="button" key={k} role="radio" aria-checked={c===k} className={'is-'+k+(c===k?' on':'')} onClick={()=>setC(k)}>{COMPLIANCE_LABEL[k]}</button>)}
+    </div>
+    {risk}
+    {need && <input value={note} maxLength={500} onChange={e=>setNote(e.target.value)}
+      placeholder={c==='conditional'?'写明满足的前提或假设（必填），例如按 EPC 提供变压器损耗 ≤x% 计算':need==='deviation'?'偏差说明（必填）：哪里达不到、我司方案是什么':'澄清问题（必填）：要问客户什么'}/>}
+    {c==='conditional' && <small className="dr-hint">有条件满足按偏差项算，会自动进偏差表。</small>}
+    {c==='unverified' && <small className="dr-hint">我方还在算或在测；验证完再改成满足 / 不满足。</small>}
+    {(c==='comply' || c==='conditional') && <div className="dr-evidence">
+      <input value={basis} maxLength={500} onChange={e=>setBasis(e.target.value)} placeholder="依据（选填）：技术文件、计算书、认证证书或规格书，例如 型式试验报告 TR-2025-031，RTE 89.1% @ POI"/>
+    </div>}
+    {usable.length>0 && c!=='not_comply' && <div className="dr-history">
+      <span>历史参考：{usable.length} 个过往投标判过{' '}{usable.slice(0,1).map(h=>'「'+h.bidName+'」'+COMPLIANCE_LABEL[h.compliance]+(h.basis?'，依据 '+h.basis:'')).join('')}</span>
+      <button type="button" onClick={()=>setShowHist(v=>!v)}>{showHist?'收起':'全部'}</button>
+      <button type="button" onClick={()=>{const h=usable[0];setC(h.compliance);setBasis(h.basis||'');if(h.deviation)setNote(h.deviation);}} title="只预填表单，确认后再点保存">参考此结论</button>
+    </div>}
+    {showHist && <ul className="dr-history-list">{usable.map((h,i)=><li key={i}><b>{h.bidName}</b> · {COMPLIANCE_LABEL[h.compliance]} · {h.refined}{h.basis && <> · 依据：{h.basis}</>}{h.deviation && <> · 前提 / 偏差：{h.deviation}</>}{h.complianceBy && <small> · {h.complianceBy}{h.complianceAt ? ' '+h.complianceAt.slice(0,10) : ''}</small>}
+      {' '}<button type="button" onClick={()=>{setC(h.compliance);setBasis(h.basis||'');if(h.deviation)setNote(h.deviation);}}>参考此结论</button></li>)}</ul>}
+    <label className="dr-progress-pick"><small>审查进度</small>
+      <select value={progress} onChange={e=>setProgress(e.target.value as ReviewProgress)}>
+        {(Object.keys(PROGRESS_LABEL) as ReviewProgress[]).map(k=><option key={k} value={k}>{PROGRESS_LABEL[k]}</option>)}
+      </select></label>
+    {dirty && <button type="button" className="dr-save" disabled={!ok || busy} onClick={()=>void save()}>保存</button>}
+  </div>;
+}
+
+export function DeliveryFiles({task,onPending}:{task:DeliveryTask;onPending?:(n:number)=>void}) {
   const {bid,api,notify,online}=useP9();
   const path='/bids/'+encodeURIComponent(bid.id)+'/delivery/'+encodeURIComponent(task.id);
   const [sources,setSources]=useState<DeliverySource[]|null>(null);
@@ -140,6 +204,9 @@ export function DeliveryFiles({task}:{task:DeliveryTask}) {
     api(path+'/sources').then(data=>{if(active)setSources(data);}).catch(e=>{if(active)setError(e.message);});
     return ()=>{active=false;};
   },[api,path,attempt]);
+  const reqs=(sources || []).filter(s=>s.clauseKey);
+  const pending=reqs.filter(s=>!s.compliance || s.compliance==='pending').length;
+  useEffect(()=>{onPending?.(pending);},[pending,onPending]);
   const src=sources?.find(s=>s.id===selected) || sources?.[0];
   async function bind() {
     setBusy(true);
@@ -148,11 +215,33 @@ export function DeliveryFiles({task}:{task:DeliveryTask}) {
       else if (choice) {setSources(await api(path+'/sources',{method:'POST',body:{id:choice}}));setSelected(choice);setChoices(null);}
     } catch(e) {notify(e instanceof Error?e.message:String(e));} finally {setBusy(false);}
   }
+  /** 后端 012：PATCH …/sources/:source/compliance，交付物主责可改，返回最新需求清单 */
+  async function saveCompliance(id:string, body:ComplianceBody) {
+    try { setSources(await api(path+'/sources/'+encodeURIComponent(id)+'/compliance',{method:'PATCH',body}));
+      notify(body.compliance==='clarify'?'已保存，澄清问题已进「待办与澄清」':'已保存'); }
+    catch(e) {notify('保存失败：'+(e instanceof Error?e.message:String(e)));}
+  }
+  const editable=online && task.mine && !delivered(task);
+  /** 后端 014：同一审查项在其他投标里判过满足 / 有条件满足的记录；接口没上线或没有记录时静默不显示 */
+  const [hist,setHist]=useState<Record<string,ComplianceHistory[]>>({});
+  const reviewItems=[...new Set(reqs.map(s=>s.reviewItem).filter((x):x is string=>!!x))].join('|');
+  useEffect(()=>{
+    if(!editable || !reviewItems) return;
+    let active=true;
+    for (const id of reviewItems.split('|')) api('/tender/history/compliance?reviewItem='+encodeURIComponent(id)+'&exclude='+encodeURIComponent(bid.id))
+      .then((list:ComplianceHistory[])=>{if(active && Array.isArray(list))setHist(h=>({...h,[id]:list}));}).catch(()=>undefined);
+    return ()=>{active=false;};
+  },[api,bid.id,editable,reviewItems]);
   const compare=task.state==='待审核' || task.state==='审核驳回';
   return <div className={'delivery-evidence'+(compare?' is-compare':'')}>
-    <section className="source-pane"><h5>要求来源 · 招标原文</h5>
+    <section className="source-pane"><h5>客户需求 · 招标原文{reqs.length>0 && <span className="dr-count">{reqs.length} 条 · 能否达成已填 {reqs.length-pending}</span>}</h5>
       {error ? <p>{error} <button type="button" onClick={()=>setAttempt(n=>n+1)}>重试</button></p> : sources===null ? <p>正在读取来源…</p> : src ? <>
-        {sources.length>1 && <label>关联条款 <select aria-label="选择关联条款" value={src.id} onChange={e=>setSelected(e.target.value)}>{sources.map(s=><option key={s.id} value={s.id}>{s.name} · {sourceLocation(s)}</option>)}</select></label>}
+        {sources.length>1 && <ol className="dr-list">{sources.map((s,i)=><li key={s.id} className={s.id===src.id?'on':''} onClick={()=>setSelected(s.id)}>
+          <div className="dr-head"><b>{i+1}. {s.refined || s.text.slice(0,80)}</b>{s.manual && <em>人工新增</em>}<small>{s.name} · {sourceLocation(s)}</small></div>
+          {s.clauseKey && <ComplianceEditor src={s} editable={editable} onSave={b=>saveCompliance(s.id,b)} history={s.reviewItem?hist[s.reviewItem]:undefined}/>}
+        </li>)}</ol>}
+        {sources.length===1 && src.clauseKey && <ComplianceEditor src={src} editable={editable} onSave={b=>saveCompliance(src.id,b)} history={src.reviewItem?hist[src.reviewItem]:undefined}/>}
+        {pending>0 && editable && <p className="dr-warn">还有 {pending} 条没填能否达成，填完才能提交审核。</p>}
         <strong>{src.name}</strong><small>{sourceLocation(src)}</small>
         <blockquote>{src.text}</blockquote>
         {src.documentKey ? <ReferenceLink key={src.id} source={src}/> :

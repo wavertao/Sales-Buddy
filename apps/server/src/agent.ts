@@ -43,6 +43,12 @@ export function setConversationArchived(u:User,id:string,archived:boolean){
  put('conversations',id,next,u.id,conversation.scope?.objectId||null);
  return next;
 }
+export function setConversationTitle(u:User,id:string,title:string){
+ const conversation=own(u,'conversations',id);
+ const next={...conversation,title};
+ put('conversations',id,next,u.id,conversation.scope?.objectId||null);
+ return next;
+}
 export function history(u:User,scope?:Scope,archived=false){
  if(scope)authorize(u,scope);const messages=list('messages').filter(m=>m.userId===u.id&&m.role==='user');const runs=list('runs').filter(r=>r.userId===u.id);
  return list('conversations').filter(c=>c.userId===u.id&&Boolean(c.archivedAt)===archived&&(!scope||c.scope?.objectType===scope.objectType&&c.scope?.objectId===scope.objectId)).filter(c=>{try{if(c.scope)authorize(u,c.scope);if(c.cueAccess)own(u,'conversations',c.id);return true}catch{return false}}).map(c=>{const questions=messages.filter(m=>m.conversationId===c.id);const run=runs.find(r=>r.conversationId===c.id);const opportunity=c.scope?.objectType==='opportunity'?record(c.scope.objectId):null;const customer=opportunity?record(opportunity.customerId):null;return{...c,...(opportunity?{navigatorContext:{opportunityId:opportunity.id,opportunityName:opportunity.name,customerId:customer?.id||opportunity.customerId,customerName:customer?.name||'未设置客户名称'}}:{}),kind:c.scope?.objectType==='opportunity'?'navigator':'general',title:c.title===(c.scope?record(c.scope.objectId)?.name:null)&&questions.length?String(questions.at(-1).content).slice(0,48):c.title,messageCount:questions.length,lastQuestion:questions[0]?.content,lastStatus:run?.status||null};}).sort((a,b)=>Date.parse(b.lastMessageAt||b.createdAt)-Date.parse(a.lastMessageAt||a.createdAt));

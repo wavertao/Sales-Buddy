@@ -141,6 +141,7 @@ test('单项试跑只送当前审查项，并比较新判定的跨项命中', as
   const current = { ...getRules(), items: [other, item] };
   const pools = [{ bid, clauses: [
     { source: clause('covered', '4.1 五年服务承诺'), gold: 'normal' as const, marked: false },
+    { source: clause('covered-at-verdict', '4.9 质保覆盖备件'), gold: 'normal' as const, marked: false },
     { source: clause('cross-reference-only', '4.2 质保是五年'), gold: 'none' as const, marked: false },
     { source: clause('missing', '4.3 质保包含上门服务'), gold: 'normal' as const, marked: false },
     { source: clause('direct', '4.5 质保十年'), gold: 'none' as const, marked: false },
@@ -151,13 +152,14 @@ test('单项试跑只送当前审查项，并比较新判定的跨项命中', as
   ] }];
   const report = await compareItemTrial(item, current, pools, progress, async (candidates, _config, _progress, _risk, items) => {
     assert.deepEqual(items, [item]);
-    assert.deepEqual(candidates.map(({ key }) => key), ['covered', 'cross-reference-only', 'missing', 'direct', 'parent-only', 'invalid-child', 'invalid-child-fallback', 'owner']);
+    assert.deepEqual(candidates.map(({ key }) => key), ['covered', 'covered-at-verdict', 'cross-reference-only', 'missing', 'direct', 'parent-only', 'invalid-child', 'invalid-child-fallback', 'owner']);
     return {
       source: 'model', model: 'fake', batches: 1, failedBatches: 0, cached: 0,
       verdicts: new Map(candidates.map(({ key, text }) => [key, {
         isRequirement: true, party: key === 'owner' ? 'owner' : 'bidder', category: item.moduleId, risks: [],
         quote: text, summary: '', reason: '', confidence: 1, reviewItem: key === 'parent-only' || key === 'invalid-child-fallback' ? item.id : other.id,
-        requirements: [{
+        alsoInvolved: key === 'covered-at-verdict' ? [item.id] : undefined,
+        requirements: key === 'covered-at-verdict' ? undefined : [{
           ...(key === 'cross-reference-only' ? { strength: 'prohibited' as const } : {}),
           text: key.startsWith('invalid-child') ? '文档中不存在的质保要求' : text,
           reviewItem: key === 'direct' || key.startsWith('invalid-child') ? item.id : other.id,
@@ -167,9 +169,9 @@ test('单项试跑只送当前审查项，并比较新判定的跨项命中', as
     };
   });
   const comparison = report.bids[0];
-  assert.deepEqual(comparison.counts, { same: 3, extra: 1, missing: 4, wrong: 0 });
+  assert.deepEqual(comparison.counts, { same: 4, extra: 1, missing: 4, wrong: 0 });
   assert.deepEqual(Object.fromEntries(comparison.rows.map(({ clauseKey, kind }) => [clauseKey, kind])), {
-    covered: 'same', 'cross-reference-only': 'same', missing: 'missing', direct: 'extra', owner: 'missing',
+    covered: 'same', 'covered-at-verdict': 'same', 'cross-reference-only': 'same', missing: 'missing', direct: 'extra', owner: 'missing',
     'parent-only': 'missing', 'invalid-child': 'missing', 'invalid-child-fallback': 'same',
   });
 });

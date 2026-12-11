@@ -1,0 +1,48 @@
+/* 统一搜索框基础样式：各页面只覆盖尺寸，不重写外观 */
+.sb-search {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid var(--sb-border);
+  border-radius: 10px;
+  background: var(--sb-card);
+  color: var(--sb-text-2);
+}
+.sb-search:focus-within { border-color: var(--sb-primary); }
+.sb-search > svg { flex: none; }
+.sb-search input {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--sb-text);
+  font: inherit;
+  font-size: 13px;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.sb-search input:focus,
+.sb-search input:hover { border: 0; outline: 0; box-shadow: none; background: transparent; }
+.sb-search input::placeholder { color: var(--sb-text-2); }
+.sb-search input::-webkit-search-decoration,
+.sb-search input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.sb-search kbd {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--sb-bg);
+  color: var(--sb-text-2);
+  font: inherit;
+  font-size: 10.5px;
+  white-space: nowrap;
+}

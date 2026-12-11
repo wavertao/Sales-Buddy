@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test';
 
 // P9 投标全流程集成旅程：真实后端（种子主标 BID-20261010-003）+ 按设计稿重写的前端。
-// 覆盖：列表 → 驾驶舱 → 计划 → 待办完成（真实接口落库）→ BAFO 报价权限占位 → 移动端 390。
-test('P9 投标全流程：列表→驾驶舱→计划→待办完成→BAFO 权限→移动端', async ({ page }) => {
+// 覆盖：列表 → 驾驶舱 → 计划 → 待办完成（真实接口落库）→ 轮次对比报价权限 → 移动端 390。
+test('P9 投标全流程：列表→驾驶舱→计划→待办完成→轮次对比权限→移动端', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
@@ -44,8 +44,8 @@ test('P9 投标全流程：列表→驾驶舱→计划→待办完成→BAFO 权
   await expect(page.getByText('评论与动态', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: '重新打开' })).toBeVisible();
 
-  // BAFO：普通销售角色只看到「已报价」状态
-  await page.getByRole('tab', { name: 'BAFO 对比', exact: true }).click();
+  // 轮次对比：普通销售角色只看到「已报价」状态
+  await page.getByRole('tab', { name: '轮次对比', exact: true }).click();
   await expect(page.getByText('报价内容仅 admin 与投标 pricingTeam 成员可见')).toBeVisible();
 
   // 移动端 390
@@ -56,13 +56,56 @@ test('P9 投标全流程：列表→驾驶舱→计划→待办完成→BAFO 权
   expect(errors).toEqual([]);
 });
 
+test('文件页手工创建目录并上传后，刷新仍可获取原文件', async ({ page }) => {
+  await page.goto('/p9');
+  await page.getByRole('button', { name: /演示管理员/ }).click();
+  const bidRow = page.getByRole('button', { name: /BID-20261010-003/ }).first();
+  await bidRow.click();
+  const filesTab = page.getByRole('tab', { name: '文件', exact: true });
+  await filesTab.click();
+  const folderName = '浏览器验收附件';
+  const fileName = '持久化证据.txt';
+  const contents = '文件页浏览器持久化验收';
+  const folderResponse = page.waitForResponse(response =>
+    response.request().method() === 'POST' && response.url().endsWith('/files/folders'));
+  await page.locator('.p9-folders').getByRole('button', { name: '新建文件夹' }).click();
+  const input = page.getByRole('textbox', { name: '文件夹名称' });
+  await input.fill(folderName);
+  await input.press('Enter');
+  expect((await folderResponse).status()).toBe(201);
+  await expect(page.getByRole('heading', { name: '其他 / ' + folderName })).toBeVisible();
+
+  const uploadResponse = page.waitForResponse(response =>
+    response.request().method() === 'POST' && response.url().endsWith('/files'));
+  await page.locator('.p9-files input[type=file]').setInputFiles({
+    name: fileName, mimeType: 'text/plain', buffer: Buffer.from(contents),
+  });
+  const upload = await uploadResponse;
+  expect(upload.status()).toBe(201);
+  const uploaded = await upload.json();
+  expect(uploaded.path).toEqual(['其他', folderName]);
+  await expect(page.getByText(fileName, { exact: true })).toBeVisible();
+
+  await page.reload();
+  await bidRow.click();
+  await filesTab.click();
+  await page.getByTitle('其他', { exact: true }).click();
+  await page.getByTitle(folderName, { exact: true }).click();
+  await expect(page.getByText(fileName, { exact: true })).toBeVisible();
+  const token = await page.evaluate(() => localStorage.getItem('sb-token'));
+  const readBack = await page.request.get(upload.url() + '/' + encodeURIComponent(uploaded.tenderFileId), {
+    headers: { Authorization: 'Bearer ' + token },
+  });
+  expect(readBack.ok()).toBeTruthy();
+  expect(await readBack.text()).toBe(contents);
+});
 
 test('工具箱和投标侧栏可打开标书解析规则，刷新保留当前页面', async ({ page }) => {
   await page.goto('/toolbox');
   await page.getByRole('button', { name: /张小小/ }).click();
   await expect(page.getByRole('heading', { name: '工具箱' })).toBeVisible();
 
-  await page.locator('.sb-main').getByRole('button', { name: /标书解析规则/ }).click();
+  await page.locator('.sb-main').getByRole('button', { name: /标书解析规则.*维护审查清单/ }).click();
   await expect(page.getByRole('button', { name: '审查清单', exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('button', { name: '审查清单', exact: true })).toBeVisible();
@@ -74,8 +117,8 @@ test('工具箱和投标侧栏可打开标书解析规则，刷新保留当前�
   await page.locator('.sb-main').getByRole('button', { name: /投标全流程/ }).click();
   await expect(page.getByRole('heading', { name: '投标', exact: true })).toBeVisible();
   await expect(sidebar).toHaveCount(1);
-  await sidebar.getByRole('button', { name: '展开工具箱菜单' }).click();
-  await sidebar.getByRole('button', { name: '标书解析规则', exact: true }).click();
+  await sidebar.getByRole('button', { name: '工具箱', exact: true }).click();
+  await page.locator('.sb-main').getByRole('button', { name: /标书解析规则.*维护审查清单/ }).click();
   await expect(page.getByRole('button', { name: '审查清单', exact: true })).toBeVisible();
 });
 
@@ -94,8 +137,8 @@ test('项目空间和投标共用桌面侧栏，新建对话后可从侧栏继�
   await page.getByLabel('发送普通对话', { exact: true }).click();
   await expect(page.locator('.general-message.assistant')).toBeVisible();
 
-  await sidebar.getByRole('button', { name: '展开工具箱菜单' }).click();
-  await sidebar.getByRole('button', { name: '投标全流程', exact: true }).click();
+  await sidebar.getByRole('button', { name: '工具箱', exact: true }).click();
+  await page.locator('.sb-main').getByRole('button', { name: /投标全流程/ }).click();
   await expect(page.getByRole('heading', { name: '投标', exact: true })).toBeVisible();
   await sidebar.locator('.sb-history-open').filter({ hasText: question }).click();
   await expect(page).toHaveURL(conversationUrl);

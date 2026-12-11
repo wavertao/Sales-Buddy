@@ -31,7 +31,9 @@ export function ProjectBreakdown({ editor, intake }: { editor: DeliveryEditor; i
       {['拆标分解表', '解析概况', '已排除'].map(name => <button type="button" key={name} className={name===sub?'on':''} onClick={()=>setSub(name)}>{name}{name==='拆标分解表' && <span>{items.length}</span>}{name==='已排除' && <span>0</span>}</button>)}
     </nav><div className="tb-subtabs-right"><button type="button" className="p9-btn kind-outline size-sm" onClick={()=>setSub('解析概况')}>招标文件</button></div></div>
     <div className="tb-tabbody">
-      {sub==='拆标分解表' && <TenderBreakdown result={emptyResult} items={items} excludedCount={0}/>}
+      {sub==='拆标分解表' && <TenderBreakdown result={emptyResult} items={items} excludedCount={0} unparsed={
+        <div className="tb-unparsed"><b>还没有解析招标文件</b><span>下面是交付计划模板里的交付物，暂时没有挂客户需求。解析后，需求会自动归到对应交付物下。</span>
+          <button type="button" className="p9-btn kind-primary size-sm" onClick={()=>setSub('解析概况')}>上传招标文件</button></div>}/>}
       {sub==='解析概况' && intake}
       {sub==='已排除' && <div className="tb-empty">暂无已排除条款</div>}
     </div>{editor.settings}

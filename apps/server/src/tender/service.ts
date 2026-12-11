@@ -10,6 +10,7 @@ import { getRules, ruleSnapshot } from './rules.ts';
 import { parsePackage } from './pipeline.ts';
 import { makeJudge } from './judge.ts';
 import type { SourceFile } from './extract.ts';
+import { collectSubmission } from './submission.ts';
 
 /**
  * 样本目录：默认是仓库上一级的「招标文件样本」（D:\AICRM\招标文件样本），可用 TENDER_SAMPLE_DIR 覆盖。
@@ -88,7 +89,11 @@ async function persistRun(by: string, name: string, files: SourceFile[], source:
   const rules = getRules();
   // 没配模型就走规则，结果上会明确标「未经模型复核」
   const judge = rules.judge.enabled && modelStatus().configured ? makeJudge() : undefined;
-  const result = await parsePackage(rules, name, files, source, { judge, onProgress, projectType, onExcluded: (runId, excluded) => put('tender_excluded', runId, excluded) });
+  const submission = collectSubmission(files);
+  const result = await parsePackage(rules, name, files.map((file) => ({ ...file, layout: submission.layout })), source, {
+    judge, onProgress, projectType, onExcluded: (runId, excluded) => put('tender_excluded', runId, excluded),
+  });
+  result.submission = submission.scan();
   if (sampleId) result.sampleId = sampleId;
   for (const f of files) {
     const target = join(uploadRoot(result.id), ...safeSegments(f.path || f.name));

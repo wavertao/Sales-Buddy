@@ -68,6 +68,12 @@ export interface CkItem {
   enabled: boolean;
   /** 缺省视为「全部」 */
   applicability?: Applicability[];
+  /** 审查要点：把一大段审查要求拆成逐条要点，AI 逐点核对（后端 014）；旧数据没有时只有 ask */
+  points?: string[];
+  /** 默认风险等级：命中红线之外，这个审查项没有别的依据时的影响等级；缺省由 AI 判 */
+  defaultLevel?: RiskLevel;
+  /** 首轮必审：收到标书后先审这些，列表里排最前 */
+  firstRound?: boolean;
 }
 export interface StandardEntry { id: string; code: string; status: 'have' | 'missing' | 'version'; expires?: string; note?: string }
 /** 页面编辑的那部分规则；其余字段（系统设置里的）原样带回，不在这里改 */

@@ -1,0 +1,311 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import express, { type ErrorRequestHandler } from 'express';
+import { AppError, type User } from '../packages/contracts/index.ts';
+import type { DeliveryBoard } from '../packages/contracts/bid-delivery.ts';
+import type { DeliverySource } from '../packages/contracts/delivery-source.ts';
+import type { BidDoc, BidItem, BidTask, Clarification, P9Bid } from '../packages/contracts/p9.ts';
+import type { DecompItem, ExcludedClause, TenderJob, TenderParseResult } from '../packages/contracts/tender.ts';
+
+const temp = mkdtempSync(join(tmpdir(), 'data-test-p9-requirements-'));
+process.env.DATABASE_PATH = join(temp, 'test.sqlite');
+process.env.SALES_BUDDY_TEST_MODE = '1';
+process.env.MODEL_API_KEY = '';
+const { db, record, saveRecord } = await import('../apps/server/src/db.ts');
+const { p9Routes } = await import('../apps/server/src/p9/routes.ts');
+const { tenderRoutes } = await import('../apps/server/src/tender/routes.ts');
+const admin: User = { id: 'requirements-admin', name: '需求管理员', role: 'admin', teamId: 'requirements' };
+const sales: User = { id: 'requirements-sales', name: '交付物主责', role: 'sales', teamId: 'requirements' };
+const customerId = 'requirements-customer';
+const app = express();
+app.use(express.json());
+app.use((_req, res, next) => { res.locals.user = _req.get('X-Test-Sales') ? sales : admin; next(); });
+app.use('/api', p9Routes, tenderRoutes);
+const handleError: ErrorRequestHandler = (err, _req, res, _next) => {
+  res.status(err instanceof AppError ? err.http : err.name === 'ZodError' ? 400 : 500).json({ message: err.message });
+};
+app.use(handleError);
+
+let server: ReturnType<typeof app.listen>;
+let origin: string;
+before(async () => {
+  saveRecord({ id: customerId, customerId, type: 'customer', name: '需求验收客户', ownerId: sales.id });
+  server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  origin = 'http://127.0.0.1:' + address.port + '/api';
+});
+after(async () => {
+  if (server?.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  db.close();
+  rmSync(temp, { recursive: true, force: true });
+});
+
+async function request<T = unknown>(path: string, status = 200, init?: RequestInit): Promise<T> {
+  const response = await fetch(origin + path, init);
+  const body = await response.text();
+  assert.equal(response.status, status, path + ': ' + body);
+  return JSON.parse(body) as T;
+}
+function write<T = unknown>(path: string, body: unknown, method = 'POST', status = 200, asSales = false) {
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  if (asSales) headers.set('X-Test-Sales', '1');
+  return request<T>(path, status, { method, headers, body: JSON.stringify(body) });
+}
+
+type Bundle = { doc: BidDoc; result: TenderParseResult; items: BidItem[] };
+const bundle = (bid: string) => request<Bundle>(bid + '/tender');
+const excluded = (bid: string) => request<ExcludedClause[]>(bid + '/tender/excluded');
+const clarifications = async (bid: string, key?: string) => (await request<Clarification[]>(bid + '/clarifications'))
+  .filter(row => row.source === 'compliance' && (!key || row.clauseKey === key));
+const board = async (bid: string) => (await request<DeliveryBoard>(bid + '/delivery')).stages.flatMap(stage => stage.tasks);
+const deliveryPath = (bid: string, id: string) => bid + '/delivery/' + encodeURIComponent(id);
+const sourcePath = (bid: string, task: string) => deliveryPath(bid, task) + '/sources';
+const writeCompliance = <T = DeliverySource[]>(bid: string, task: string, source: string, body: unknown, status = 200, asSales = false) =>
+  write<T>(sourcePath(bid, task) + '/' + encodeURIComponent(source) + '/compliance', body, 'PATCH', status, asSales);
+const review = (bid: string, clause: DecompItem, changes: object, status = 200) => write<Bundle>(
+  bid + '/tender/clauses/' + encodeURIComponent(clause.clauseKey!), { isRequirement: true, category: clause.category, strength: clause.strength, ...changes }, 'PATCH', status);
+const counts = (item: BidItem) => [item.validCount, item.tbcCount, item.complianceDone, item.deviationCount, item.clarifyCount];
+
+const original = '投标人必须提供 UL9540A 大规模燃烧测试报告，否则按无效投标处理。';
+const tenderText = `第一章 招标公告
+项目规模 200MW/400MWh，投标截止时间：2027年3月20日 10:00。
+第四章 技术要求
+4.1 ★${original}
+第五章 商务条款
+5.1 投标人须提交投标保证金 500000 元，未提交的否决其投标。`;
+async function uploadTender(bid: string, version = '初版', text = tenderText) {
+  const data = new FormData();
+  data.set('name', version);
+  data.append('files', new Blob([text], { type: 'text/plain' }), '招标文件正文.txt');
+  const job = await request<TenderJob>(bid + '/tender/upload', 200, { method: 'POST', body: data });
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const latest = await request<TenderJob>('/tender/jobs/' + job.id);
+    assert.notEqual(latest.status, 'failed', latest.error);
+    if (latest.status === 'done') {
+      const current = await bundle(bid);
+      assert.equal(current.result.id, latest.runId);
+      return current;
+    }
+    await delay(15);
+  }
+  throw new Error('招标文件解析超时');
+}
+async function createBid(projectName: string) {
+  const result = await write<P9Bid>('/bids', { customerId, projectName, tenderSide: 'AC', deadlineAt: '2027-03-30T14:00:00+08:00' }, 'POST', 201);
+  return '/bids/' + result.id;
+}
+function fireClause(current: Bundle) {
+  const clause = current.result.items.find(row => row.text.includes('UL9540A'));
+  assert.ok(clause?.clauseKey, '正文应解析出消防测试条款');
+  return clause;
+}
+function itemFor(current: Bundle, clause: DecompItem) {
+  const item = current.items.find(row => Array.isArray(row.requirementIds) && row.requirementIds.includes(clause.id));
+  assert.ok(item?.tenderKey, '消防条款应归入交付物');
+  return item;
+}
+async function taskFor(bid: string, recorded: BidItem | BidTask) {
+  const task = (await board(bid)).find(row => row.recordId === recorded.id);
+  assert.ok(task, '看板应显示 ' + recorded.id);
+  return task;
+}
+async function sourceFor(bid: string, task: string, key: string) {
+  const source = (await request<DeliverySource[]>(sourcePath(bid, task))).find(row => row.clauseKey === key);
+  assert.ok(source, '需求来源中应有 ' + key);
+  return source;
+}
+const uploadFile = (bid: string, task: string, status: number) => request<{ message: string }>(deliveryPath(bid, task) + '/file', status, {
+  method: 'POST', body: '已处理的交付文件',
+  headers: { 'Content-Type': 'application/octet-stream', 'X-Delivery-Filename': 'response.txt', 'X-Delivery-Revision': '0' },
+});
+
+test('012.1–2 有效性和整理内容刷新、重传后仍生效，排除与捞回保留原文', async () => {
+  const bid = await createBid('拆标有效性');
+  const first = await uploadTender(bid);
+  const initial = fireClause(first);
+  const refined = '提交消防测试报告';
+  const show = (current: Bundle) => {
+    const row = fireClause(current);
+    assert.deepEqual([row.clauseKey, row.validity, row.text, row.refined, row.validityBy, row.refinedBy],
+      [initial.clauseKey, 'valid', initial.text, refined, admin.name, admin.name]);
+    assert.ok(Number.isFinite(Date.parse(row.validityAt!)));
+    assert.equal(itemFor(current, row).validCount, 1);
+  };
+  show(await review(bid, initial, { validity: 'valid', refined, text: '不得覆盖原文' }));
+  show(await bundle(bid));
+  const next = await uploadTender(bid, '加一条新版内容', tenderText + '\n6.1 投标人必须提供运行维护手册。');
+  assert.notEqual(next.result.id, first.result.id);
+  show(next);
+
+  const removed = await review(bid, fireClause(next), { validity: 'na', party: 'owner', naReason: 'owner' });
+  assert.ok(!removed.result.items.some(row => row.clauseKey === initial.clauseKey));
+  const inExcluded = (await excluded(bid)).find(row => row.clauseKey === initial.clauseKey);
+  assert.equal(inExcluded?.naReason, 'owner');
+  assert.equal(inExcluded.text, initial.text);
+  const rescued = await review(bid, initial, { party: 'bidder' });
+  show(rescued);
+  assert.ok(!(await excluded(bid)).some(row => row.clauseKey === initial.clauseKey));
+  const cleared = await review(bid, fireClause(rescued), { refined: '' });
+  assert.equal(fireClause(cleared).refined || '', '');
+});
+
+test('012.3 人工新增必须提供正整数页码和有效交付物，重传后同组保留，BSD 待审时拦截', async () => {
+  const bid = await createBid('人工新增');
+  const current = await uploadTender(bid);
+  const initial = fireClause(current);
+  const item = itemFor(current, initial);
+  const path = bid + '/tender/requirements';
+  const draft = { workItemKey: item.tenderKey, fileName: initial.fileName, text: '配置额外的可燃气体探测器', refined: '加配探测器', section: '第四章' };
+  await write(path, draft, 'POST', 400);
+  await write(path, { ...draft, page: 0 }, 'POST', 400);
+  await write(path, { ...draft, page: 3, workItemKey: '不存在的交付物' }, 'POST', 400);
+  const add = await write<Bundle>(path, { ...draft, page: 3 }, 'POST', 201);
+  const manual = add.result.items.find(row => row.manual);
+  assert.ok(manual);
+  assert.match(manual.clauseKey!, /^manual:/);
+  assert.deepEqual([manual.source, manual.validity, manual.fileId, manual.fileName, manual.page, manual.section, manual.text, manual.refined, manual.category],
+    ['human', 'tbc', initial.fileId, draft.fileName, 3, draft.section, draft.text, draft.refined, initial.category]);
+  assert.equal(itemFor(add, manual).tenderKey, item.tenderKey);
+  assert.equal(itemFor(add, manual).tbcCount, 1);
+  const next = await uploadTender(bid, '人工新增后的新版');
+  const retained = next.result.items.find(row => row.clauseKey === manual.clauseKey);
+  assert.ok(retained?.manual);
+  assert.equal(itemFor(next, retained).tenderKey, item.tenderKey);
+  await write(bid + '/tender/bsd/submit', {});
+  const locked = await write<{ message: string }>(path, { ...draft, page: 4 }, 'POST', 409);
+  assert.match(locked.message, /BSD/);
+});
+
+test('012.4、6 主责评估、导出偏差、重传共享状态，待评估阻止上传', async () => {
+  const bid = await createBid('能否达成');
+  const current = await uploadTender(bid);
+  const clause = fireClause(current);
+  const checked = await review(bid, clause, { validity: 'valid', refined: '提交消防测试正式报告' });
+  const item = itemFor(checked, clause);
+  const task = await taskFor(bid, item);
+  const source = await sourceFor(bid, task.id, clause.clauseKey!);
+  assert.deepEqual([source.text, source.refined], [clause.text, '提交消防测试正式报告']);
+  await writeCompliance(bid, task.id, source.id, { compliance: 'comply' }, 403, true);
+  saveRecord({ ...record(item.id), assigneeId: sales.id });
+
+  const initialUpload = await uploadFile(bid, task.id, 409);
+  assert.match(initialUpload.message, /还有 1 条需求未填能否达成/);
+  for (const compliance of ['not_comply', 'partial', 'clarify']) {
+    await writeCompliance(bid, task.id, source.id, { compliance }, 400, true);
+  }
+  const deviation = '已完成小规模测试，尚未取得大规模报告';
+  const sources = await writeCompliance(bid, task.id, source.id, { compliance: 'not_comply', deviation }, 200, true);
+  const savedSource = sources.find(row => row.id === source.id);
+  assert.deepEqual([savedSource?.compliance, savedSource?.deviation, savedSource?.complianceBy],
+    ['not_comply', deviation, sales.id]);
+  assert.ok(Number.isFinite(Date.parse(savedSource!.complianceAt!)));
+  const newest = await bundle(bid);
+  assert.deepEqual(counts(itemFor(newest, clause)), [1, 0, 1, 1, 0]);
+
+  // 在 Node 中直接验证真实导出函数组装的表格，样式文件由浏览器入口加载。
+  const styles = registerHooks({
+    load(url, context, nextLoad) {
+      if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true };
+      return nextLoad(url, context);
+    },
+  });
+  try {
+    const { breakdownSheets } = await import('../apps/web/src/tender/export-xlsx.ts');
+    const sheet = breakdownSheets(newest.result, newest.items, await excluded(bid)).find(row => row.name === '偏差表');
+    assert.ok(sheet?.rows.some(row => row.cells.includes(deviation) && row.cells.includes(clause.text)));
+  } finally {
+    styles.deregister();
+  }
+
+  const reuploaded = await uploadTender(bid, '评估后的新版');
+  const latestClause = fireClause(reuploaded);
+  assert.deepEqual([latestClause.compliance, latestClause.deviation], ['not_comply', deviation]);
+  const latest = await taskFor(bid, itemFor(reuploaded, latestClause));
+  const latestSource = await sourceFor(bid, latest.id, latestClause.clauseKey!);
+  assert.deepEqual([latestSource.compliance, latestSource.deviation], ['not_comply', deviation]);
+  await writeCompliance(bid, latest.id, latestSource.id, { compliance: 'pending' });
+  assert.match((await uploadFile(bid, latest.id, 409)).message, /还有 1 条需求未填能否达成/);
+  await writeCompliance(bid, latest.id, latestSource.id, { compliance: 'comply' });
+  await uploadFile(bid, latest.id, 200);
+  await write(deliveryPath(bid, latest.id) + '/review', { action: 'approve', revision: 1 });
+  await writeCompliance(bid, latest.id, latestSource.id, { compliance: 'pending' }, 409);
+});
+
+test('012.5 与轮次联动：澄清不重复，归任务轮，回退保留，复制共享符合性', async () => {
+  const bid = await createBid('轮次联动需求');
+  const current = await uploadTender(bid);
+  const clause = fireClause(current);
+  const confirmed = await review(bid, clause, { validity: 'valid' });
+  const item = itemFor(confirmed, clause);
+  const firstTask = await taskFor(bid, item);
+  const key = clause.clauseKey!;
+  const source = await sourceFor(bid, firstTask.id, key);
+  await writeCompliance(bid, firstTask.id, source.id, { compliance: 'partial', deviation: '报告尚待盖章' });
+
+  const second = await write<{ copiedTasks: BidTask[] }>(bid + '/rounds', { name: '复制一轮', carryDeliveryTaskIds: [firstTask.id], lockPrevious: true }, 'POST', 201);
+  assert.equal(second.copiedTasks.length, 1);
+  const lockedEdit = await writeCompliance<{ message: string }>(bid, firstTask.id, source.id, { compliance: 'comply' }, 409);
+  assert.match(lockedEdit.message, /R1 已锁定/);
+
+  const copied = await taskFor(bid, second.copiedTasks[0]);
+  assert.equal(copied.roundNo, 2);
+  const copiedSource = await sourceFor(bid, copied.id, key);
+  assert.deepEqual([copiedSource.compliance, copiedSource.deviation], ['partial', '报告尚待盖章']);
+  await writeCompliance(bid, copied.id, copiedSource.id, { compliance: 'pending' });
+  assert.match((await uploadFile(bid, firstTask.id, 409)).message, /R1 已锁定/);
+  await write(bid + '/rounds', { name: '现在的第三轮' }, 'POST', 201);
+  const question = '能否接受分阶段提交测试报告？';
+  await writeCompliance(bid, copied.id, copiedSource.id, { compliance: 'clarify', clarification: question });
+  const [created] = await clarifications(bid, key);
+  assert.ok(created);
+  assert.equal(created.roundNo, 2);
+  assert.ok(created.question.includes(question));
+  assert.match(created.question, /UL9540A|燃烧测试报告/);
+  assert.equal((await sourceFor(bid, firstTask.id, key)).compliance, 'clarify');
+
+  const changed = '正式报告能否在交标后补交？';
+  await writeCompliance(bid, copied.id, copiedSource.id, { compliance: 'clarify', clarification: changed });
+  const updated = await clarifications(bid, key);
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0].id, created.id);
+  assert.equal(updated[0].roundNo, 2);
+  assert.ok(updated[0].question.includes(changed));
+  assert.deepEqual(counts(itemFor(await bundle(bid), clause)), [1, 0, 1, 0, 1]);
+
+  await write(bid + '/rounds/rollback', { toRoundNo: 1, reason: '退回首轮复核' });
+  assert.deepEqual(await clarifications(bid, key), updated);
+  assert.ok(!(await board(bid)).some(row => row.recordId === second.copiedTasks[0].id));
+});
+
+test('012.5 改为其他符合性时取消未发送的澄清，保留已经答复的澄清', async () => {
+  const bid = await createBid('澄清状态');
+  const current = await uploadTender(bid);
+  const clause = fireClause(current);
+  const confirmed = await review(bid, clause, { validity: 'valid' });
+  const task = await taskFor(bid, itemFor(confirmed, clause));
+  const source = await sourceFor(bid, task.id, clause.clauseKey!);
+  const ask = () => writeCompliance(bid, task.id, source.id, { compliance: 'clarify', clarification: '能否延后提交报告？' });
+  const resolve = () => writeCompliance(bid, task.id, source.id, { compliance: 'comply' });
+  await ask();
+  const [unsent] = await clarifications(bid, clause.clauseKey);
+  assert.ok(unsent);
+  await resolve();
+  assert.equal((await clarifications(bid, clause.clauseKey)).length, 0);
+  assert.equal(record(unsent.id).status, 'cancelled');
+
+  await ask();
+  const [sent] = await clarifications(bid, clause.clauseKey);
+  assert.equal(sent.id, unsent.id);
+  await write(bid + '/clarifications/' + sent.id + '/status', { status: 'answered', answer: '可以延期一天。' });
+  await resolve();
+  const [retained] = await clarifications(bid, clause.clauseKey);
+  assert.deepEqual([retained?.id, retained?.status, retained?.answer], [sent.id, 'answered', '可以延期一天。']);
+});

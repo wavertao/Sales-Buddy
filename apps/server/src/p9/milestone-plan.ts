@@ -1,7 +1,7 @@
 import type { P9Bid, BidItem, BidTask } from '../../../../packages/contracts/p9.ts';
 import { inheritTenderPlan, packageDates, type MilestoneSettings } from '../../../../packages/contracts/tender-milestones.ts';
 import { record, db } from '../db.ts';
-import { children, saveChild, saveBid } from './store.ts';
+import { children, roundsForBid, saveChild, saveBid } from './store.ts';
 import { buildPlanDraft } from './plan.ts';
 
 export function settingsForBid(bid: P9Bid) {
@@ -30,14 +30,17 @@ export function persistSchedule(bid: P9Bid, settings: MilestoneSettings) {
     if (settings.side === settings.selectedSide) {
       for (const step of [...milestones.values()]) milestones.set(step.title.replace(/^(AC|DC)侧 · /,''),step);
     }
+    const readOnly = new Set(roundsForBid(bid.id).filter((r) => r.locked || r.status === 'cancelled').map((r) => r.roundNo));
     const byId = new Map<string, string>();
     for (const item of children<BidItem>(bid.id,'bid_item')) {
+      if (item.status === 'cancelled' || readOnly.has(item.roundNo ?? 1)) continue;
       const step = milestones.get(item.title);
       if (!step) continue;
       byId.set(item.id,step.end);
       if (item.status !== 'done') saveChild({...item,start:step.start,end:step.end});
     }
     for (const task of children<BidTask>(bid.id,'bid_task')) {
+      if (task.source === 'round-carry' || readOnly.has(task.roundNo ?? 1)) continue;
       const end = (task.bidItemId ? byId.get(task.bidItemId) : undefined) ?? milestones.get(task.title)?.end;
       if (end !== undefined && task.status !== 'done' && task.status !== 'cancelled') saveChild({...task,dueAt:end});
     }

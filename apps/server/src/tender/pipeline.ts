@@ -23,7 +23,6 @@ import { mergeVerdict, type Merged } from './merge.ts';
  * 传了 judge 时第 4 步多一道：规则放宽筛出候选，模型逐批判断，merge.ts 决定采纳谁的结论。
  */
 
-const MAX_ITEMS = 1500;
 const MAX_OVERRIDES = 200;
 export const CLAUSE_TEXT_CAP = 600;
 const STRENGTH_RANK: Record<Strength, number> = { prohibited: 4, mandatory: 3, required: 2, recommended: 1 };
@@ -701,7 +700,7 @@ export function createTenderClauseAssessor(
     const fallback = ruleRequirement(clauseText, itemHits);
     const selectedId = verdict?.reviewItem && reviewById.has(verdict.reviewItem) ? verdict.reviewItem : undefined;
     const requirements = matched.length ? matched : [verdict?.isRequirement && (!decision || selectedId)
-      ? { text: clauseText, reviewItem: selectedId }
+      ? { text: clauseText, reviewItem: selectedId, alsoInvolved: verdict.alsoInvolved }
       : fallback];
     const rejectedModelSplit = verdict?.requirementsRejected ?? 0;
     const incompleteModelSplit = Boolean(verdict?.isRequirement) && (rejectedModelSplit > 0
@@ -732,7 +731,7 @@ export function createTenderClauseAssessor(
         });
         const supersededIds = new Set(superseded.flatMap(({ reviewItem }) => reviewItem && reviewById.has(reviewItem) ? [reviewItem] : []));
         const inferred = recovered.text === clauseText && confirmedWholeFallback
-          ? { text: recovered.text, reviewItem: confirmedWholeFallback }
+          ? { text: recovered.text, reviewItem: confirmedWholeFallback, alsoInvolved: verdict.alsoInvolved }
           : recovered.text === clauseText && groups.length && !supersededIds.size ? { text: recovered.text }
             : ruleRequirement(recovered.text, reviewHits(c.items, recovered.text));
         if (!inferred.reviewItem && supersededIds.size === 1) inferred.reviewItem = [...supersededIds][0];
@@ -941,7 +940,7 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
 
   const seen = new Set<string>();
   const excluded: ExcludedClause[] = [];
-  let items: DecompItem[] = [];
+  const items: DecompItem[] = [];
   const numericEvidence = new Map<DecompItem, { values: Verdict['values']; incompleteNumericEvidence: boolean }>();
   const assessClause = createTenderClauseAssessor(rules, c, reviewById);
   for (const { w, cl, tag, keep, itemHits, decision, clauseKey: key } of rows) {
@@ -988,14 +987,6 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
       it.needsReview = true; it.reviewReasons = [...(it.reviewReasons || []), ...r.reasons];
     },
   })), reviewItems);
-  const truncated = items.length > MAX_ITEMS;
-  if (truncated) {
-    warnings.push(`识别出 ${items.length} 条要求，按风险等级与效力顺序保留前 ${MAX_ITEMS} 条`);
-    const prec = new Map(work.map((w) => [w.file.id, w.file.precedence]));
-    items = items
-      .map((it, i) => ({ it, i, rank: Math.max(0, ...it.risks.map((r) => SEVERITY_RANK[r.severity])) * 1000 + (it.strength === 'prohibited' ? 500 : 0) + (prec.get(it.fileId) || 0) * 5 + it.score }))
-      .sort((a, b) => b.rank - a.rank).slice(0, MAX_ITEMS).sort((a, b) => a.i - b.i).map((x) => x.it);
-  }
   items.forEach((it, i) => { it.no = i + 1; it.id = `R${String(i + 1).padStart(4, '0')}`; });
 
   if (!deadlineIso) warnings.push('没有识别到投标截止时间，分解表的倒排截止日留空');
@@ -1022,7 +1013,7 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
       items: items.length, mandatory,
       risks, byCategory, conflicts: fields.filter((f) => f.status === 'conflict').length,
     },
-    warnings, truncated, duplicateFiles: dedupe.skipped,
+    warnings, truncated: false, duplicateFiles: dedupe.skipped,
     reviewItems: reviewItems.map((i) => ({ id: i.id, name: i.name, category: i.moduleId, owner: i.owner })),
   };
 }

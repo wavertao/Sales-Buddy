@@ -6,7 +6,12 @@ import { responsibilityTable, worksheetTables, type TableRow, type StructuredRow
 import type { ExtractStatus } from '../../../../packages/contracts/tender.ts';
 
 /** 第一步：把整包里每个文件抽成按页的纯文本。只做抽取，不做判断。 */
-export type SourceFile = { name: string; path: string; bytes: Uint8Array };
+export type SourceFile = { name: string; path: string; bytes: Uint8Array; layout?: LayoutObserver };
+export type ArchiveLayoutEntry = { path: string; directory: boolean };
+export type LayoutObserver = {
+  archive: (name: string, entries: ArchiveLayoutEntry[]) => void;
+  text: (name: string, pages: ExtractedPage[]) => void;
+};
 export type ExtractedPage = {
   page: number; text: string; worksheet?: string; rows?: WorksheetRow[]; structuredRows?: StructuredRow[];
 };
@@ -248,6 +253,7 @@ export async function extractFile(f: SourceFile, maxPages: number, minChars: num
     } else {
       return [{ ...base, status: 'unsupported', note: `不支持 .${ext || '无扩展名'} 格式`, pages: [], totalPages: 0 }];
     }
+    f.layout?.text(f.path, pages);
     const textPages = pages.filter((p) => p.text.replace(/\s/g, '').length >= minChars).length;
     let status: ExtractStatus = 'ok';
     // 只有 PDF 才有「扫描件」一说；表格 / 文本文件内容少只是内容少
@@ -263,14 +269,16 @@ export async function extractFile(f: SourceFile, maxPages: number, minChars: num
 /** 压缩包：展开一层，逐个文件按上面的规则抽取，路径记成「包名/内部路径」。 */
 async function extractZip(f: SourceFile, maxPages: number, minChars: number, dedupe?: Dedupe): Promise<Extracted[]> {
   const zip = await JSZip.loadAsync(f.bytes);
-  const entries = Object.values(zip.files).filter((e) => !e.dir).slice(0, ZIP_MAX_ENTRIES);
+  const all = Object.values(zip.files);
+  f.layout?.archive(f.path, all.slice(0, 5000).map((e) => ({ path: e.name, directory: e.dir })));
+  const entries = all.filter((e) => !e.dir).slice(0, ZIP_MAX_ENTRIES);
   const out: Extracted[] = [];
   const before = dedupe?.skipped || 0;
   for (const e of entries) {
     const inner = e.name.split('/').pop() || e.name;
     if (extOf(inner) === 'zip') continue;
     const bytes = await e.async('uint8array');
-    out.push(...(await extractFile({ name: inner, path: `${f.path}/${e.name}`, bytes }, maxPages, minChars, dedupe)));
+    out.push(...(await extractFile({ name: inner, path: `${f.path}/${e.name}`, bytes, layout: f.layout }, maxPages, minChars, dedupe)));
   }
   // 全部是重复文件时什么都不登记，提示由调用方统一给
   if (!out.length && dedupe && dedupe.skipped > before) return out;

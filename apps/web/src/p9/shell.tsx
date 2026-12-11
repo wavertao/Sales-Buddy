@@ -10,9 +10,9 @@ import { cx } from './ui';
 
 /** 详情页顶栏 + 节点条 + 11 个 Tab。 */
 export function DetailHeader({ right }: { right?: React.ReactNode }) {
-  const { bid, node, setView, tab, setTab, setModal, notify, live, call, dockOpen, setDockOpen } = useP9();
+  const { bid, node, setView, tab, setTab, setModal, notify, live, call, dockOpen, setDockOpen, curRound: round } = useP9();
   const daysLeft = live?.daysLeft ?? 12;
-  const curRound = 'R2';
+  const curRound = `${round.no} · ${round.label}`;
   return (
     <>
       <div className="p9-topbar">

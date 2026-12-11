@@ -312,6 +312,10 @@ test('旧版 DOR 条目的活动规则、草稿和历史快照读取时清理，
     put('tender_item_trials', legacyItem.id, { itemId: legacyItem.id, ...currentTrial });
     const published = publishChecklistDraft(admin, { draftRev: second.draftRev });
     assert.equal(published.forced, undefined);
+    assert.deepEqual(getRules(), JSON.parse(JSON.stringify(published)));
+    const persisted = JSON.parse(JSON.stringify({ ...published, legacyTrialItemIds: [] }));
+    assert.deepEqual(get('tender_rules', 'active'), persisted);
+    assert.deepEqual(get('tender_rules_history', 'v' + published.version), persisted);
     assert.deepEqual(checklistLegacyTrialItemIds(getRules()), []);
     assert.deepEqual(checklistUnverifiedItems(getRules()), {});
     assert.deepEqual(checklistTrialSummaries(getRules().items), { [legacyItem.id]: currentTrial });

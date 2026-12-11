@@ -1,5 +1,5 @@
 import type {
-  ChatMsg, Checklist, ChecklistModule, ChecklistOp, CkItem, DeliverableMode, ModuleDefaults, RedLine, RiskLevel, Role,
+  Applicability, ChatMsg, Checklist, ChecklistModule, ChecklistOp, CkItem, DeliverableMode, ModuleDefaults, RedLine, RiskLevel, Role,
   StandardEntry, TrialBidOption, TrialReport, TrialRow,
 } from './types';
 import { DEFAULT_ROLES, LEGACY_ROLES, ROLE_ALIAS } from './types';
@@ -150,7 +150,7 @@ export function describeOp(o: ChecklistOp, cl: Checklist): [string, string] {
     case 'setTerms': return ['检索词', `${name(o.itemId)}：${o.terms.slice(0, 6).join('、')}${o.terms.length > 6 ? ' …' : ''}`];
   }
 }
-const FIELD_NAME: Record<string, string> = { name: '名称', ask: '要审什么', owner: '建议主责人', supporters: '支持人', typicalResponses: '典型所需应答', terms: '检索词', enabled: '启用', moduleId: '模块', subcategoryId: '子类别' };
+const FIELD_NAME: Record<string, string> = { name: '名称', ask: '要审什么', owner: '建议主责人', supporters: '支持人', typicalResponses: '典型所需应答', terms: '检索词', points: '审查要点', defaultLevel: '默认风险等级', firstRound: '首轮必审', enabled: '启用', moduleId: '模块', subcategoryId: '子类别' };
 
 export function newModule(name: string, order: number, defaults?: Partial<ModuleDefaults>): ChecklistModule {
   return {
@@ -159,6 +159,46 @@ export function newModule(name: string, order: number, defaults?: Partial<Module
     subcategories: [],
     deliverables: [{ id: uid('dl'), name: `${name}响应表`, mode: 'carry', owner: defaults?.owner || 'SC' }],
   };
+}
+/**
+ * 推荐补充的审查项（来自 RFQ 技术审查清单对照）：Retrofit / Repowering / 光储专项、并网仿真模型、控制权限。
+ * 走草稿 → 试跑 → 发布，页面上点「补充推荐专项」加进当前模块，加完都能改。
+ */
+export const PRESET_ITEMS: { name: string; ask: string; points: string[]; applicability?: Applicability[]; firstRound?: boolean; defaultLevel?: RiskLevel; owner: Role; terms: string[] }[] = [
+  { name: 'Retrofit / Repowering 既有设备兼容', ask: '改造或增容项目中，新设备与既有设备、既有并网点的兼容性', owner: 'SC', defaultLevel: 'high',
+    points: ['既有 PCS / 变压器 / 开关设备的型号、容量和剩余寿命是否有资料', '新旧系统的通信协议和控制接口是否兼容', '既有设备的责任边界：谁负责检测、改造和保证', '改造期间既有设备停机和并网点容量限制'],
+    terms: ['retrofit', 'repowering', 'existing equipment', 'existing plant', 'brownfield', '既有设备', '改造', '增容'] },
+  { name: '光储项目共享变压器与联合控制', ask: '光储一体项目中储能与光伏共用变压器、并网点时的容量分配和联合控制', owner: 'SC', defaultLevel: 'high',
+    points: ['共享变压器和并网点的容量上限，储能与光伏谁优先', '光伏限电 / 储能充电的联合控制策略和责任方', '联合并网性能要求（功率因数、爬坡率、FRT）按谁计量', '光伏与储能的计量点和分摊损耗'],
+    terms: ['co-located', 'hybrid', 'solar plus storage', 'PV + BESS', 'shared transformer', 'shared POI', '光储', '共享变压器', '联合控制'] },
+  { name: '并网仿真模型（PSCAD / PSS/E）', ask: '客户或电网要求提供的并网仿真模型、交付节点和验证要求', owner: 'SC', defaultLevel: 'high', firstRound: true,
+    points: ['要求的模型类型：PSCAD / PSS/E / PowerFactory / DIgSILENT', '模型交付时间节点和版本（投标 / 合同后 / 并网前）', '模型是否需要经电网认可或现场测试验证', '模型保密和 IP 要求'],
+    terms: ['PSCAD', 'PSS/E', 'PowerFactory', 'DIgSILENT', 'simulation model', 'dynamic model', 'EMT model', 'RMS model', '仿真模型', '并网模型'] },
+  { name: '控制权限与控制层级', ask: '谁拥有对储能的调度控制权：业主 EMS、EPC 的 PPC、电网调度', owner: 'SC', defaultLevel: 'medium',
+    points: ['控制层级：电网调度 → 业主 EMS → PPC → 储能系统，各层谁说了算', '本地 / 远程控制权限切换和优先级', '调度指令的响应时间和接口协议', '网络安全对远程控制权限的要求'],
+    terms: ['control authority', 'control hierarchy', 'dispatch', 'PPC', 'power plant controller', 'EMS', 'remote control', '控制权限', '调度控制'] },
+];
+/** 补充欧洲叫法和「第 N 年可用容量」的检索词，按审查项名称里的关键词匹配 */
+export const PRESET_TERMS: { match: string; terms: string[] }[] = [
+  { match: '并网规范', terms: ['grid code', 'RfG', 'Requirements for Generators', 'G99', 'G98', 'NC RfG', 'VDE-AR-N 4110', 'VDE-AR-N 4120'] },
+  { match: '可用能量容量', terms: ['POI', 'Year N', 'end of life', 'EOL', 'usable energy at POI', 'guaranteed capacity at year'] },
+];
+/** 把推荐项加进指定模块（已有同名的跳过），并给匹配的审查项补检索词；返回新清单和说明 */
+export function applyPresets(cl: Checklist, moduleId: string): { next: Checklist; added: string[]; termsAdded: string[] } {
+  const added: string[] = [], termsAdded: string[] = [];
+  const items = cl.items.map((i) => {
+    const p = PRESET_TERMS.find((x) => i.name.includes(x.match));
+    const fresh = p ? p.terms.filter((t) => !i.terms.some((o) => o.toLowerCase() === t.toLowerCase())) : [];
+    if (!fresh.length) return i;
+    termsAdded.push(`${i.name}（+${fresh.length}）`);
+    return { ...i, terms: [...i.terms, ...fresh] };
+  });
+  for (const p of PRESET_ITEMS) {
+    if (items.some((i) => i.name === p.name)) continue;
+    items.push({ ...emptyItem(moduleId), name: p.name, ask: p.ask, points: p.points, applicability: p.applicability, firstRound: p.firstRound, defaultLevel: p.defaultLevel, owner: p.owner, terms: p.terms });
+    added.push(p.name);
+  }
+  return { next: { ...cl, items }, added, termsAdded };
 }
 export const emptyItem = (moduleId: string, subcategoryId?: string): CkItem => ({
   id: uid('ri'), moduleId, subcategoryId, name: '新审查项', ask: '', supporters: [], typicalResponses: [], redLines: [], terms: [], enabled: true,
