@@ -13,6 +13,7 @@ import {
   planItemSchema, regenerateSchema, rescheduleSchema, reviewSchema, rollbackRoundSchema, roundNoSchema, strategySchema, submitSchema, todoSchema,
 } from '../../../../packages/contracts/p9.ts';
 import * as S from './service.ts';
+import { tenderMultipartSources } from '../tender/service.ts';
 
 /**
  * P9 路由：挂载方式（由协调人统一接线，本文件不改 index.ts）：
@@ -26,7 +27,7 @@ const r = p9Routes;
 r.use(deliveryRoutes);
 const u = (_req: express.Request, res: express.Response) => res.locals.user;
 const q = (req: express.Request) => req.query as Record<string, string>;
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 120 * 1024 * 1024, files: 60, fields: 4 } });
+const upload = multer({ storage: multer.memoryStorage(), preservePath: true, limits: { fileSize: 120 * 1024 * 1024, files: 60, fields: 4 } });
 const parse = <T>(schema: z.ZodType<T>, body: unknown): T => schema.parse(body);
 
 r.get('/bids', (req, res) => res.json(S.listBids(u(req, res), q(req))));
@@ -134,10 +135,7 @@ r.post('/bids/:id/ai/plan', async (req, res) => res.json(await S.aiPlanRoute(u(r
 r.get('/bids/:id/tender', (req, res) => res.json(S.tenderForBid(u(req, res), req.params.id)));
 r.post('/bids/:id/tender/parse', (req, res) => res.json(S.startTenderJobForBid(u(req, res), req.params.id, z.object({ sample: z.string().min(1).max(400), projectType: z.enum(TENDER_PROJECT_TYPES).optional(), roundNo: roundNoSchema.optional() }).parse(req.body))));
 r.post('/bids/:id/tender/upload', upload.array('files', 60), (req, res) => {
-  const files = ((req.files as Express.Multer.File[]) || []).map((f) => {
-    const name = Buffer.from(f.originalname, 'latin1').toString('utf8');
-    return { name: name.split(/[\\/]/).pop()!, path: name, bytes: new Uint8Array(f.buffer) };
-  });
+  const files = tenderMultipartSources((req.files as Express.Multer.File[]) || []);
   const { name, projectType, roundNo } = z.object({
     name: z.string().optional(), projectType: z.enum(TENDER_PROJECT_TYPES).optional(),
     roundNo: z.preprocess((value) => typeof value === 'string' ? Number(value) : value, roundNoSchema).optional(),

@@ -9,7 +9,7 @@ import { callJudgeModel, clauseKey, isExactSourceFragment, makeJudge, type Model
 import { parsePackage } from './pipeline.ts';
 import { checklistLegacyTrialItemIds, getChecklistDraft, getRules } from './rules.ts';
 import { getRun, loadRunSources } from './service.ts';
-import { CHECKLIST_TRIAL_LOGIC_VERSION, getTrialReport, saveTrialReport } from './checklist-trial-reports.ts';
+import { CHECKLIST_TRIAL_LOGIC_VERSION, getTrialReport, requiresCurrentTrialLogic, saveTrialReport } from './checklist-trial-reports.ts';
 
 const jobs = 'tender_full_trials';
 type StoredJob = FullTrialJob & { bidIds: string[]; startedAt: number };
@@ -50,8 +50,8 @@ const outcomeOrder: Outcome[] = ['veto', 'high', 'medium', 'low', 'normal', 'non
 const highestOutcome = (levels: Outcome[]) => outcomeOrder.find((level) => levels.includes(level)) ?? 'none';
 
 function sameSource(historical: DecompItem | ExcludedClause, current: DecompItem, oldFileId: string | undefined) {
-  return historical.fileId === oldFileId && historical.page === current.page &&
-    historical.section === current.section && historical.location === current.location;
+  // Chapter recognition can rename the display label for the same source clause.
+  return historical.fileId === oldFileId && historical.page === current.page && historical.location === current.location;
 }
 
 function compareBid(sample: Sample, current: TenderParseResult, items: ReviewItem[],
@@ -255,7 +255,7 @@ export function startFullTrial(
   const items = draft.items.filter((item) => {
     if (scope === 'all') return item.enabled;
     const hash = checklistItemHash(item);
-    const trial = getTrialReport(item.id, hash, legacyIds.has(item.id));
+    const trial = getTrialReport(item.id, hash, requiresCurrentTrialLogic(item, legacyIds));
     if (legacyIds.has(item.id)) return trial?.itemHash !== hash || !trial.passed;
     return hash !== publishedHashes.get(item.id) && hash !== trial?.itemHash;
   });
@@ -284,8 +284,8 @@ export function startFullTrial(
     for (const [index, sample] of selected.entries()) {
       if (signal.aborted || !items.length) break;
       try {
-        const { files, projectType } = loadRunSources(sample.run);
-        const result = await parsePackage(draft, sample.run.packageName, files, sample.run.source, { judge, projectType, onProgress: (progress) => {
+        const { files, projectType, clauseSources } = loadRunSources(sample.run);
+        const result = await parsePackage(draft, sample.run.packageName, files, sample.run.source, { judge, projectType, clauseSources, onProgress: (progress) => {
           if (signal.aborted) return;
           job.progress.message = '第 ' + (index + 1) + ' / ' + selected.length + ' 份标书 · ' + progress.message;
           put(jobs, job.id, job);

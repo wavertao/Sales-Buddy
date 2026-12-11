@@ -13,7 +13,7 @@ import { CLAUSE_TEXT_CAP, createTenderClauseAssessor } from './pipeline.ts';
 import { excludedOf, feedbackForBid } from './review.ts';
 import { checklistLegacyTrialItemIds, getChecklistDraft, getRules } from './rules.ts';
 import { startJob } from './service.ts';
-import { CHECKLIST_TRIAL_LOGIC_VERSION, getTrialReport, latestTrialReport, saveTrialReport, trialReportKey } from './checklist-trial-reports.ts';
+import { CHECKLIST_TRIAL_LOGIC_VERSION, getTrialReport, latestTrialReport, requiresCurrentTrialLogic, saveTrialReport, trialReportKey } from './checklist-trial-reports.ts';
 
 const answers = 'tender_item_answers';
 const activeTrials = new Map<string, { started: number; completed: number; pending: number }>();
@@ -56,7 +56,7 @@ type TrialRequirement = {
   text: string;
   strength?: DecompItem['strength'];
   risks: DecompItem['risks'];
-  values?: Verdict['values'];
+  values?: NonNullable<Verdict['values']>;
   incompleteNumericEvidence?: boolean;
 };
 
@@ -318,7 +318,13 @@ export function startItemTrial(user: User, itemId: string, bidIds: string[], ite
 
 export function getItemTrial(user: User, itemId: string, itemHash?: string): TrialReport | null {
   const active = getRules();
-  const requireCurrentLogic = checklistLegacyTrialItemIds(active, getChecklistDraft().draft ?? active).includes(itemId);
+  const draft = getChecklistDraft().draft ?? active;
+  const legacyIds = new Set(checklistLegacyTrialItemIds(active, draft));
+  const candidates = [draft.items.find(({ id }) => id === itemId), active.items.find(({ id }) => id === itemId)]
+    .filter((item) => item !== undefined);
+  const matching = itemHash ? candidates.filter((item) => checklistItemHash(item) === itemHash) : [];
+  const requireCurrentLogic = legacyIds.has(itemId) ||
+    (matching.length ? matching : candidates).some((item) => requiresCurrentTrialLogic(item, legacyIds));
   const report = itemHash ? getTrialReport(itemId, itemHash, requireCurrentLogic) : latestTrialReport(itemId, requireCurrentLogic);
   if (!report || report.bids.some(({ bidId }) => {
     const bid = record(bidId);

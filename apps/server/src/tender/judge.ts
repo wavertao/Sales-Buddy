@@ -29,7 +29,9 @@ export type Verdict = {
     values?: Verdict['values']; redLines?: Verdict['redLines'];
     redLineEvidence?: { id: string; evidence: string }[];
   }[];
-  alsoInvolved?: string[]; redLines?: string[]; reviewItem?: string; values?: { field: string; value: number | null; unit?: string | null; evidence?: string }[];
+  alsoInvolved?: string[]; redLines?: string[]; reviewItem?: string;
+  /** undefined 表示未返回，null 表示格式无效，空数组表示确认没有可抽取数值 */
+  values?: { field: string; value: number | null; unit?: string | null; evidence?: string }[] | null;
   /** 模型返回了 requirements，但其中部分子项无法逐项通过校验；这些子项要回到遗漏义务兜底 */
   requirementsRejected?: number;
 };
@@ -40,8 +42,8 @@ export type JudgeOutcome = {
 export type JudgeRunner = (cands: Candidate[], cfg: JudgeConfig, onProgress: (p: TenderProgress) => void, riskLabels?: string[], items?: ReviewItem[], modules?: JudgeModule[]) => Promise<JudgeOutcome>;
 export type ModelCall = (system: string, user: string) => Promise<string>;
 export type Party = 'bidder' | 'owner' | 'other';
-/** 下面固定指令改动时加一，旧缓存随之失效 */
-const PROMPT_VERSION = 14;
+/** 固定指令或回复解析改动时加一，旧缓存随之失效 */
+const PROMPT_VERSION = 15;
 
 /** 连续这么多批调用失败就停（密钥错、服务挂了），不再把整包发一遍 */
 const MAX_CONSECUTIVE_FAILURES = 3;
@@ -66,12 +68,12 @@ const redLinesSchema = z.array(z.string().min(1).max(60)).max(50);
 const valuesSchema = z.array(z.object({
   field: z.string().min(1).max(60), value: z.number().nullable(), unit: z.string().max(10).nullish(),
   evidence: z.string().max(600).optional(),
-})).max(10);
+})).max(10).nullish().catch(null);
 const requirementsSchema = z.object({
   text: z.string().trim().min(1).max(3000), category: z.string().max(60).nullish(), reviewItem: z.string().max(60).nullish(),
   alsoInvolved: relatedItemsSchema,
   strength: strengthSchema.catch(undefined), risks: risksSchema.optional().catch(undefined),
-  values: valuesSchema.optional().catch(undefined), redLines: redLinesSchema.optional().catch(undefined),
+  values: valuesSchema, redLines: redLinesSchema.optional().catch(undefined),
   redLineEvidence: z.array(z.object({ id: z.string().min(1).max(60), evidence: z.string().min(1).max(600) })).max(50).optional().catch(undefined),
 });
 const MAX_REQUIREMENTS = 16;
@@ -110,7 +112,7 @@ const verdictSchema = z.object({
   reviewItem: z.string().max(60).nullish().catch(null),
   alsoInvolved: relatedItemsSchema,
   redLines: redLinesSchema.default([]),
-  values: valuesSchema.default([]).catch([]),
+  values: valuesSchema,
 }).refine((v) => !v.isRequirement || !!v.category, '要求必须有类别');
 
 /** 锁定段默认值：程序靠它解析结果，也是安全底线；管理员可以在规则页改，其他人只读 */
@@ -126,7 +128,7 @@ party 是这条要求由谁履行：bidder 投标方 / 供应商（Supplier、Co
 只回有效 JSON，不要代码围栏，格式：
 {"results":[{"key":"条款 key","isRequirement":true,"party":"bidder","category":"类别","strength":"强度或 null","reviewItem":"审查项编号或 null","redLines":["命中的红线编号"],"values":[{"field":"审查项要求抽取的数值名","value":12.5,"unit":"%"}],"risks":[{"label":"风险名","severity":"high|medium|low","advice":"处理建议"}],"summary":"中文一句话要点","quote":"从该条款原文逐字复制的依据片段","reason":"判断理由","confidence":0.9}]}
 每条都要返回。quote 必须是原文里连续的一段，不要改写或翻译。
-values 只填原文明确写出、且口径和数值名一致的数值：数值名写「占合同价 %」时，占年费、占某项费用或占其他基数的比例不要填；单位照原文写（原文是月就写月），程序会换算。没有就不填。`;
+values 只填原文明确写出、且口径和数值名一致的数值：数值名写「占合同价 %」时，占年费、占某项费用或占其他基数的比例不要填；单位照原文写（原文是月就写月），程序会换算。没有符合口径的数值时，values 填空数组。`;
 
 export function lockedInstructions(riskLabels: string[] = [], text: string = DEFAULT_LOCKED) {
   const line = riskLabels.length ? `风险名优先用这些已有名称：${riskLabels.join('、')}；都不合适再自拟，自拟时不超过 10 个字。` : '';
@@ -161,7 +163,7 @@ export function buildPrompt(batch: Candidate[], cfg: JudgeConfig, riskLabels: st
     examples.length ? `## 标注示例\n${examples.join('\n')}` : '',
     itemsSection(batch, items),
     lockedInstructions(riskLabels, cfg.locked || DEFAULT_LOCKED),
-    '普通条款的每个 values 元素增加 evidence，逐字摘录该条款中包含数值、原文单位和相关描述的连续片段。',
+    '普通条款的每个 values 元素增加 evidence，逐字摘录该条款中包含数值、原文单位和相关描述的连续片段。没有可抽取的数值时显式返回 values: []。',
     '普通条款拆成子需求时，每项填从原文逐字摘录的连续 text，以及仅适用于该原文片段的 strength 和 risks（与条款级字段格式相同，无风险时填 []）。',
     '普通条款：summary 不超过 40 个汉字，reason 不超过 35 个汉字，quote 只摘 4–80 字的最短连续依据，单条风险 advice 不超过 35 个汉字。子需求的 values、redLines 和 redLineEvidence 无命中时填空数组，其余可选数组为空时省略。',
     batch.some((c) => c.matchOnly) ? 'matchOnly=true 的结构化表格行已有规则结论，返回 key、category、reviewItem、summary（40 字以内），按同一口径填写 requirements 或未拆分条款的 alsoInvolved。无需强度、quote、理由、数值或红线。' : '',

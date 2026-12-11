@@ -94,6 +94,16 @@ function occurrencesOf(haystack: string, needle: string) {
   return out;
 }
 
+// 复合时长的两端都必须结合整条原文核对，包括引文或子项刚好在单位处截断的情况。
+const durationUnit = '(?:个月|星期|年|月|周|天|日|(?:years?|yrs?|months?|weeks?|days?|d)(?![a-z]))';
+const durationNumber = String.raw`(?:\d+(?:[.,]\d+)?|[.,]\d+|[〇零一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟]+)`;
+const durationPart = String.raw`${durationNumber}\s*[-‐‑]?\s*${durationUnit}`;
+const durationJoin = String.raw`\s*(?:零|又|加|[,&+]|\band\b)?\s*`;
+const priorDuration = new RegExp(durationPart + durationJoin + '$', 'u');
+const followingDuration = new RegExp('^' + durationJoin + durationPart, 'u');
+// 「半」后需要有词界、时长单位或常见的期限用语，避免识别成「半导体」之类的下一词。
+const followingHalf = /^\s*(?:(?:零|又|加)\s*)?半(?=$|[^\p{L}\p{N}]|个月|星期|年|月|周|天|日|的|内|后|起|止|以上|以下|质保|保修|期限|期间)|^\s*(?:(?:and\b|&)\s*)?(?:a\s+)?half\b/u;
+
 function containsValue(evidence: string, value: number, unit: string, sourceText = evidence, requireUnique = false, scopeText = sourceText) {
   const normalized = evidence.normalize('NFKC').toLowerCase();
   const source = sourceText.normalize('NFKC').toLowerCase();
@@ -122,11 +132,13 @@ function containsValue(evidence: string, value: number, unit: string, sourceText
   if (requireUnique && tokens.length !== 1) return false;
   return tokens.some(({ token, start, end, unitEnd }) =>
     supportedNumber(value, token) && numericTokenIsStandalone(source, start, end, range)
+    && !(Object.hasOwn(DAYS, expectedUnit) && (priorDuration.test(source.slice(0, start))
+      || followingDuration.test(source.slice(unitEnd)) || followingHalf.test(source.slice(unitEnd))))
     && starts.some((evidenceStart) => evidenceStart <= start && evidenceStart + normalized.length >= unitEnd));
 }
 
 /** 子项数字须有原文证据；旧版整条判定只在原文中有唯一同单位数值时补足依据。 */
-export function scopedChecklistEvidence(text: string, item: ReviewItem, values: Value[] | undefined, redLines: string[] | undefined, evidence: RedLineEvidence | undefined, legacyWhole = false, sourceClause = text) {
+export function scopedChecklistEvidence(text: string, item: ReviewItem, values: Verdict['values'], redLines: string[] | undefined, evidence: RedLineEvidence | undefined, legacyWhole = false, sourceClause = text) {
   const reasons: string[] = [];
   const numericRules = numericRulesOf(item);
   const fields = new Map<string, Value>();
@@ -158,8 +170,11 @@ export function scopedChecklistEvidence(text: string, item: ReviewItem, values: 
       fields.set(field.field, { ...entry, field: field.field, unit });
     }
   }
-  const complete = !numericRules.length || (values !== undefined && !reasons.length);
-  if (!complete && !reasons.length) reasons.push('子项数值未返回或格式无效，无法确认是否缺少数值，请人工核对');
+  const complete = !numericRules.length || (Array.isArray(values) && !reasons.length);
+  if (!complete && !reasons.length) {
+    const subject = legacyWhole ? '整条数值' : '子项数值';
+    reasons.push(`${subject}${values === null ? '格式无效' : '未返回'}，无法确认是否缺少数值，请人工核对`);
+  }
 
   const matched = legacyWhole ? redLines ?? [] : (redLines || []).filter((id) => {
     const line = item.redLines.find((candidate) => candidate.id === id && candidate.compiled?.mode !== 'check');

@@ -124,8 +124,9 @@ function groupRequirements(
         || (preferredId && selectedIds.has(preferredId) ? preferredId : undefined) || selectedIds.values().next().value
       : selectedIds.values().next().value;
     const selectedEntries = entries.filter((entry) => selectedId && entry.reviewItem === selectedId);
-    const values = selectedEntries.some((entry) => entry.values !== undefined)
-      ? selectedEntries.flatMap((entry) => entry.values || []) : undefined;
+    const values = selectedEntries.some((entry) => entry.values === null) ? null
+      : selectedEntries.length && selectedEntries.every((entry) => entry.values !== undefined)
+        ? selectedEntries.flatMap((entry) => entry.values ?? []) : undefined;
     const redLines = selectedEntries.some((entry) => entry.redLines !== undefined)
       ? [...new Set(selectedEntries.flatMap((entry) => entry.redLines || []))] : undefined;
     const redLineEvidence = selectedEntries.flatMap((entry) => entry.redLineEvidence || []);
@@ -815,7 +816,7 @@ export function createTenderClauseAssessor(
       const selectedChild = scopedAssessment && modelRequirements.some((entry) =>
         entry.reviewItem === reviewItem.id && requirementTextKey(entry.text) === requirementTextKey(text));
       const checked = selectedChild ? scopedChecklistEvidence(text, reviewItem, childValues, childRedLines, redLineEvidence, false, clauseText)
-        : wholeAssessment ? scopedChecklistEvidence(text, reviewItem, verdict.values ?? [], verdict.redLines, undefined, true)
+        : wholeAssessment ? scopedChecklistEvidence(text, reviewItem, verdict.values, verdict.redLines, undefined, true)
           : undefined;
       const acceptedValues = checked?.values;
       const redLines = checked?.redLines;
@@ -845,7 +846,9 @@ export function createTenderClauseAssessor(
   };
 }
 
-export type ParseOptions = { projectType?: TenderProjectType; judge?: JudgeRunner; onProgress?: (p: TenderProgress) => void; onExcluded?: (runId: string, excluded: ExcludedClause[]) => void };
+export type ParseOptions = { projectType?: TenderProjectType; judge?: JudgeRunner; onProgress?: (p: TenderProgress) => void; onExcluded?: (runId: string, excluded: ExcludedClause[]) => void;
+  clauseSources?: ReadonlyMap<string, string>; onClauseSources?: (sources: Map<string, string>) => void;
+};
 
 export function parsePackage(rules: TenderRuleSet, packageName: string, files: SourceFile[], source: 'sample' | 'upload', opts: ParseOptions = {}): Promise<TenderParseResult> {
   return withParseStats(() => parsePackageWithStats(rules, packageName, files, source, opts));
@@ -862,7 +865,7 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
   const asModule = (category?: TenderCategory) => category && moduleIds.has(category) ? category : undefined;
 
   // 1 抽取
-  // 整包里常见「文件夹 + 同内容的压缩包」：先抽散文件，压缩包里内容完全相同的文件跳过
+  // 保持先抽散文件的顺序，只跳过路径和内容都一样的重复输入。
   const endExtract = startParsePhase('extract');
   const extracted: Extracted[] = [];
   const dedupe = newDedupe();
@@ -925,13 +928,19 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
     return { w, cl, tag, keep, itemHits, decision,
       clauseKey: clauseKey(cl.location ? JSON.stringify([w.file.path, cl.location, cl.text]) : cl.text) };
   }));
-  // 跨文件的同文条款分别送审，第一份来源沿用历史键。
+  // 已使用过的原始键始终保留给原来源。首次出现时按路径决定归属，避免受上传顺序影响。
   const firstSourceByClause = new Map<string, string>();
+  for (const { w, clauseKey: key } of rows) {
+    const path = w.file.path;
+    const previous = opts.clauseSources?.get(key);
+    const first = firstSourceByClause.get(key);
+    if (previous !== undefined) firstSourceByClause.set(key, previous);
+    else if (first === undefined || path < first) firstSourceByClause.set(key, path);
+  }
+  opts.onClauseSources?.(firstSourceByClause);
   for (const row of rows) {
     const path = row.w.file.path;
-    const firstSource = firstSourceByClause.get(row.clauseKey);
-    if (firstSource === undefined) firstSourceByClause.set(row.clauseKey, path);
-    else if (firstSource !== path) row.clauseKey = clauseKey(row.clauseKey, path);
+    if (firstSourceByClause.get(row.clauseKey) !== path) row.clauseKey = clauseKey(row.clauseKey, path);
   }
   // 候选比规则的进表条件宽得多：有任何信号就交给模型，规则不再替人把条款删掉
   const candidates: Candidate[] = opts.judge ? rows.filter((r) => !r.decision?.excludedBecause && (r.decision || r.tag.strength || r.tag.risks.length || r.tag.score > 0 || r.itemHits.length)).map((r) => ({
@@ -951,7 +960,7 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
   const seen = new Set<string>();
   const excluded: ExcludedClause[] = [];
   const items: DecompItem[] = [];
-  const numericEvidence = new Map<DecompItem, { values: Verdict['values']; incompleteNumericEvidence: boolean }>();
+  const numericEvidence = new Map<DecompItem, { values: ReturnType<typeof scopedChecklistEvidence>['values'] | undefined; incompleteNumericEvidence: boolean }>();
   const assessClause = createTenderClauseAssessor(rules, c, reviewById);
   for (const { w, cl, tag, keep, itemHits, decision, clauseKey: key } of rows) {
     const verdict = outcome?.verdicts.get(key);

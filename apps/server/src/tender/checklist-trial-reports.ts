@@ -1,4 +1,4 @@
-import type { TrialReport } from '../../../../packages/contracts/tender.ts';
+import type { ReviewItem, TrialReport } from '../../../../packages/contracts/tender.ts';
 import { get, list, put } from '../db.ts';
 
 /**
@@ -7,14 +7,18 @@ import { get, list, put } from '../db.ts';
  */
 const trials = 'tender_item_trials';
 const SEP = '::';
-export const CHECKLIST_TRIAL_LOGIC_VERSION = 1;
+export const CHECKLIST_TRIAL_LOGIC_VERSION = 2;
+
+export function requiresCurrentTrialLogic(item: ReviewItem, legacyIds: ReadonlySet<string>): boolean {
+  return legacyIds.has(item.id) || item.redLines.some(({ compiled }) => compiled?.mode === 'check');
+}
 
 export const trialReportKey = (itemId: string, itemHash: string) => `${itemId}${SEP}${itemHash}`;
 
 const valid = (report: TrialReport | undefined): report is TrialReport =>
   Boolean(report && typeof report.itemId === 'string' && typeof report.itemHash === 'string');
 
-// Only items marked by the legacy attribution migration require a fresh logic version.
+// Attribution migrations and numeric checks require a current trial when a report is used.
 function eligible(report: TrialReport | undefined, itemId: string, requireCurrentLogic: boolean): report is TrialReport {
   return valid(report) && report.itemId === itemId
     && (!requireCurrentLogic || report.logicVersion === CHECKLIST_TRIAL_LOGIC_VERSION);

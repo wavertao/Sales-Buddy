@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import express, { type ErrorRequestHandler } from 'express';
+import JSZip from 'jszip';
 import { AppError, type User } from '../packages/contracts/index.ts';
 import type { DeliveryBoard } from '../packages/contracts/bid-delivery.ts';
 import type { DeliverySource } from '../packages/contracts/delivery-source.ts';
@@ -85,6 +86,9 @@ async function uploadTender(bid: string, version = '初版', text = tenderText) 
   const data = new FormData();
   data.set('name', version);
   data.append('files', new Blob([text], { type: 'text/plain' }), '招标文件正文.txt');
+  return uploadTenderForm(bid, data);
+}
+async function uploadTenderForm(bid: string, data: FormData) {
   const job = await request<TenderJob>(bid + '/tender/upload', 200, { method: 'POST', body: data });
   for (let attempt = 0; attempt < 100; attempt++) {
     const latest = await request<TenderJob>('/tender/jobs/' + job.id);
@@ -102,6 +106,75 @@ async function createBid(projectName: string) {
   const result = await write<P9Bid>('/bids', { customerId, projectName, tenderSide: 'AC', deadlineAt: '2027-03-30T14:00:00+08:00' }, 'POST', 201);
   return '/bids/' + result.id;
 }
+test('整包同文招标文件按上传路径分别确认并回读，同路径同内容只解析一次', async () => {
+  const bid = await createBid('独立文件来源');
+  const fileName = '招标文件正文.txt';
+  const loosePaths = [`A/${fileName}`, `B/${fileName}`];
+  const zipPaths = ['A/附件.zip', 'B/附件.zip'];
+  const innerPath = `合同/${fileName}`;
+  const text = new Blob([tenderText], { type: 'text/plain' });
+  const zip = new JSZip();
+  zip.file(innerPath, tenderText);
+  const archive = new Blob([await zip.generateAsync({ type: 'arraybuffer' })], { type: 'application/zip' });
+  const data = new FormData();
+  for (const path of [...loosePaths, loosePaths[0]]) data.append('files', text, path);
+  for (const path of [...zipPaths, zipPaths[0]]) data.append('files', archive, path);
+  const current = await uploadTenderForm(bid, data);
+  const paths = [...loosePaths, ...zipPaths.map((path) => path + '/' + innerPath)];
+  assert.deepEqual(current.result.files.map(({ path }) => path), paths);
+  assert.equal(current.result.duplicateFiles, 2);
+  const ids = current.result.files.map(({ id }) => id);
+  assert.equal(new Set(ids).size, paths.length);
+  const clauses = current.result.items.filter(({ text }) => text.includes('UL9540A'));
+  assert.deepEqual(clauses.map(({ fileId }) => fileId), ids);
+  assert.equal(new Set(clauses.map(({ clauseKey }) => clauseKey)).size, paths.length);
+
+  const confirmed = await review(bid, clauses[0], { validity: 'valid', refined: '确认 A 目录的消防条款' });
+  assert.deepEqual(confirmed.result.items.filter(({ refined }) => refined === '确认 A 目录的消防条款').map(({ fileId }) => fileId), [ids[0]]);
+  for (const id of ids) {
+    const response = await fetch(origin + bid + '/tender/files/' + encodeURIComponent(id));
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), tenderText);
+  }
+
+  const item = itemFor(confirmed, clauses[0]);
+  const task = await taskFor(bid, item);
+  const confirmedSource = await sourceFor(bid, task.id, clauses[0].clauseKey!);
+  saveRecord({ ...record(item.id), assigneeId: sales.id });
+  await writeCompliance(bid, task.id, confirmedSource.id, { compliance: 'comply' }, 200, true);
+
+  const clausesByPath = new Map(paths.map((path, index) => [path, clauses[index]]));
+  const assertReupload = async (uploadPaths: string[]) => {
+    const form = new FormData();
+    for (const path of uploadPaths) form.append('files', text, path);
+    const { result } = await uploadTenderForm(bid, form);
+    for (const file of result.files) {
+      const clause = result.items.find((row) => row.fileId === file.id && row.text.includes('UL9540A'));
+      const original = clausesByPath.get(file.path);
+      assert.ok(clause && original);
+      assert.equal(clause.clauseKey, original.clauseKey);
+      if (file.path === loosePaths[0]) {
+        assert.equal(clause.refined, '确认 A 目录的消防条款');
+        assert.equal(clause.compliance, 'comply');
+      } else {
+        assert.equal(clause.refined, undefined);
+        assert.notEqual(clause.validity, 'valid');
+        assert.equal(clause.compliance, undefined);
+      }
+    }
+  };
+  await assertReupload(loosePaths.slice().reverse());
+  await assertReupload([loosePaths[1]]);
+
+  const rejected = new FormData();
+  rejected.append('files', text, '../' + fileName);
+  await request(bid + '/tender/upload', 400, { method: 'POST', body: rejected });
+  const conflicting = new FormData();
+  conflicting.append('files', text, loosePaths[0]);
+  conflicting.append('files', new Blob(['不同内容']), loosePaths[0].toLowerCase());
+  await request(bid + '/tender/upload', 400, { method: 'POST', body: conflicting });
+});
+
 function fireClause(current: Bundle) {
   const clause = current.result.items.find(row => row.text.includes('UL9540A'));
   assert.ok(clause?.clauseKey, '正文应解析出消防测试条款');

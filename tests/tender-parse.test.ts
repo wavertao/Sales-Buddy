@@ -371,7 +371,7 @@ test('TENDER-13 人工复核：改判、排除、捞回同步分解条目，重�
   assert.throws(() => S.reviewTenderClause(rep.x, rep.b.id, 'any', { isRequirement: false }), /主管或管理员/);
 });
 
-test('TENDER-14 真实整包的坑：压缩包重复、纯数字数据表、文件夹定角色、序数日期、引导语列表、目录行', async () => {
+test('TENDER-14 真实整包的坑：压缩包保留独立来源、纯数字数据表、文件夹定角色、序数日期、引导语列表、目录行', async () => {
   const sheet = (rows: string[][]) => {
     const z = new JSZip();
     z.file('xl/workbook.xml', '<workbook><sheets><sheet name="Data" sheetId="1"/></sheets></workbook>');
@@ -400,9 +400,9 @@ The Supplier must:
   const t0 = Date.now();
   const r = await parsePackage(rules(), '包', files, 'upload');
   assert.ok(Date.now() - t0 < 5000, '大数据表不能拖慢整包');
-  assert.equal(r.duplicateFiles, 2, '压缩包里和包外相同的文件只解析一次');
+  assert.equal(r.duplicateFiles, 0, '压缩包里外的不同路径应分别登记');
   assert.ok(!r.warnings.some((w) => w.includes('重复')), '重复文件不再单独提示，记在 duplicateFiles 里');
-  assert.equal(r.files.length, 3);
+  assert.equal(r.files.length, 5);
   const temp = r.files.find((f) => f.name === 'Temperature.xlsx')!;
   assert.ok(temp.chars < 200 && temp.note?.includes('纯数字'), '纯数字行跳过');
   assert.equal(r.files.find((f) => f.name.startsWith('BUNW-YUR'))!.role, 'drawing', '文件夹名「…GA」说明是图纸');

@@ -6,7 +6,7 @@ import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
 import { addKeyword, getRules, resetRules, restoreRules, ruleHistory, ruleSetSchema, saveRules, getChecklistDraft, saveChecklistDraft, discardChecklistDraft, publishChecklistDraft, ChecklistTrialConflict, checklistLegacyTrialItemIds, checklistTrialSummaries, checklistUnverifiedItems, reviewItemSchema, upgrade } from './rules.ts';
 import { previewText } from './pipeline.ts';
-import { getJob, getRun, listRuns, listSamples, parseSample, parseUpload } from './service.ts';
+import { getJob, getRun, listRuns, listSamples, parseSample, parseUpload, tenderMultipartSources } from './service.ts';
 import { generateSuggestions, library, publish, reject, replay, suggestions, versions } from './evolve.ts';
 import { record } from '../db.ts';
 import { modelStatus } from '../model.ts';
@@ -31,7 +31,7 @@ const editor = (res: express.Response) => {
   if (u.role !== 'admin' && u.role !== 'manager') throw new AppError('FORBIDDEN', '只有主管或管理员可以修改解析规则', 403);
   return u;
 };
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 120 * 1024 * 1024, files: 60, fields: 4 } });
+const upload = multer({ storage: multer.memoryStorage(), preservePath: true, limits: { fileSize: 120 * 1024 * 1024, files: 60, fields: 4 } });
 
 r.get('/tender/rules', (_req, res) => {
   const rules = getRules();
@@ -140,10 +140,7 @@ r.post('/tender/parse', async (req, res) => {
   res.json(await parseSample(user(res).name, sample, undefined, projectType));
 });
 r.post('/tender/upload', upload.array('files', 60), async (req, res) => {
-  const files = ((req.files as Express.Multer.File[]) || []).map((f) => {
-    const name = Buffer.from(f.originalname, 'latin1').toString('utf8');
-    return { name: name.split(/[\\/]/).pop()!, path: name, bytes: new Uint8Array(f.buffer) };
-  });
+  const files = tenderMultipartSources((req.files as Express.Multer.File[]) || []);
   const { name, projectType } = z.object({ name: z.string().optional(), projectType: z.enum(TENDER_PROJECT_TYPES).optional() }).parse(req.body ?? {});
   res.json(await parseUpload(user(res).name, name || '', files, undefined, projectType));
 });

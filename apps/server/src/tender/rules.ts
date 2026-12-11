@@ -11,7 +11,7 @@ import { DEFAULT_GUARDS, LEGACY_DEFAULT_ITEMS } from './default-checklist.ts';
 import { DEFAULT_LOCKED, type ModelCall } from './judge.ts';
 import { defaultModules, legacyCheckText, upgradeChecklist, upgradeSubcategoryIds, type LegacyItem } from './checklist-migration.ts';
 import { checklistItemHash, compileChecklistItem, compiledRedLineSchema, riskLevelSchema } from './checklist-redlines.ts';
-import { getTrialReport } from './checklist-trial-reports.ts';
+import { getTrialReport, requiresCurrentTrialLogic } from './checklist-trial-reports.ts';
 
 /** 规则存储：documents 表 tender_rules/active 存当前版本，tender_rules_history/v{n} 留每次保存的快照。 */
 const ACTIVE = 'active';
@@ -228,7 +228,7 @@ export function checklistTrialSummaries(items: readonly ReviewItem[]) {
   const active = getRules();
   const legacyIds = new Set(checklistLegacyTrialItemIds(active, { items }));
   return Object.fromEntries(items.flatMap((item) => {
-    const report = getTrialReport(item.id, checklistItemHash(item), legacyIds.has(item.id));
+    const report = getTrialReport(item.id, checklistItemHash(item), requiresCurrentTrialLogic(item, legacyIds));
     return report ? [[item.id, { itemHash: report.itemHash, passed: report.passed, at: report.at, noSample: report.noSample }] as const] : [];
   }));
 }
@@ -238,17 +238,18 @@ export function checklistUnverifiedItems(active: TenderRuleSet): Record<string, 
   const versions = [active, ...list<TenderRuleSet>('tender_rules_history')
     .filter((version) => version.forced && version.version < active.version)
     .sort((a, b) => b.version - a.version)];
-  const pending = new Map(active.items.filter((item) => item.enabled).map((item) => [item.id, checklistItemHash(item)]));
+  const pending = new Map(active.items.filter((item) => item.enabled).map((item) => [item.id, item]));
   const result = new Map<string, number>();
   for (const version of versions) {
     if (!version.forced) continue;
     const unverified = new Set([...version.forced.untrialed, ...version.forced.failed]);
     for (const item of version.items) {
       if (!unverified.has(item.id)) continue;
-      const hash = pending.get(item.id);
-      if (hash === undefined || hash !== checklistItemHash(item)) continue;
+      const current = pending.get(item.id);
+      const hash = checklistItemHash(item);
+      if (!current || hash !== checklistItemHash(current)) continue;
       pending.delete(item.id);
-      const trial = getTrialReport(item.id, hash, legacyIds.has(item.id));
+      const trial = getTrialReport(item.id, hash, requiresCurrentTrialLogic(current, legacyIds));
       if (trial?.itemHash !== hash || !trial.passed) result.set(item.id, version.version);
     }
   }
@@ -346,7 +347,7 @@ function validateTrials(cur: TenderRuleSet, draft: TenderRuleSet, legacyIds: Rea
   for (const item of draft.items) {
     const hash = checklistItemHash(item);
     if (before.get(item.id) === hash && !legacyIds.has(item.id)) continue;
-    const trial = getTrialReport(item.id, hash, legacyIds.has(item.id));
+    const trial = getTrialReport(item.id, hash, requiresCurrentTrialLogic(item, legacyIds));
     if (trial?.itemHash !== hash) missing.push(item.id);
     else if (!trial.passed) failed.push(item.id);
     else if (trial.noSample) noSample.push(item.id);

@@ -219,17 +219,18 @@ function legacyDocText(bytes: Uint8Array): string {
   return out.join('\n');
 }
 
-/** 整包去重：记录已抽过的文件内容，内容完全相同的文件只抽一次。 */
-export type Dedupe = { hashes: Set<string>; skipped: number };
-export const newDedupe = (): Dedupe => ({ hashes: new Set(), skipped: 0 });
+/** 整包去重：只有来源路径和内容都相同的文件才算重复。 */
+export type Dedupe = { keys: Set<string>; skipped: number };
+export const newDedupe = (): Dedupe => ({ keys: new Set(), skipped: 0 });
 
 export async function extractFile(f: SourceFile, maxPages: number, minChars: number, dedupe?: Dedupe): Promise<Extracted[]> {
   const ext = extOf(f.name);
   const base = { name: f.name, path: f.path, ext, size: f.bytes.length };
-  if (dedupe && ext !== 'zip') {
+  if (dedupe) {
     const hash = createHash('sha1').update(f.bytes).digest('hex');
-    if (dedupe.hashes.has(hash)) { dedupe.skipped++; return []; }
-    dedupe.hashes.add(hash);
+    const key = JSON.stringify([f.path, hash]);
+    if (dedupe.keys.has(key)) { dedupe.skipped++; return []; }
+    dedupe.keys.add(key);
   }
   try {
     let pages: ExtractedPage[] = [];

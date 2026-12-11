@@ -11,9 +11,9 @@ delete process.env.MODEL_NAME;
 const { startFullTrial, getFullTrial, getLatestFullTrial, cancelFullTrial } = await import('../apps/server/src/tender/checklist-full-trial.ts');
 const { put, get, saveRecord, list } = await import('../apps/server/src/db.ts');
 const { parseUpload, loadRunSources } = await import('../apps/server/src/tender/service.ts');
-const { getRules } = await import('../apps/server/src/tender/rules.ts');
-const { startItemTrial } = await import('../apps/server/src/tender/checklist-trial.ts');
-const { CHECKLIST_TRIAL_LOGIC_VERSION, trialReportKey } = await import('../apps/server/src/tender/checklist-trial-reports.ts');
+const { checklistTrialSummaries, ChecklistTrialConflict, getRules, publishChecklistDraft } = await import('../apps/server/src/tender/rules.ts');
+const { getItemTrial, startItemTrial } = await import('../apps/server/src/tender/checklist-trial.ts');
+const { CHECKLIST_TRIAL_LOGIC_VERSION, getTrialReport, trialReportKey } = await import('../apps/server/src/tender/checklist-trial-reports.ts');
 const { checklistItemHash } = await import('../apps/server/src/tender/checklist-redlines.ts');
 
 const admin = { id: 'full-admin', name: '全量管理员', role: 'admin' as const, teamId: 'full-team' };
@@ -200,9 +200,10 @@ test('全量试跑按同一原文将历史父条款对齐多条子需求，重�
   assert.ok(parent?.clauseKey);
   const { clauseKey } = await import('../apps/server/src/tender/judge.ts');
   const exactKey = parent.clauseKey + ':req:' + clauseKey(main.id + ':' + service);
+  const historicalSection = '旧版识别标题 · 质保要求';
   put('tender_runs', run.id, { ...run, items: [
-    { ...parent, reviewItem: main.id, alsoInvolved: undefined, risks: [] },
-    { ...parent, clauseKey: exactKey, text: service, reviewItem: main.id, alsoInvolved: undefined, risks: [] },
+    { ...parent, section: historicalSection, reviewItem: main.id, alsoInvolved: undefined, risks: [] },
+    { ...parent, section: historicalSection, clauseKey: exactKey, text: service, reviewItem: main.id, alsoInvolved: undefined, risks: [] },
   ] });
   put('tender_item_answers', main.id + ':' + bidId + ':' + parent.clauseKey,
     { bidId, clauseKey: parent.clauseKey, correct: true, level: 'high' });
@@ -255,7 +256,7 @@ test('同源历史子条款合并为整句时按最高风险比较，异源子�
   const keyOf = (suffix: string) => parent.clauseKey + ':req:' + suffix;
   const highKey = parent.clauseKey + ':rule:0:' + parent.text.length;
   const otherKey = keyOf('other-file');
-  const fragment = (text: string, clauseKey: string) => ({ ...parent, text, clauseKey, reviewItem: main.id, alsoInvolved: undefined, risks: [] });
+  const fragment = (text: string, clauseKey: string) => ({ ...parent, section: '旧版识别标题 · 质保要求', text, clauseKey, reviewItem: main.id, alsoInvolved: undefined, risks: [] });
   put('tender_item_answers', main.id + ':' + bidId + ':' + highKey,
     { bidId, clauseKey: highKey, correct: true, level: 'high' });
   saveRecord({ id: bidId + '-doc', type: 'bid_doc', bidId, customerId: 'full-customer', tenderRunId: run.id,
@@ -361,6 +362,19 @@ test('同键的两个独立单条需求分别计为历史缺失和本次新增',
     [{ kind: 'extra', excerpt: replacement, gold: 'none', now: 'normal' },
       { kind: 'missing', excerpt: previous, gold: 'normal', now: 'none' }]);
 
+  for (const [draftRev, historicalSource, counts] of [
+    [23, { section: '旧版识别标题 · 质保要求' }, { same: 1, extra: 0, missing: 0, wrong: 0 }],
+    [24, { location: '表格第 2 行' }, { same: 0, extra: 1, missing: 1, wrong: 0 }],
+  ] as const) {
+    put('tender_runs', run.id, { ...run, items: [{ ...parent, ...historicalSource, fileId: run.files[0].id }] });
+    const item = { ...main, ask: '来源一致性核对 ' + draftRev };
+    saveDraft(draftRev, [item]);
+    const { jobId } = startFullTrial(admin, { draftRev, bidIds: [bidId], scope: 'all' }, { modelCall: modelAnswerFor(previous) });
+    const result = await settled(jobId);
+    assert.equal(result.status, 'done', result.error);
+    assert.deepEqual(getTrialReport(item.id, checklistItemHash(item))?.bids[0]?.counts, counts);
+  }
+
   for (const [draftRev, historicalText, currentText, alignment] of [
     [21, text, replacement, '拆分'],
     [22, previous, text, '合并'],
@@ -429,7 +443,7 @@ test('只跑需要的会补跑移除归属后仍未通过的未编辑项', async
 test('整条判定没有原文证据的分数数值即使风险相同也阻止全量试跑通过', async () => {
   const bidId = 'full-whole-unverified-number';
   const name = '历史标书包含分数质保期';
-  const text = '投标人必须提供设备全生命周期质保协议。投标人承诺的设备质保期为 1/2 年，并须在正式投标响应文件中提交书面质保承诺及设备质保技术协议。';
+  const text = '投标人承诺的设备质保期为 1/2 年，并须在正式投标响应文件中提交书面质保承诺及设备质保技术协议。';
   const target: ReviewItem = { ...main, redLines: [{
     id: 'full-whole-veto', text: '质保期（年） < 5 年', level: 'veto',
     compiled: { mode: 'check', field: '质保期', unit: '年', op: '<', value: 5 },
@@ -439,26 +453,103 @@ test('整条判定没有原文证据的分数数值即使风险相同也阻止�
   const run = await parseUpload(admin.name, name, files);
   const { makeJudge } = await import('../apps/server/src/tender/judge.ts');
   const { parsePackage } = await import('../apps/server/src/tender/pipeline.ts');
-  const answer = (values?: { field: string; value: number; unit: string }[]) => async (_system: string, prompt: string) =>
+  const answer = (values?: { field: string; value: number; unit: string; evidence: null }[]) => async (_system: string, prompt: string) =>
     JSON.stringify(JSON.parse(prompt).map(({ key, text }: { key: string; text: string }) => ({
       key, quote: text.slice(0, 10), isRequirement: true, party: 'bidder', category: moduleId, strength: 'required', reviewItem: main.id, values, confidence: 1,
     })));
   const historical = await parsePackage(draft, name, files, 'upload', { judge: makeJudge(answer(), 'model', 'historical-test') });
   const parent = historical.items.find((row) => row.text.includes('1/2'));
-  assert.ok(parent?.clauseKey, JSON.stringify({items: historical.items.map((row) => row.text), judge: historical.judge}));
+  assert.ok(parent?.clauseKey);
+  assert.equal(parent.text, text);
   put('tender_runs', run.id, { ...run, items: [{ ...parent, fileId: run.files[0].id }] });
   saveRecord({ id: bidId + '-doc', type: 'bid_doc', bidId, customerId: 'full-customer', tenderRunId: run.id,
     name, bsd: { status: 'approved', reviewedAt: '2026-11-30' } });
   saveDraft(21, [target]);
   const { jobId } = startFullTrial(admin, { draftRev: 21, bidIds: [bidId], scope: 'all' }, {
-    modelCall: answer([{ field: '质保期', value: 2, unit: '年' }]),
+    modelCall: answer([{ field: '质保期', value: 10, unit: '年', evidence: null }]),
   });
   const job = await settled(jobId);
   assert.equal(job.status, 'done', job.error);
-  const result = report(trialReportKey(main.id, checklistItemHash(target)));
+  const result = getTrialReport(target.id, checklistItemHash(target));
   assert.equal(result?.passed, false);
+  assert.equal(job.actualCalls, 1);
+  assert.deepEqual(result.bids[0]?.counts, { same: 1, extra: 0, missing: 0, wrong: 0 });
   assert.equal(result.bids[0]?.pending, 1);
+  assert.equal(result.bids[0]?.rows[0]?.clauseKey, parent.clauseKey);
+  assert.match(result.bids[0]?.rows[0]?.reason ?? '', /数值证据/);
+  assert.equal(job.summary?.issues.find(({ itemId }) => itemId === target.id)?.pending, 1);
   assert.equal(result.bids[0]?.rows[0]?.gold, 'normal');
   assert.equal(result.bids[0]?.rows[0]?.now, 'normal');
   assert.match(result.blockers.join(''), /数值证据待复核/);
+});
+
+
+test('修改后的数值红线必须用当前逻辑重新试跑，普通审查项可沿用旧报告', async () => {
+  const bidId = 'full-numeric-logic-upgrade';
+  const name = '可核验的质保期';
+  const text = '投标人承诺的设备质保期为 10 年，并须在正式投标响应文件中提交书面质保承诺及设备质保技术协议。';
+  const line = {
+    id: 'full-publish-warranty', text: '质保期（年） < 5 年', level: 'veto' as const,
+    compiled: { mode: 'check' as const, field: '质保期', unit: '年', op: '<' as const, value: 5 },
+    compiledText: '质保期（年） < 5 年',
+  };
+  const original = { ...main, redLines: [line] };
+  const edited = { ...original, ask: '核对质保及书面技术协议' };
+  const ordinary = { ...related, ask: '核对相关说明' };
+  put('tender_rules', 'active', { ...draft, items: [original, related] });
+
+  saveDraft(25, [original, related]);
+  assert.equal(publishChecklistDraft(admin, { draftRev: 25 }).forced, undefined);
+  const active = getRules();
+  put('tender_rules', 'draft', { draftRev: 27, draft: { ...active, items: [edited, ordinary] } });
+
+  saveRecord({ id: bidId, type: 'bid', name, customerId: 'full-customer' });
+  const files = [{ name: 'RFP.txt', path: 'package/RFP.txt', bytes: Buffer.from(text) }];
+  const run = await parseUpload(admin.name, name, files);
+  const { makeJudge } = await import('../apps/server/src/tender/judge.ts');
+  const { parsePackage } = await import('../apps/server/src/tender/pipeline.ts');
+  const historical = await parsePackage(draft, name, files, 'upload', {
+    judge: makeJudge(async (_system, prompt) => modelAnswer(prompt), 'model', 'historical-numeric-logic-test'),
+  });
+  const source = historical.items.find((item) => item.text === text);
+  assert.ok(source?.clauseKey, JSON.stringify({ items: historical.items.map((item) => item.text), judge: historical.judge }));
+  put('tender_runs', run.id, { ...run, items: [{ ...source, fileId: run.files[0].id, alsoInvolved: undefined, risks: [] }] });
+  saveRecord({ id: bidId + '-doc', type: 'bid_doc', bidId, customerId: 'full-customer', tenderRunId: run.id,
+    name, bsd: { status: 'approved', reviewedAt: '2026-11-30' } });
+
+  const oldReport = (item: ReviewItem): TrialReport => ({
+    itemId: item.id, itemHash: checklistItemHash(item), logicVersion: 1, at: '2026-11-30T01:00:00Z',
+    durationMs: 10, mode: 'compare', bids: [], suggestions: [], passed: true, blockers: [],
+  });
+  const stale = oldReport(edited);
+  const unaffected = oldReport(ordinary);
+  for (const trial of [stale, unaffected]) {
+    put('tender_item_trials', trial.itemId, trial);
+    put('tender_item_trials', trialReportKey(trial.itemId, trial.itemHash), trial);
+  }
+  const before = checklistTrialSummaries([edited, ordinary]);
+  assert.equal(before[edited.id], undefined);
+  assert.equal(before[ordinary.id]?.passed, true);
+  assert.equal(getItemTrial(admin, stale.itemId, stale.itemHash), null);
+  assert.deepEqual(getItemTrial(admin, unaffected.itemId, unaffected.itemHash), unaffected);
+  assert.throws(() => publishChecklistDraft(admin, { draftRev: 27 }), (error: unknown) => {
+    assert.ok(error instanceof ChecklistTrialConflict);
+    assert.deepEqual(error.trials.missing, [edited.id]);
+    return true;
+  });
+  const job = startFullTrial(admin, { draftRev: 27, bidIds: [bidId], scope: 'needed' }, {
+    modelCall: async (_system, prompt) => JSON.stringify(JSON.parse(prompt).map(({ key, text }: { key: string; text: string }) => ({
+      key, quote: text, isRequirement: true, party: 'bidder', category: moduleId, strength: 'required', reviewItem: main.id,
+      values: [{ field: '质保期', value: 10, unit: '年', evidence: '设备质保期为 10 年' }], confidence: 1,
+    }))),
+  });
+  assert.equal(job.items, 1);
+  const settledJob = await settled(job.jobId);
+  assert.equal(settledJob.status, 'done', settledJob.error);
+  const fresh = getItemTrial(admin, stale.itemId, stale.itemHash);
+  assert.equal(fresh?.logicVersion, 2);
+  assert.equal(fresh.passed, true);
+  assert.equal(fresh.bids[0]?.counts.same, 1);
+  assert.equal(checklistTrialSummaries([edited, ordinary])[edited.id]?.passed, true);
+  assert.equal(publishChecklistDraft(admin, { draftRev: 27 }).forced, undefined);
 });
