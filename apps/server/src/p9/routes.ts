@@ -13,6 +13,7 @@ import {
   planItemSchema, regenerateSchema, rescheduleSchema, reviewSchema, rollbackRoundSchema, roundNoSchema, strategySchema, submitSchema, todoSchema,
 } from '../../../../packages/contracts/p9.ts';
 import * as S from './service.ts';
+import { assigneeIdSchema, getRoleOwners, listTenderAssignees, roleOwnersSchema, tenderAssignmentTeam, updateRoleOwners } from './delivery-assignment.ts';
 import { tenderMultipartSources } from '../tender/service.ts';
 
 /**
@@ -29,6 +30,17 @@ const u = (_req: express.Request, res: express.Response) => res.locals.user;
 const q = (req: express.Request) => req.query as Record<string, string>;
 const upload = multer({ storage: multer.memoryStorage(), preservePath: true, limits: { fileSize: 120 * 1024 * 1024, files: 60, fields: 4 } });
 const parse = <T>(schema: z.ZodType<T>, body: unknown): T => schema.parse(body);
+
+const assignmentScope = z.object({ bidId: z.string({ error: '投标编号无效' }).trim().min(1, '投标编号不能为空').max(100, '投标编号过长').optional() });
+const assignmentTeam = (req: express.Request, res: express.Response) =>
+  tenderAssignmentTeam(u(req, res), assignmentScope.parse(req.query).bidId);
+r.get('/tender/assignees', (req, res) => res.json(listTenderAssignees(assignmentTeam(req, res))));
+r.get('/tender/settings/role-owners', (req, res) => res.json(getRoleOwners(assignmentTeam(req, res))));
+r.put('/tender/settings/role-owners', (req, res) => {
+  const parsed = roleOwnersSchema.safeParse(req.body);
+  if (!parsed.success) throw new AppError('INVALID_ARGUMENT', '请提供有效的部门及负责人，清除时传空值', 400);
+  res.json(updateRoleOwners(u(req, res), assignmentTeam(req, res), parsed.data.owners));
+});
 
 r.get('/bids', (req, res) => res.json(S.listBids(u(req, res), q(req))));
 r.get('/bids/:id', (req, res) => res.json(S.bidDetail(u(req, res), req.params.id)));
@@ -181,9 +193,13 @@ function validateTenderAction(body: unknown) {
     throw new AppError('INVALID_ARGUMENT', '请求体必须为空对象', 400);
   }
 }
+const dispatchSchema = z.strictObject({
+  assignments: z.record(z.string().min(1, '交付物编号不能为空').max(300, '交付物编号过长'), assigneeIdSchema, { error: '请选择各交付物的负责人' }).optional(),
+}, { error: '请填写分发信息' });
 r.post('/bids/:id/tender/dispatch', (req, res) => {
-  validateTenderAction(req.body);
-  res.json(S.dispatchTender(u(req, res), req.params.id));
+  const parsed = dispatchSchema.safeParse(req.body === undefined ? {} : req.body);
+  if (!parsed.success) throw new AppError('INVALID_ARGUMENT', '请提供有效的交付物编号和负责人', 400);
+  res.json(S.dispatchTender(u(req, res), req.params.id, parsed.data.assignments));
 });
 r.post('/bids/:id/tender/regroup', async (req, res) => {
   validateTenderAction(req.body);
