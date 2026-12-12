@@ -481,6 +481,15 @@ test('整条判定没有原文证据的分数数值即使风险相同也阻止�
   assert.equal(result.bids[0]?.rows[0]?.gold, 'normal');
   assert.equal(result.bids[0]?.rows[0]?.now, 'normal');
   assert.match(result.blockers.join(''), /数值证据待复核/);
+  const rerun = startFullTrial(admin, { draftRev: 21, bidIds: [bidId], scope: 'all' }, {
+    modelCall: async () => '[]',
+  });
+  const completed = await settled(rerun.jobId);
+  assert.equal(completed.status, 'done', completed.error);
+  assert.equal(completed.actualCalls, 2);
+  const omitted = getTrialReport(target.id, checklistItemHash(target));
+  assert.equal(omitted?.passed, false);
+  assert.equal(omitted?.bids[0]?.pending, 1);
 });
 
 

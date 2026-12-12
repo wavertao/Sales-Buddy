@@ -2,7 +2,7 @@ import type { RequestHandler } from 'express';
 import multer from 'multer';
 import { AppError } from '../../../../packages/contracts/index.ts';
 
-const upload = multer({ storage: multer.memoryStorage(), preservePath: true, limits: { fileSize: 120 * 1024 * 1024, files: 60, fields: 4 } });
+const upload = multer({ storage: multer.memoryStorage(), preservePath: true, limits: { fileSize: 120 * 1024 * 1024 + 1, files: 60, fields: 4 } });
 const uploadTenderFiles = upload.array('files', 60);
 export const tenderUpload: RequestHandler = (req, res, next) => {
   uploadTenderFiles(req, res, (error: unknown) => {

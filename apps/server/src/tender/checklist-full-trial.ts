@@ -68,12 +68,14 @@ function compareBid(sample: Sample, current: TenderParseResult, items: ReviewIte
   const oldFiles = new Map(sample.run.files.map((file) => [file.path || file.name, file.id]));
   const fileIds = new Map(current.files.map((file) => [file.id, oldFiles.get(file.path || file.name)]));
   const result = new Map<string, TrialBid>();
-  for (const { id } of items) {
+  for (const { id, redLines } of items) {
     const expected = gold.get(id);
     const actual = recent.get(id) ?? new Map<string, DecompItem>();
     const marked = answers?.get(id);
     const rows: TrialRow[] = [];
     const counts = { same: 0, extra: 0, missing: 0, wrong: 0 };
+    const numeric = redLines.some(({ compiled }) => compiled?.mode === 'check');
+    let pending = 0;
     const labeledKeys = [...(marked?.keys() ?? [])].filter((key) => history.pieces.has(key));
     const historicalKeys = new Set([...(expected?.keys() ?? []), ...labeledKeys]);
     const historicalByParent = groupByParent(historicalKeys);
@@ -99,14 +101,17 @@ function compareBid(sample: Sample, current: TenderParseResult, items: ReviewIte
       const currentLevel = highestOutcome(eligible.map((clause) => attributedTrialOutcome(clause, id)));
       const kind = classifyTrialRow(goldLevel, currentLevel);
       counts[kind]++;
+      const incomplete = next.some((clause) => clause.reviewItem === id && clause.incompleteNumericEvidence)
+        || (numeric && next.some((clause) => clause.reviewItem === id && clause.source === 'rule')
+          && historical.some(({ clause }) => 'incompleteNumericEvidence' in clause && clause.reviewItem === id && clause.incompleteNumericEvidence));
+      if (incomplete) pending++;
       const reason = { same: next.length && !eligible.length ? '本次条款也涉及此审查项' : undefined, extra: '这次判断条款归这个审查项，历史记录没有归入', missing: '这次判断没有将条款归入这个审查项', wrong: '这次判出的风险等级和历史不同' }[kind];
       const alignmentReason = alignment === 'split' ? '本次将历史整条拆分，按已匹配子条款的最高风险与历史整条对比'
         : alignment === 'merge' ? '本次合并为整条，按已匹配历史子条款的最高风险与本次整条对比' : undefined;
       const fileId = original?.fileId ?? fileIds.get(source.fileId);
       rows.push({ kind, clauseKey: key, ref: reference(source), excerpt: clauseExcerpt(source, !alignment ? next[0]?.summary : undefined),
         fileId: fileId ? sample.run.id + ':' + fileId : '', page: source.page, gold: goldLevel, now: currentLevel,
-        reason: [alignmentReason, reason, next.some((clause) => clause.reviewItem === id && clause.incompleteNumericEvidence)
-          ? '缺少可核验的红线数值证据，请人工复核' : undefined].filter(Boolean).join('。') || undefined });
+        reason: [alignmentReason, reason, incomplete ? '缺少可核验的红线数值证据，请人工复核' : undefined].filter(Boolean).join('。') || undefined });
     };
 
     const sourcedTogether = (previousKey: string, currentKey: string) => {
@@ -177,8 +182,6 @@ function compareBid(sample: Sample, current: TenderParseResult, items: ReviewIte
       if (!matchedHistorical.has(key)) addRow(key, [key], []);
     }
     const diffs = counts.extra + counts.missing + counts.wrong;
-    // 本审查项自己的条款里有数值证据待复核时，不能因为前后强度都是普通就判通过。
-    const pending = [...actual.values()].filter((clause) => clause.reviewItem === id && clause.incompleteNumericEvidence).length;
     result.set(id, { bidId: sample.id, name: sample.name, counts,
       summary: !rows.length ? '这份标书没有相关条款' : diffs ? '有 ' + diffs + ' 处和历史不一样'
         : pending ? '有 ' + pending + ' 条红线数值证据待复核' : '和历史完全一致',

@@ -145,6 +145,11 @@ test('混合数字区间与科学计数法的数字片段交人工复核', () =>
     [percentTarget, '比例', '比例为 1 × 10^3%', '3%', 3, '%'],
     [percentTarget, '比例', '比例为 1 × 10^-3%', '3%', 3, '%'],
     [percentTarget, '比例', '比例为 1 × 10^−3%', '3%', 3, '%'],
+    [percentTarget, '比例', '比例为 1 x 10^+3%', '3%', 3, '%'],
+    [percentTarget, '比例', '比例为 1 * 10 ** 3%', '3%', 3, '%'],
+    [percentTarget, '比例', '比例为 1 · 10³%', '10³%', 3, '%'],
+    [percentTarget, '比例', '比例为 1 × 10⁺³%', '3%', 3, '%'],
+    [percentTarget, '比例', '比例为 1e\n+3%', '3%', 3, '%'],
   ] as const;
   for (const [item, field, source, evidence, value, unit] of cases) {
     const values = [{ field, value, unit, evidence }];

@@ -23,10 +23,18 @@ const { p9Routes } = await import('../apps/server/src/p9/routes.ts');
 const { tenderRoutes } = await import('../apps/server/src/tender/routes.ts');
 const admin: User = { id: 'requirements-admin', name: '需求管理员', role: 'admin', teamId: 'requirements' };
 const sales: User = { id: 'requirements-sales', name: '交付物主责', role: 'sales', teamId: 'requirements' };
+const assignee: User = { id: 'requirements-assignee', name: '同团队成员', role: 'sales', teamId: 'requirements' };
+const alternate: User = { id: 'requirements-alternate', name: '新负责人', role: 'sales', teamId: 'requirements' };
+const outsider: User = { id: 'requirements-outsider', name: '其他团队成员', role: 'manager', teamId: 'other' };
+const globalAdmin: User = { id: 'requirements-global-admin', name: '跨团队管理员', role: 'admin', teamId: 'global' };
+const directory = [admin, sales, assignee, alternate, outsider, globalAdmin];
 const customerId = 'requirements-customer';
 const app = express();
 app.use(express.json());
-app.use((_req, res, next) => { res.locals.user = _req.get('X-Test-Sales') ? sales : admin; next(); });
+app.use((req, res, next) => {
+  res.locals.user = directory.find(person => person.id === req.get('X-Test-User')) ?? (req.get('X-Test-Sales') ? sales : admin);
+  next();
+});
 app.use('/api', p9Routes, tenderRoutes);
 const handleError: ErrorRequestHandler = (err, _req, res, _next) => {
   res.status(err instanceof AppError ? err.http : err.name === 'ZodError' ? 400 : 500).json({ message: err.message });
@@ -36,6 +44,7 @@ app.use(handleError);
 let server: ReturnType<typeof app.listen>;
 let origin: string;
 before(async () => {
+  for (const person of directory) db.prepare('INSERT INTO users VALUES (?, ?, ?, ?)').run(person.id, person.name, person.role, person.teamId);
   saveRecord({ id: customerId, customerId, type: 'customer', name: '需求验收客户', ownerId: sales.id });
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -585,9 +594,104 @@ test('投标上传忽略文件夹与 ZIP 的系统文件，并为两条上传路
   assert.deepEqual(parsed.files.map(({ path }) => path).sort(), ['招标包/商务要求.txt', '招标包/资料.zip/资料/技术要求.txt'].sort());
 
   for (const path of ['/tender/upload', '/bids/any/tender/upload']) {
+    const empty = new FormData();
+    empty.append('files', new Blob(['系统文件']), '资料/.DS_Store');
+    empty.append('files', new Blob([]), '资料/空文件.txt');
+    const noFiles = await request<{ message: string }>(path, 400, { method: 'POST', body: empty });
+    assert.match(noFiles.message, /请至少上传一个非空文件/);
     const overflow = new FormData();
     for (let i = 0; i < 61; i++) overflow.append('files', new Blob(['内容']), `资料/${i}.txt`);
     const rejected = await request<{ message: string }>(path, 413, { method: 'POST', body: overflow });
     assert.match(rejected.message, /最多上传 60 个文件/);
   }
+});
+
+
+test('016 同团队部门负责人配置隔离，按投标团队取名单', async () => {
+  const bid = await createBid('部门默认负责人');
+  const as = (user: User) => ({ headers: { 'X-Test-User': user.id } });
+  const scope = '?bidId=' + encodeURIComponent(bid.split('/').at(-1)!);
+  const people = await request<User[]>('/tender/assignees' + scope, 200, as(globalAdmin));
+  assert.deepEqual((await request<User[]>('/tender/assignees', 200, as(globalAdmin))).map(person => person.id), [globalAdmin.id]);
+  assert.deepEqual(new Set(people.map(person => person.id)), new Set(directory.filter(person => person.teamId === sales.teamId).map(person => person.id)));
+  await request('/tender/assignees' + scope, 403, as(outsider));
+  const settings = '/tender/settings/role-owners';
+  const save = (user: User, owners: Record<string, string | null>, expected = 200) =>
+    request<{ owners: Record<string, string> }>(settings, expected, { method: 'PUT', body: JSON.stringify({ owners }),
+      headers: { 'X-Test-User': user.id, 'Content-Type': 'application/json' } });
+  await save(sales, { SLS: assignee.id }, 403);
+  await save(admin, { SLS: outsider.id }, 400);
+  assert.deepEqual(await save(admin, { SLS: assignee.id }), { owners: { SLS: assignee.id } });
+  assert.deepEqual(await request(settings, 200, as(sales)), { owners: { SLS: assignee.id } });
+  assert.deepEqual(await request(settings + scope, 200, as(globalAdmin)), { owners: { SLS: assignee.id } });
+  assert.deepEqual(await request(settings, 200, as(globalAdmin)), { owners: {} });
+  assert.deepEqual(await request(settings, 200, as(outsider)), { owners: {} });
+  assert.deepEqual(await save(admin, { SLS: null }), { owners: {} });
+});
+
+test('016 分发、评估、退回和跨轮保留：分配成员只见自己的交付物与待办', async () => {
+  const bid = await createBid('交付物指派评估');
+  const current = await uploadTender(bid);
+  const clause = fireClause(current);
+  const checked = await review(bid, clause, { validity: 'valid' });
+  const primary = itemFor(checked, clause);
+  const other = checked.items.find(item => item.id !== primary.id);
+  assert.ok(other);
+  const as = (user: User) => ({ headers: { 'X-Test-User': user.id } });
+  const send = <T = unknown>(user: User, path: string, method: string, body: unknown, expected = 200) =>
+    request<T>(path, expected, { method, body: JSON.stringify(body), headers: { 'X-Test-User': user.id, 'Content-Type': 'application/json' } });
+  const dispatch = bid + '/tender/dispatch';
+  await send(admin, dispatch, 'POST', { assignments: { [primary.id]: outsider.id } }, 400);
+  await send(admin, dispatch, 'POST', { assignments: { nonexistent: assignee.id } }, 400);
+  await send(admin, dispatch, 'POST', { assignments: { [primary.id]: assignee.id } });
+  const tasks = await board(bid);
+  const target = tasks.find(task => task.bidItemId === primary.id);
+  const pending = tasks.find(task => task.bidItemId === other.id);
+  assert.ok(target?.recordId && pending?.recordId);
+  assert.equal(pending.assigneeId, null);
+  assert.equal(pending.assigned, false);
+  const scoped = await request<DeliveryBoard>(bid + '/delivery', 200, as(assignee));
+  assert.deepEqual(scoped.stages.flatMap(stage => stage.tasks).map(task => task.id), [target.id]);
+  assert.deepEqual((await request<BidTask[]>(bid + '/todos', 200, as(assignee))).map(task => task.id), [target.recordId]);
+  assert.equal((await request<{ deliveryOnly: boolean }>(bid, 200, as(assignee))).deliveryOnly, true);
+  for (const path of ['/files', '/quote-versions', '/tender', '/clarifications']) await request(bid + path, 403, as(assignee));
+  await request(bid + '/delivery', 403, as(outsider));
+  const path = deliveryPath(bid, target.id);
+  const assessment = (user: User, verdict: string, note: string, status = 200) => send(user, path + '/assessment', 'POST', { verdict, note }, status);
+  await assessment(admin, 'ok', '', 403);
+  await assessment(assignee, 'ok', '', 409);
+  await assessment(assignee, 'risk', '', 400);
+  const upload = (status: number) => request(path + '/file', status, {
+    method: 'POST', body: '交付文件', headers: {
+      'X-Test-User': assignee.id, 'Content-Type': 'application/octet-stream',
+      'X-Delivery-Filename': 'delivered.txt', 'X-Delivery-Revision': '0',
+    },
+  });
+  assert.match((await upload(409) as { message: string }).message, /请先提交交付物整体评估/);
+  await send(admin, bid + '/todos/' + target.recordId + '/complete', 'POST', { outcome: 'completed', note: '跳过交付审核' }, 409);
+  await request(path + '/source-options', 403, as(assignee));
+  const source = await sourceFor(bid, target.id, clause.clauseKey!);
+  const compliancePath = path + '/sources/' + encodeURIComponent(source.id) + '/compliance';
+  await send(assignee, compliancePath, 'PATCH', { compliance: 'unverified' });
+  await assessment(assignee, 'risk', '等待外部验证');
+  assert.match((await upload(409) as { message: string }).message, /需求待评估或待验证/);
+  const currentTask = async () => (await board(bid)).find(task => task.id === target.id)!;
+  assert.equal((await currentTask()).assessment?.note, '等待外部验证');
+  await assessment(assignee, 'reassign', '改由技术同事处理');
+  assert.equal((await currentTask()).assigneeId, null);
+  assert.equal((await currentTask()).assessment?.verdict, 'reassign');
+  await request(bid + '/delivery', 403, as(assignee));
+  await send(admin, path + '/assignee', 'PATCH', { assigneeId: alternate.id });
+  assert.equal((await currentTask()).assessment, null);
+  assert.equal((await sourceFor(bid, target.id, clause.clauseKey!)).compliance, 'unverified');
+  const [newTodo] = await request<BidTask[]>(bid + '/todos', 200, as(alternate));
+  assert.equal(newTodo.id, target.recordId);
+  assert.ok(newTodo.comments.some(comment => comment.text.includes('改由技术同事处理')));
+  const second = await write<{ copiedTasks: BidTask[] }>(bid + '/rounds', { name: '下一轮', carryDeliveryTaskIds: [target.id], lockPrevious: true }, 'POST', 201);
+  assert.equal(second.copiedTasks[0].assigneeId, alternate.id);
+  const secondBoard = await request<DeliveryBoard>(bid + '/delivery', 200, as(alternate));
+  const carried = secondBoard.stages.flatMap(stage => stage.tasks).find(task => task.recordId === second.copiedTasks[0].id);
+  assert.ok(carried?.assessmentRequired && !carried.assessment);
+  await assessment(alternate, 'ok', '', 409);
+  await send(admin, path + '/assignee', 'PATCH', { assigneeId: assignee.id }, 409);
 });

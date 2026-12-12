@@ -5,10 +5,10 @@ import { keywordsPattern, type DecompItem, type ExcludedClause, type Outcome, ty
 import { canAccess } from '../crm.ts';
 import { allRecords, db, get, now, put, record, uid } from '../db.ts';
 import { modelStatus } from '../model.ts';
-import { loadBid } from '../p9/store.ts';
+import { loadBid, roundsForBid } from '../p9/store.ts';
 import { missingChecks, programChecks } from './checks.ts';
 import { checklistItemHash, compileChecklistItem } from './checklist-redlines.ts';
-import { defaultModelCall, makeJudge, type Candidate, type JudgeRunner, type ModelCall, type Verdict } from './judge.ts';
+import { clauseKey, defaultModelCall, makeJudge, type Candidate, type JudgeRunner, type ModelCall, type Verdict } from './judge.ts';
 import { CLAUSE_TEXT_CAP, createTenderClauseAssessor } from './pipeline.ts';
 import { excludedOf, feedbackForBid } from './review.ts';
 import { checklistLegacyTrialItemIds, getChecklistDraft, getRules } from './rules.ts';
@@ -18,9 +18,13 @@ import { CHECKLIST_TRIAL_LOGIC_VERSION, getTrialReport, latestTrialReport, requi
 const answers = 'tender_item_answers';
 const activeTrials = new Map<string, { started: number; completed: number; pending: number }>();
 type Answer = { bidId: string; clauseKey: string; correct: boolean; level?: RiskLevel | 'normal' };
-type ApprovedDocument = BidDoc & { bsd?: { status: string; reviewedAt?: string }; tenderRunId?: string };
+type ApprovedDocument = BidDoc & { dispatch?: { at: string }; bsd?: { status: string; reviewedAt?: string }; tenderRunId?: string };
+
+function historicalApprovalDate(doc: ApprovedDocument) {
+  return doc.dispatch?.at ?? (doc.bsd?.status === 'approved' ? doc.bsd.reviewedAt : undefined);
+}
 type TrialBidRef = { bidId: string; name: string; approvedAt: string; runId: string };
-type HistoricalClause = { source: DecompItem | ExcludedClause; gold: Outcome; marked: boolean };
+type HistoricalClause = { source: DecompItem | ExcludedClause; gold: Outcome; marked: boolean; evidenceContext?: string | null };
 type Pool = { bid: TrialBidRef; clauses: HistoricalClause[] };
 const answerId = (itemId: string, bidId: string, key: string) => `${itemId}:${bidId}:${key}`;
 
@@ -28,17 +32,22 @@ type EligibleTrialBid = TrialBidRef & { estimatedCandidates: number };
 
 export function listTrialBids(user: User): EligibleTrialBid[] {
   const bids = new Map(allRecords('bid').filter((b) => canAccess(user, b.customerId)).map((b) => [b.id, b]));
+  const cancelledRounds = new Map([...bids.keys()].map((id) => [id, new Set(roundsForBid(id)
+    .filter((round) => round.status === 'cancelled').map((round) => round.roundNo))]));
   const approved = (allRecords('bid_doc') as ApprovedDocument[])
-    .filter((doc) => bids.has(doc.bidId) && doc.bsd?.status === 'approved' && doc.bsd.reviewedAt && doc.tenderRunId)
-    .sort((a, b) => b.bsd!.reviewedAt!.localeCompare(a.bsd!.reviewedAt!));
+    .flatMap((doc) => {
+      const approvedAt = historicalApprovalDate(doc);
+      return bids.has(doc.bidId) && !cancelledRounds.get(doc.bidId)?.has(doc.roundNo ?? 1) && approvedAt && doc.tenderRunId ? [{ doc, approvedAt, runId: doc.tenderRunId }] : [];
+    })
+    .sort((a, b) => b.approvedAt.localeCompare(a.approvedAt));
   const latest = new Map<string, EligibleTrialBid>();
-  for (const doc of approved) {
+  for (const { doc, approvedAt, runId } of approved) {
     if (latest.has(doc.bidId)) continue;
-    const run = get<TenderParseResult>('tender_runs', doc.tenderRunId!);
+    const run = get<TenderParseResult>('tender_runs', runId);
     if (!run) continue;
     const estimatedCandidates = run.judge && run.judge.mode !== 'rule'
       ? run.judge.candidates : (run.files ?? []).reduce((total, file) => total + file.clauses, 0) || run.items?.length || 0;
-    latest.set(doc.bidId, { bidId: doc.bidId, name: bids.get(doc.bidId)!.name, approvedAt: doc.bsd!.reviewedAt!, runId: doc.tenderRunId!, estimatedCandidates });
+    latest.set(doc.bidId, { bidId: doc.bidId, name: bids.get(doc.bidId)!.name, approvedAt, runId, estimatedCandidates });
   }
   return [...latest.values()];
 }
@@ -67,6 +76,8 @@ export function riskOutcome(strength: DecompItem['strength'], risks: DecompItem[
 const trialEvidenceKey = (text: string) => text.replace(/\s+/g, '');
 
 export function attributedTrialOutcome(clause: DecompItem, itemId: string, humanStrength?: DecompItem['strength']): Outcome {
+  // The stored human verdict governs the clause, including secondary attribution.
+  if (clause.source === 'human') humanStrength = clause.strength ?? humanStrength;
   if (clause.reviewItem === itemId) return riskOutcome(humanStrength ?? clause.strength, clause.risks);
   const hits = clause.checks?.filter(({ hit }) => hit) ?? [];
   const shared = new Set(hits.filter(({ label }) => label.startsWith('资质缺口：')).map(({ label }) => trialEvidenceKey(label)));
@@ -135,8 +146,16 @@ export function indexTrialAnswers(bidIds: string[]) {
 }
 
 function poolOf(bid: TrialBidRef, itemId: string): Pool {
-  const { pieces, resolve } = trialHistory(bid, get<TenderParseResult>('tender_runs', bid.runId)!);
-  return { bid, clauses: [...pieces].map(([key, source]) => resolve(itemId, key, source, get<Answer>(answers, answerId(itemId, bid.bidId, key)))) };
+  const run = get<TenderParseResult>('tender_runs', bid.runId)!;
+  const { pieces, resolve } = trialHistory(bid, run);
+  const paths = new Map(run.files.map(({ id, path, name }) => [id, path || name]));
+  return { bid, clauses: [...pieces].map(([key, source]) => {
+    const path = paths.get(source.fileId);
+    const textKey = clauseKey(source.location ? JSON.stringify([path, source.location, source.text]) : source.text);
+    const complete = key === textKey || (path !== undefined && key === clauseKey(textKey, path));
+    const evidenceContext = source.sourceClause ?? (complete || source.manual ? source.text : null);
+    return { ...resolve(itemId, key, source, get<Answer>(answers, answerId(itemId, bid.bidId, key))), evidenceContext };
+  }) };
 }
 
 const differenceSchema = z.object({
@@ -194,11 +213,18 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
     }));
     const result = item.enabled && judge && candidates.length
       ? await judge(candidates, published.judge, onProgress, [], [item]) : undefined;
-    const checked = selected.map(({ source, hit, gold }) => {
+    const numeric = item.redLines.some(({ compiled }) => compiled?.mode === 'check');
+    const checked = selected.map(({ source, hit, gold, evidenceContext }) => {
       const verdict = result?.verdicts.get(source.clauseKey!);
       const historicalLink = gold !== 'none' && 'alsoInvolved' in source
         && source.applicable !== false && source.alsoInvolved?.includes(item.id);
       const requirements: TrialRequirement[] = [];
+      const context = evidenceContext === undefined
+        ? source.sourceClause ?? (source.text.length >= CLAUSE_TEXT_CAP || /:(?:req|rule):/u.test(source.clauseKey ?? '') ? null : source.text)
+        : evidenceContext;
+      const omittedPending = !verdict && 'incompleteNumericEvidence' in source
+        && source.reviewItem === item.id && source.incompleteNumericEvidence === true;
+      const pending = Boolean(item.enabled && numeric && (omittedPending || (context === null && gold !== 'none')));
       const assessWithModel = verdict && (!verdict.isRequirement || verdict.party === 'bidder');
       const assessWithRules = !verdict && (hit || historicalLink);
       if (item.enabled && (assessWithModel || assessWithRules)) {
@@ -206,6 +232,7 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
         const assessment = assessClause(source.text, source.section, verdict, {
           source: verdict ? result?.source : undefined,
           key: source.clauseKey,
+          evidenceContext: context,
           // 历史只确认当前审查项的关联，风险仍按试跑规则重算。
           itemHits: !verdict && !hit && historicalLink ? [{ item, named: false, matches: [], specificity: 0 }] : undefined,
         });
@@ -222,7 +249,7 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
           }
         }
       }
-      return { source, gold, hit, verdict, requirements };
+      return { source, gold, hit, verdict, requirements, pending: pending || Boolean(numeric && result && !verdict && requirements.length) };
     });
     if (result) missingChecks(checked.flatMap(({ requirements }) => requirements
       .filter(({ values, incompleteNumericEvidence }) => values !== undefined || incompleteNumericEvidence).map((requirement) => ({
@@ -236,7 +263,7 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
     const rows: TrialRow[] = [];
     const pending = new Set<string>();
     const counts = { same: 0, extra: 0, missing: 0, wrong: 0 };
-    for (const { source, gold, hit, requirements, verdict } of checked) {
+    for (const { source, gold, hit, requirements, verdict, pending: historicalPending } of checked) {
       let current: Outcome = 'none';
       let currentText = source.text;
       for (const requirement of requirements) {
@@ -246,8 +273,8 @@ export async function compareItemTrial(item: ReviewItem, published: TenderRuleSe
           currentText = requirement.text;
         }
       }
-      if (mode === 'label' && current === 'none') continue;
-      if (requirements.some(({ incompleteNumericEvidence }) => incompleteNumericEvidence)) pending.add(source.clauseKey!);
+      if (mode === 'label' && current === 'none' && !historicalPending) continue;
+      if (historicalPending || requirements.some(({ incompleteNumericEvidence }) => incompleteNumericEvidence)) pending.add(source.clauseKey!);
       const kind = classifyTrialRow(gold, current);
       counts[kind]++;
       const reason = kind === 'missing' ? (!item.enabled ? '这个审查项已停用' : !hit ? '这条没有命中任何检索词' : '这次判断认为条款不归这个审查项')

@@ -7,7 +7,7 @@ import { get, list, put } from '../db.ts';
  */
 const trials = 'tender_item_trials';
 const SEP = '::';
-export const CHECKLIST_TRIAL_LOGIC_VERSION = 4;
+export const CHECKLIST_TRIAL_LOGIC_VERSION = 5;
 
 export function requiresCurrentTrialLogic(item: ReviewItem, legacyIds: ReadonlySet<string>): boolean {
   return legacyIds.has(item.id) || item.redLines.some(({ compiled }) => compiled?.mode === 'check');

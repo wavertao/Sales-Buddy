@@ -358,6 +358,8 @@ export const TENDER_REQUIREMENT_TYPE_LABEL = { confirmation: '要求确认', fil
 
 interface ClauseTableDetails {
   location?: string;
+  /** 完整父条款；仅当保存的条款正文不完整时记录。 */
+  sourceClause?: string;
   evidence?: string;
   tags?: string[];
   party?: 'bidder' | 'owner' | 'other';

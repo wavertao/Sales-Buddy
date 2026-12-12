@@ -202,6 +202,10 @@ test('试跑选已审核版本，晚于审核的新版改判不改历史答案�
     strength: 'prohibited', ruleStrength: 'required', risks: [], checks: [primaryCheck] } as unknown as DecompItem;
   assert.equal(attributedTrialOutcome(historicalItem, 'ri-other'), 'veto');
   assert.equal(attributedTrialOutcome(historicalItem, item.id), 'normal');
+  const manualVeto = { ...historicalItem, source: 'human' as const, baseStrength: 'required' as const, baseRisks: [] };
+  assert.equal(attributedTrialOutcome(manualVeto, item.id), 'veto');
+  const manualDowngrade = { ...manualVeto, strength: 'required' as const, baseStrength: 'prohibited' as const };
+  assert.equal(attributedTrialOutcome(manualDowngrade, item.id), 'normal');
   assert.equal(attributedTrialOutcome({ ...historicalItem, ruleStrength: 'prohibited' }, item.id), 'veto');
   const primaryGap = { label: '质保商务：缺少质保年限', level: 'high' as const, hit: true, detail: '整个「质保商务」都没有写明质保年限 → 高风险' };
   const qualification = { label: '资质缺口：ISO 9001', level: 'high' as const, hit: true, detail: '标书要求 ISO 9001，我方没有' };
@@ -417,4 +421,53 @@ test('单项试跑保留模型判为非需求的规则否决，其他排除照�
     { source: owner, gold: 'none', marked: false },
   ] }], progress, judge);
   assert.equal(ownerReport.bids[0].rows[0].now, 'none');
+});
+
+test('单项试跑须以完整父条款核验历史子项的复合时长', async () => {
+  const target: ReviewItem = { ...item, redLines: [{
+    id: 'duration', text: '质保期低于 5 年', level: 'veto',
+    compiled: { mode: 'check', field: '质保期', unit: '年', op: '<', value: 5 },
+  }] };
+  const text = '投标人须提供 2 年';
+  const child = clause('parent:req:child', text);
+  const judge = async () => ({
+    verdicts: new Map([[child.clauseKey, {
+      isRequirement: true, party: 'bidder' as const, reviewItem: target.id, category: target.moduleId,
+      quote: text, summary: '', reason: '', confidence: 1, risks: [],
+      values: [{ field: '质保期', value: 2, unit: '年', evidence: '2 年' }],
+    }]]),
+    source: 'model' as const, model: null, batches: 1, failedBatches: 0, cached: 0,
+  });
+  const rules = { ...getRules(), items: [target] };
+  for (const sourceClause of [undefined, text + ' 3 个月的质保服务']) {
+    const report = await compareItemTrial(target, rules, [{
+      bid, clauses: [{ source: { ...child, sourceClause }, gold: 'normal', marked: false }],
+    }], progress, judge);
+    assert.equal(report.passed, false);
+    assert.equal(report.bids[0].pending, 1);
+    assert.equal(report.bids[0].rows[0].now, 'normal');
+  }
+  const valid = await compareItemTrial(target, rules, [{
+    bid, clauses: [{ source: { ...child, sourceClause: text + '的质保服务' }, gold: 'veto', marked: false }],
+  }], progress, judge);
+  assert.equal(valid.bids[0].rows[0].now, 'veto');
+  assert.equal(valid.bids[0].pending, undefined);
+});
+
+test('已分发的新流程标书可以用于试跑，但已撤销轮次不能成为历史样本', async () => {
+  const { put, saveRecord } = await import('../apps/server/src/db.ts');
+  const admin = { id: 'dispatch-trial-admin', name: '管理员', role: 'admin' as const, teamId: 'trial-team' };
+  const customerId = 'dispatch-trial-customer';
+  const bidId = 'dispatch-trial-bid';
+  saveRecord({ id: customerId, type: 'customer', name: '客户', customerId });
+  saveRecord({ id: bidId, type: 'bid', name: '投标', customerId });
+  for (const roundNo of [1, 2]) {
+    const id = bidId + '-' + roundNo;
+    saveRecord({ id: id + '-round', name: id, type: 'bid_round', bidId, customerId, roundNo,
+      status: roundNo === 2 ? 'cancelled' : 'current' });
+    put('tender_runs', id, { id, files: [], items: [] });
+    saveRecord({ id: id + '-doc', name: id, type: 'bid_doc', bidId, customerId, roundNo, tenderRunId: id,
+      dispatch: { at: '2026-12-0' + roundNo } });
+  }
+  assert.equal(listTrialBids(admin).find((sample) => sample.bidId === bidId)?.runId, bidId + '-1');
 });

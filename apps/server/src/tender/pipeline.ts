@@ -660,7 +660,7 @@ export const titleOfClause = (text: string) => titleOf(text);
 
 type ClauseAssessmentOptions = {
   source?: JudgeSource; key?: string; tag?: ReturnType<typeof tagClause>; keep?: boolean;
-  itemHits?: ReturnType<typeof reviewHits>; decision?: RowDecision; location?: string;
+  itemHits?: ReturnType<typeof reviewHits>; decision?: RowDecision; location?: string; evidenceContext?: string | null;
 };
 
 /** Formal clause assessment, shared by package decomposition and checklist trials. */
@@ -679,6 +679,7 @@ export function createTenderClauseAssessor(
     const {
       source = verdict ? 'model' : undefined, key = clauseKey(clauseText), tag = tagClause(c, clauseText, section),
       keep = Boolean(tag.strength || tag.risks.length), itemHits = reviewHits(c.items, clauseText), decision, location,
+      evidenceContext = clauseText,
     } = options;
     const ruleRisks = tag.risks.map(({ label, severity, advice }) => ({ label, severity, advice }));
     const ruleCategory = itemHits[0]?.item.moduleId ?? asModule(tag.category);
@@ -818,14 +819,20 @@ export function createTenderClauseAssessor(
       const wholeAssessment = scopedAssessment && !sourceFragment && reviewItem.id === selectedId;
       const selectedChild = scopedAssessment && modelRequirements.some((entry) =>
         entry.reviewItem === reviewItem.id && requirementTextKey(entry.text) === requirementTextKey(text));
-      const checked = selectedChild ? scopedChecklistEvidence(text, reviewItem, childValues, childRedLines, redLineEvidence, false, clauseText)
-        : wholeAssessment ? scopedChecklistEvidence(text, reviewItem, verdict.values, verdict.redLines, undefined, true)
+      const checked = selectedChild ? scopedChecklistEvidence(text, reviewItem, childValues, childRedLines, redLineEvidence, false, evidenceContext)
+        : wholeAssessment ? scopedChecklistEvidence(text, reviewItem, verdict.values, verdict.redLines, undefined, true, evidenceContext)
           : undefined;
       // Only the confirmed whole fallback has a scoped assessment for a recovered row.
       const recoveredNumericPending = Boolean(recovered && !checked && !decision
         && reviewItem?.redLines.some(({ compiled }) => compiled?.mode === 'check'));
+      const omittedNumericPending = Boolean(source && !verdict && !decision
+        && reviewItem?.redLines.some(({ compiled }) => compiled?.mode === 'check'));
       if (recoveredNumericPending) {
         m.reviewReasons = [...m.reviewReasons, '恢复的原文子项缺少可核验的红线数值证据，请人工核对'];
+      }
+      if (omittedNumericPending) {
+        m.needsReview = true;
+        m.reviewReasons = [...m.reviewReasons, '模型未返回该条款的红线数值判断，请人工核对'];
       }
       const acceptedValues = checked?.values;
       const redLines = checked?.redLines;
@@ -843,7 +850,7 @@ export function createTenderClauseAssessor(
 
       return {
         ...m, itemKey, dedupe, text, reviewItem, alsoInvolved, missingPoints, values, baseStrength, baseRisks,
-        incompleteNumericEvidence: recoveredNumericPending || checked?.complete === false || pc.incompleteNumeric === true,
+        incompleteNumericEvidence: recoveredNumericPending || omittedNumericPending || checked?.complete === false || pc.incompleteNumeric === true,
         risks: [...new Map(m.risks.map(canonRisk).map((x) => [x.label, x])).values()],
         summary: sourceFragment ? undefined : m.summary,
         quote: sourceFragment || invalidModelSplit ? text : m.quote,
@@ -983,7 +990,7 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
     if (!merged.include) {
       // 有信号但没进表的都留下来，人才能看到漏了什么；完全没信号的是封面、目录这类，不存
       const reason = merged.excludedBecause || (tag.strength || tag.risks.length || tag.score > 0 ? '规则没有选中' : '');
-      if (reason) excluded.push({ ...sourceDetails, clauseKey: key, text: cl.text.slice(0, CLAUSE_TEXT_CAP), fileId: w.file.id, fileName: w.file.name, fileRole: w.file.role, section: cl.section.title, page: cl.page, reason, score: tag.score, amended: amendedSections.has(`${w.file.name}::${cl.section.title}`), ruleCategory: tag.category, ruleStrength: tag.strength });
+      if (reason) excluded.push({ ...sourceDetails, clauseKey: key, text: cl.text.slice(0, CLAUSE_TEXT_CAP), sourceClause: cl.text.length > CLAUSE_TEXT_CAP ? cl.text : undefined, fileId: w.file.id, fileName: w.file.name, fileRole: w.file.role, section: cl.section.title, page: cl.page, reason, score: tag.score, amended: amendedSections.has(`${w.file.name}::${cl.section.title}`), ruleCategory: tag.category, ruleStrength: tag.strength });
       continue;
     }
     for (const row of assessment.rows) {
@@ -995,6 +1002,7 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
         ? applicability.includes(opts.projectType) : undefined;
       items.push({
         ...sourceDetails, requirementType: decision?.requirementType, id: '', no: 0, category: row.category, title: titleOf(row.text), text: row.text.slice(0, CLAUSE_TEXT_CAP),
+        sourceClause: row.text !== cl.text || row.text.length > CLAUSE_TEXT_CAP ? cl.text : undefined,
         strength: row.strength, risks: row.risks,
         fileId: w.file.id, fileName: w.file.name, fileRole: w.file.role, section: cl.section.title, page: cl.page,
         ...ownerFields(rules, row.category, deadlineIso, row.reviewItem),

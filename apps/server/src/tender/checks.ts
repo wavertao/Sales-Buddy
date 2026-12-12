@@ -62,9 +62,9 @@ export function matchingStandards(text: string, standards: StandardEntry[]): Sta
 }
 
 // 原样核对带单位的数值，接受半角、全角、千分位和两种常见小数写法。
-const horizontalSpace = String.raw`[\t\p{Zs}]*`;
+const exponentSpace = String.raw`\s*`;
 const exponentSign = '[-+−‐‑‒–—]';
-const scientificSuffix = String.raw`(?:${horizontalSpace}e${horizontalSpace}(?:${exponentSign}${horizontalSpace})?|${horizontalSpace}×${horizontalSpace}10${horizontalSpace}\^${horizontalSpace}(?:${exponentSign}${horizontalSpace})?)\d+`;
+const scientificSuffix = String.raw`(?:${exponentSpace}e|${exponentSpace}[×x*·⋅]${exponentSpace}10${exponentSpace}(?:\^|\*\*))${exponentSpace}(?:${exponentSign}${exponentSpace})?\d+`;
 const decimalNumber = String.raw`(?:\d{1,3}(?: \d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)`;
 // 科学计数法按完整记号识别，避免从中截出尾数、底数或指数再比较。
 const sourceNumber = new RegExp(String.raw`(?<![a-z\d])[-+−]?${decimalNumber}(?:${scientificSuffix})?(?!\d|[.,]\d)`, 'gu');
@@ -116,8 +116,9 @@ const followingDuration = new RegExp('^' + durationJoin + durationPart, 'u');
 const followingHalf = /^\s*(?:(?:零|又|加)\s*)?半(?=$|[^\p{L}\p{N}]|个月|星期|年|月|周|天|日|的|内|后|起|止|以上|以下|质保|保修|期限|期间)|^\s*(?:(?:and\b|&)\s*)?(?:a\s+)?half\b/u;
 
 function containsValue(evidence: string, value: number, unit: string, sourceText = evidence, requireUnique = false, scopeText = sourceText) {
-  const normalized = evidence.normalize('NFKC').toLowerCase();
-  const source = sourceText.normalize('NFKC').toLowerCase();
+  const normalize = (text: string) => text.replace(/10(?=[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺])/gu, '10^').normalize('NFKC').toLowerCase();
+  const normalized = normalize(evidence);
+  const source = normalize(sourceText);
   const expectedUnit = unit.normalize('NFKC').trim().toLowerCase();
   const escapedUnit = expectedUnit.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
   const rangeUnits = [escapedUnit, ...Object.keys(DAYS), '%', 'percent'].filter(Boolean)
@@ -130,7 +131,7 @@ function containsValue(evidence: string, value: number, unit: string, sourceText
     before: new RegExp(String.raw`(?:\d|${chineseNumber}|半)\s*${optionalUnit}${connector}\s*$`, 'u'),
     after: new RegExp(String.raw`^\s*${optionalUnit}${connector}\s*(?:[-+−]?(?:[.,])?\d|${chineseEndpoint})`, 'u'),
   };
-  const scope = scopeText.normalize('NFKC').toLowerCase();
+  const scope = normalize(scopeText);
   const scopeStarts = scopeText === sourceText ? [0] : occurrencesOf(source, scope);
   if (scopeStarts.length !== 1) return false;
   const starts = occurrencesOf(scope, normalized).map((offset) => scopeStarts[0] + offset);
@@ -152,7 +153,7 @@ function containsValue(evidence: string, value: number, unit: string, sourceText
 }
 
 /** 子项数字须有原文证据；旧版整条判定只在原文中有唯一同单位数值时补足依据。 */
-export function scopedChecklistEvidence(text: string, item: ReviewItem, values: Verdict['values'], redLines: string[] | undefined, evidence: RedLineEvidence | undefined, legacyWhole = false, sourceClause = text) {
+export function scopedChecklistEvidence(text: string, item: ReviewItem, values: Verdict['values'], redLines: string[] | undefined, evidence: RedLineEvidence | undefined, legacyWhole = false, sourceClause: string | null = text) {
   const reasons: string[] = [];
   const numericRules = numericRulesOf(item);
   const fields = new Map<string, Value>();
@@ -172,7 +173,7 @@ export function scopedChecklistEvidence(text: string, item: ReviewItem, values: 
     const unit = entry.unit?.trim() || comparisonUnit;
     const quote = entry.evidence ?? (legacyWhole ? text : undefined);
     if (typeof entry.value !== 'number' || !quote || !isExactSourceFragment(quote, text)
-      || !containsValue(quote, entry.value, unit, sourceClause, !entry.evidence, text) || convert(entry.value, unit, comparisonUnit) === null) {
+      || sourceClause === null || !containsValue(quote, entry.value, unit, sourceClause, !entry.evidence, text) || convert(entry.value, unit, comparisonUnit) === null) {
       reasons.push(`「${field.field}」的数值或单位缺少可核对的原文依据，未比较`);
       continue;
     }

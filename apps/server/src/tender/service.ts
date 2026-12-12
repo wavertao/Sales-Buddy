@@ -206,7 +206,7 @@ export async function readRunFile(runId: string, fileId: string) {
 export function tenderMultipartSources(files: { originalname: string; buffer: Buffer }[]): SourceFile[] {
   const byPath = new Map<string, Buffer>();
   let total = 0;
-  return files.flatMap(({ originalname, buffer }) => {
+  const sources = files.flatMap(({ originalname, buffer }) => {
     const path = Buffer.from(originalname, 'latin1').toString('utf8').replace(/\\/g, '/');
     const segments = path.split('/');
     // 检查文件系统可能视为同一路径的拼写，保留用户实际上传的路径。
@@ -214,7 +214,7 @@ export function tenderMultipartSources(files: { originalname: string; buffer: Bu
     if (/^[a-z]:/i.test(path) || path.includes('\0') || storageSegments.some((segment) => !segment)) {
       throw new AppError('INVALID_ARGUMENT', '招标文件路径必须是有效的相对路径', 400);
     }
-    if (isTenderMetadataPath(path)) return [];
+    if (isTenderMetadataPath(path) || buffer.length === 0) return [];
     total += buffer.length;
     if (total > MAX_PACKAGE_BYTES) throw new AppError('INVALID_ARGUMENT', '整包超过 400 MB，请拆开解析', 413);
     const storagePath = storageSegments.join('/');
@@ -228,6 +228,8 @@ export function tenderMultipartSources(files: { originalname: string; buffer: Bu
     byPath.set(storagePath, buffer);
     return { name: segments.at(-1)!, path, bytes: buffer };
   });
+  if (!sources.length) throw new AppError('INVALID_ARGUMENT', '请至少上传一个非空文件', 400);
+  return sources;
 }
 
 export const parseUpload = (by: string, name: string, files: SourceFile[], onProgress?: OnProgress, projectType?: TenderProjectType, clauseSources?: ClauseSources) => {
