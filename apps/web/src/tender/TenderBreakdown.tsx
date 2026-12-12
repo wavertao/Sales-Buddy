@@ -7,7 +7,8 @@ import "./tender-breakdown.css";
 
 /**
  * 标书拆解 · 拆标分解表：交付物 → 客户需求。
- * 每条需求确认两件事：有效性（拆解阶段，BSPD 确认）和能否达成（执行阶段，交付物主责在待办里填）。
+ * 每条需求两件事：有效性（BSPD 拆解时直接判定，拆完即分发，不再单独审核）和能否达成（执行阶段，交付物主责在待办里填）。
+ * 交付物按客户要求的递交物划分（见 codex-handoff/015），一个交付物下的需求可以跨类别，所以「所属交付物」列出全部交付物。
  * 原文只读；人可改的是「整理后的要求」。交付物下可人工新增需求，出处必填。
  * 两种视图共用一条工具栏：列表下拉（交付物 → 需求 → 详情）；左右清单（左需求清单，右详情）。
  */
@@ -15,6 +16,8 @@ export type WorkItem = {
   id: string; title: string; category: string; sourceClause: string; assigneeRole: string; ownerReason?: string; reviewerRole?: string; end: string; status: string;
   requirementIds?: string[]; requirementCount?: number; mandatoryCount?: number; riskCount?: number; reviewCount?: number;
   openTodo?: () => void; side?: string; stage?: string;
+  /** 016：负责人提交的整体评估（悬停显示） */
+  assessmentNote?: string;
   amended?: boolean; deliverable?: string; grouping?: 'model' | 'fallback'; tenderKey?: string;
 };
 export type BreakdownMode = 'list' | 'split';
@@ -53,8 +56,8 @@ const Th = ({ label, hint, w }: { label: string; hint: string; w?: number }) => 
 );
 
 function TodoLink({work}: {work: WorkItem}) {
-  return <button type="button" className="breakdown-state todo-state-link" data-status={work.status} onClick={work.openTodo}
-    aria-label={deliverableName(work)+'，'+work.status}>{work.status}</button>;
+  return <button type="button" className={'breakdown-state todo-state-link'+(work.status==='有风险'?' is-risk':'')} data-status={work.status} onClick={work.openTodo}
+    title={work.assessmentNote} aria-label={deliverableName(work)+'，'+work.status}>{work.status}</button>;
 }
 
 function Dot({ label }: { label: string }) {
@@ -94,7 +97,7 @@ function ReviewSummary({ all, onPick }: { all: DecompItem[]; onPick: (id: string
     <div className="tb-summary">
       <header>
         <b>审查结论</b><span className={'tb-verdict is-' + r.verdict}>建议：{VERDICT_LABEL[r.verdict]}</span>
-        <small className="tb-muted">按当前数据算出的建议，由 BSPD 或技术负责人最终确认</small>
+        <small className="tb-muted">按当前数据算出的建议，供 BSPD 和技术负责人参考</small>
         <span className="tb-grow" /><button type="button" className="tb-btn" onClick={() => setMore(!more)}>{more ? '收起明细' : '看明细'}</button>
       </header>
       <div className="tb-summary-stats">
@@ -116,6 +119,8 @@ const reviewItemName = (id: string) => ITEM_NAMES.get(id) || '';
 export type WordKind = 'prohibited' | 'mandatory' | 'required' | 'risk';
 export type AddWordFn = (kind: WordKind, word: string) => Promise<void>;
 const AddWord = createContext<AddWordFn | undefined>(undefined);
+/** 只读时的原因，显示在详情里，免得按钮灰着却不知道为什么 */
+const ReadOnlyReason = createContext<string | undefined>(undefined);
 
 /** 原文（只读）：模型引用的依据句加左侧黄条，前后文淡显；对不上就整段显示 */
 function Source({ it }: { it: DecompItem }) {
@@ -180,6 +185,8 @@ export function ClauseDetail({ it, workItems, current, onReview, onDone, layout 
     setCategory(it.category); setStrength(it.strength || ''); setWi(current?.tenderKey || ''); setMore(false);
   }, [it.id, it.category, it.strength, it.validity, it.refined, current?.tenderKey]);
   const ro = !onReview;
+  const roReason = useContext(ReadOnlyReason);
+  const roNote = ro && roReason ? <div className="tb-ro-note"><Lock size={12} />{roReason}</div> : null;
   const save = async () => {
     if (!onReview || !it.clauseKey) return;
     const na = validity === 'na';
@@ -192,14 +199,17 @@ export function ClauseDetail({ it, workItems, current, onReview, onDone, layout 
         party: na && naReason === 'owner' ? 'owner' : na && naReason === 'other_contractor' ? 'other' : undefined,
         applicable: na ? false : undefined,
         category, strength: strength || undefined,
-        workItemKey: wi && wi !== current?.tenderKey ? wi : undefined,
+        workItemKey: wi !== current?.tenderKey && targets.some(target => target.tenderKey === wi) ? wi : undefined,
       });
       onDone?.();
     } finally { setBusy(false); }
   };
-  const eligibleWorkItems = workItems.filter(w => w.tenderKey && (
-    w.tenderKey.startsWith('cust|') || w.category === catLabel(null, category) || w.tenderKey === current?.tenderKey
+  // 客户递交物可以跨类别，历史拆解条目只能归入同类别。
+  const targets = workItems.filter((w) => w.tenderKey && (
+    w.tenderKey.startsWith('cust|') || w.category === catLabel(null, category) || (category === it.category && w.tenderKey === current?.tenderKey)
   ));
+  const targetKey = targets.some(target => target.tenderKey === wi) ? wi : '';
+  const targetGroups = [...new Set(targets.map((w) => w.category))].map((c) => [c, targets.filter((w) => w.category === c)] as const);
   const tags = [...(it.manual ? ['人工新增'] : []), ...(it.refined ? ['人工整理'] : []), ...clauseTags(it)].map((tag) => <span className="tb-src-tag is-purple" key={tag}>{tag}</span>);
   const why = v0 === 'tbc' && it.reviewReasons?.length ? <div className="tb-why"><Dot label={it.reviewReasons.join('；')} /></div> : null;
   const evidence = it.evidence && <p className="tb-reason"><span>依据</span>{it.evidence}</p>;
@@ -226,7 +236,7 @@ export function ClauseDetail({ it, workItems, current, onReview, onDone, layout 
   );
   const validityBox = (
     <div className="tb-confirm">
-      <span className="tb-confirm-label">有效性<em>BSPD 确认</em></span>
+      <span className="tb-confirm-label">有效性<em>拆解时判定</em></span>
       <div className="tb-radio">
         {(['valid', 'na', 'tbc'] as RequirementValidity[]).map((k) => (
           <button type="button" key={k} disabled={ro} className={'is-v-' + k + (validity === k ? ' on' : '')} onClick={() => setValidity(k)}>{VALIDITY_LABEL[k]}</button>
@@ -243,7 +253,7 @@ export function ClauseDetail({ it, workItems, current, onReview, onDone, layout 
   const fields = (
     <div className="tb-fields">
       <label><span>所属交付物</span>
-        <select disabled={ro} value={wi} onChange={(e) => setWi(e.target.value)}>{eligibleWorkItems.map((w) => <option key={w.id} value={w.tenderKey}>{deliverableName(w)}</option>)}</select></label>
+        <select disabled={ro} value={targetKey} onChange={(e) => setWi(e.target.value)}>{!targetKey && <option value="">按类别自动归纳</option>}{targetGroups.map(([c, ws]) => <optgroup key={c} label={c}>{ws.map((w) => <option key={w.id} value={w.tenderKey}>{deliverableName(w)}</option>)}</optgroup>)}</select></label>
       {more && <>
         <label><span>类别{it.ruleCategory && it.source !== 'rule' && <em>规则：{catLabel(null, it.ruleCategory)}</em>}</span>
           <select disabled={ro} value={category} onChange={(e) => setCategory(e.target.value as TenderCategory)}>{categoryOptions(null, category).map((c) => <option key={c.key} value={c.key}>{c.label}{c.legacy ? '（旧类别）' : ''}</option>)}</select></label>
@@ -264,7 +274,7 @@ export function ClauseDetail({ it, workItems, current, onReview, onDone, layout 
     return (
       <div className="tb-inline">
         <div className="tb-inline-src">{original}{refinedBox}{evidence}{reason}</div>
-        <div className="tb-inline-judge">{tags.length > 0 && <div>{tags}</div>}{why}{validityBox}<ComplianceView it={it} />{checks}{fields}{actions}</div>
+        <div className="tb-inline-judge">{roNote}{tags.length > 0 && <div>{tags}</div>}{why}{validityBox}<ComplianceView it={it} />{checks}{fields}{actions}</div>
       </div>
     );
   }
@@ -274,7 +284,7 @@ export function ClauseDetail({ it, workItems, current, onReview, onDone, layout 
         <section><h5>原文<span className="tb-meta"><Lock size={11} /> 只读 · {it.fileName} · {clauseLocation(it)}</span></h5><Source it={it} /></section>
         <section>{refinedBox}</section>
         <section><h5>确认<span className="tb-meta">{sourceLabel(it)}{it.confidence !== undefined ? ` · 置信度 ${it.confidence}` : ''}</span></h5>
-          {tags.length > 0 && <div>{tags}</div>}{why}<div className="tb-confirm-row">{validityBox}<ComplianceView it={it} /></div>{evidence}{checks}{fields}{reason}</section>
+          {roNote}{tags.length > 0 && <div>{tags}</div>}{why}<div className="tb-confirm-row">{validityBox}<ComplianceView it={it} /></div>{evidence}{checks}{fields}{reason}</section>
       </div>
       {actions && <div className="tb-panel-foot">{actions}<span className="tb-hint">改了类别或强度即为改判，会记入改进库</span></div>}
     </>
@@ -317,20 +327,21 @@ function AddRequirement({ w, files, onAdd, onClose }: { w: WorkItem; files: stri
   );
 }
 
-export function TenderBreakdown(props: { result: TenderParseResult; items: WorkItem[]; onReview?: ReviewFn; onAddRequirement?: AddRequirementFn; excludedCount: number; onAddWord?: AddWordFn; unparsed?: React.ReactNode }) {
+export function TenderBreakdown(props: { result: TenderParseResult; items: WorkItem[]; onReview?: ReviewFn; onAddRequirement?: AddRequirementFn; excludedCount: number; onAddWord?: AddWordFn; unparsed?: React.ReactNode; readOnlyReason?: string }) {
   ITEM_NAMES = new Map((props.result.reviewItems || []).map((i) => [i.id, i.name]));
   // 工作项上记的是模块名称，解析结果里记的是模块编号：用 tenderKey 对上，记下编号 → 名称
   const byKey = new Map(props.items.filter((w) => w.tenderKey).map((w) => [w.tenderKey!, w.category]));
   for (const w of props.result.workItems || []) { const label = byKey.get(w.key); if (label) learnCategoryLabel(w.category, label); }
-  return <AddWord.Provider value={props.onAddWord}><Breakdown {...props} /></AddWord.Provider>;
+  return <ReadOnlyReason.Provider value={props.onReview ? undefined : props.readOnlyReason}><AddWord.Provider value={props.onAddWord}><Breakdown {...props} /></AddWord.Provider></ReadOnlyReason.Provider>;
 }
-type Flags = { tbc: boolean; strong: boolean; deviation: boolean; risk: boolean };
+type Flags = { tbc: boolean; strong: boolean; deviation: boolean; risk: boolean; high: boolean; unverified: boolean };
+const isHigh = (it: DecompItem) => ['veto', 'high'].includes(riskOf(it) as string) && it.reviewProgress !== 'closed';
 function Breakdown({ result, items, onReview, onAddRequirement, excludedCount, unparsed }: {
   result: TenderParseResult; items: WorkItem[]; onReview?: ReviewFn; onAddRequirement?: AddRequirementFn; excludedCount: number; unparsed?: React.ReactNode;
 }) {
   const [mode, setMode] = useState<BreakdownMode>(() => (localStorage.getItem('tb-mode') === 'split' ? 'split' : 'list'));
   const [cat, setCat] = useState<string>('all');
-  const [flags, setFlags] = useState<Flags>({ tbc: false, strong: false, deviation: false, risk: false });
+  const [flags, setFlags] = useState<Flags>({ tbc: false, strong: false, deviation: false, risk: false, high: false, unverified: false });
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [openReq, setOpenReq] = useState<string | null>(null);
@@ -344,9 +355,9 @@ function Breakdown({ result, items, onReview, onAddRequirement, excludedCount, u
   const itemOf = useMemo(() => { const m = new Map<string, WorkItem>(); for (const w of items) for (const id of w.requirementIds || []) m.set(id, w); return m; }, [items]);
   const files = useMemo(() => [...new Set([...(result.files || []).map((f) => f.name), ...result.items.map((i) => i.fileName)])], [result]);
   const pass = (it: DecompItem, w: WorkItem) => (!flags.tbc || validityOf(it) === 'tbc') && (!flags.strong || strong(it.strength)) && (!flags.risk || it.risks.length > 0)
-    && (!flags.deviation || hasDeviation(it))
+    && (!flags.deviation || hasDeviation(it)) && (!flags.high || isHigh(it)) && (!flags.unverified || it.compliance === 'unverified')
     && (!q || (deliverableName(w) + w.title + it.text + reqText(it) + it.title).toLowerCase().includes(q.toLowerCase()));
-  const anyFlag = flags.tbc || flags.strong || flags.risk || flags.deviation;
+  const anyFlag = flags.tbc || flags.strong || flags.risk || flags.deviation || flags.high || flags.unverified;
   const filtering = anyFlag || !!q;
   // 分组顺序：12 个模块按编号在前，没对上审查项、按旧类别兜底的放最后；目录里没有的名称也照样成组
   const cats = useMemo(() => {
@@ -366,6 +377,7 @@ function Breakdown({ result, items, onReview, onAddRequirement, excludedCount, u
     tbc: all.filter((i) => validityOf(i) === 'tbc').length, valid: all.filter((i) => validityOf(i) === 'valid').length,
     strong: all.filter((i) => strong(i.strength)).length, risk: all.filter((i) => i.risks.length).length,
     deviation: all.filter((i) => isDeviation(i.compliance)).length, clarify: all.filter((i) => i.compliance === 'clarify').length,
+    high: all.filter(isHigh).length, unverified: all.filter((i) => i.compliance === 'unverified').length,
   };
   const selected = (sel && byId.get(sel)) || visible[0];
 
@@ -386,7 +398,7 @@ function Breakdown({ result, items, onReview, onAddRequirement, excludedCount, u
   const progress = (reqs: DecompItem[]) => {
     const tbc = reqs.filter((i) => validityOf(i) === 'tbc').length;
     const dev = reqs.filter(hasDeviation).length;
-    return { tbc, dev, valid: reqs.length - tbc };
+    return { tbc, dev, valid: reqs.length - tbc, high: reqs.filter(isHigh).length, filled: reqs.filter((i) => i.compliance && i.compliance !== 'pending').length };
   };
 
   const toolbar = (
@@ -403,7 +415,7 @@ function Breakdown({ result, items, onReview, onAddRequirement, excludedCount, u
         </div>
         <span className="tb-grow" />
         <span className="tb-filter-label"><ListFilter size={12} />筛选</span>
-        {([['tbc', `有效性待确认 ${counts.tbc}`], ['deviation', `偏差 / 澄清 ${counts.deviation + counts.clarify}`], ['strong', `强制 / 否决 ${counts.strong}`], ['risk', `有风险 ${counts.risk}`]] as const).map(([k, l]) => (
+        {([['tbc', `有效性待确认 ${counts.tbc}`], ['deviation', `偏差 / 澄清 ${counts.deviation + counts.clarify}`], ['strong', `强制 / 否决 ${counts.strong}`], ['risk', `有风险 ${counts.risk}`], ['high', `高风险 ${counts.high}`], ['unverified', `待验证 ${counts.unverified}`]] as const).map(([k, l]) => (
           <label key={k} className={'tb-check' + (flags[k] ? ' on' : '')}><input type="checkbox" checked={flags[k]} onChange={(e) => setFlags({ ...flags, [k]: e.target.checked })} />{l}</label>
         ))}
         <label className="tb-search"><Search size={12} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜交付物、需求、原文" /></label>
@@ -429,8 +441,8 @@ function Breakdown({ result, items, onReview, onAddRequirement, excludedCount, u
             <span className="tb-chev" />
             <Th label="交付物" hint="要交出去的东西；下面挂客户需求" />
             <Th label="客户需求" hint="条数 / 强制" w={110} />
-            <Th label="有效性" hint="BSPD 确认" w={90} />
-            <Th label="偏差 / 澄清" hint="执行阶段填" w={84} />
+            <Th label="有效性" hint="BSPD 拆解时判" w={90} />
+            <Th label="偏差 / 澄清" hint="执行阶段填 · 高风险 · 已填" w={150} />
             <Th label="主责 / 复核" hint="一个主责" w={100} />
             <Th label="截止" hint="响应截止日" w={64} />
             <Th label="状态" hint="办理状态" w={64} />
@@ -448,7 +460,7 @@ function Breakdown({ result, items, onReview, onAddRequirement, excludedCount, u
                     <span className="tb-td tb-wi-main"><b>{name}{w.amended && <em className="tb-tag">含修订</em>}</b><small>{w.side && w.side+' 侧 · '+w.stage+' · '}{name !== w.title ? `工作：${w.title}` : w.sourceClause}</small></span>
                     <span className="tb-td" style={{ width: 110 }}>{w.requirementCount != null ? mine.length+' 条 · 强制 '+(w.mandatoryCount || 0) : <span className="tb-muted">无招标需求</span>}</span>
                     <span className="tb-td" style={{ width: 90 }}>{!mine.length ? <span className="tb-muted">—</span> : p.tbc ? <Dot label={`${p.tbc} 待确认`} /> : <span className="is-green">全部有效</span>}</span>
-                    <span className="tb-td" style={{ width: 84 }}>{p.dev ? <span className="is-red">{p.dev}</span> : <span className="tb-muted">—</span>}</span>
+                    <span className="tb-td" style={{ width: 150 }} title={mine.length ? `能否达成已填 ${p.filled}/${mine.length}` : undefined}>{p.dev ? <span className="is-red">{p.dev}</span> : <span className="tb-muted">—</span>}{p.high > 0 && <small className="is-red"> 高风险 {p.high}</small>}{mine.length > 0 && <small className="tb-muted"> 已填 {p.filled}/{mine.length}</small>}</span>
                     <span className="tb-td" style={{ width: 100 }} title={w.ownerReason}>{w.assigneeRole}{w.reviewerRole ? ' / ' + w.reviewerRole : ''}</span>
                     <span className="tb-td tb-muted" style={{ width: 64 }}>{w.end?.slice(5)}</span>
                     <span className="tb-td tb-muted" style={{ width: 64 }}>{!w.openTodo && (STATUS[w.status] || w.status)}</span>
@@ -461,7 +473,7 @@ function Breakdown({ result, items, onReview, onAddRequirement, excludedCount, u
                           <Th label="编号" hint="需求编号" w={60} />
                           <Th label="客户需求" hint="整理后的要求" />
                           <Th label="强度" hint="否决 / 强制 / 一般" w={84} />
-                          <Th label="有效性" hint="BSPD 确认" w={78} />
+                          <Th label="有效性" hint="BSPD 拆解时判" w={78} />
                           <Th label="能否达成" hint="主责在待办里填" w={84} />
                           <Th label="风险" hint="悬浮看标准" w={56} />
                           <Th label="出处" hint="文件 / 页码" w={170} />

@@ -10,6 +10,30 @@ export interface DeliveryTask {
   tenderDerived?: boolean;
   /** 客户约定的递交目录（相对投标文件/轮次，如 Appendix B - Returnable Schedules/B.13 HSE）和文件名；后端 013 解析填入 */
   customerFolder?: string; customerFileName?: string;
+  /** 016：具体负责人（分发时选，之后可改派）；没有表示待指派 */
+  assigneeId?: string | null;
+  /** 016：负责人填完逐条能否达成后提交的整体评估；没有表示待评估 */
+  assessment?: TaskAssessment | null;
+  assessmentRequired?: boolean;
+  /** 016：后端算好的「当前用户能否审核 / 改派」；没给时前端按投标负责人、主管、管理员判断 */
+  canReview?: boolean; canAssign?: boolean;
+  /** 014/016：交付物下有效需求的能否达成汇总（后端给时用于列表展示） */
+  complianceTotal?: number; complianceFilled?: number; unverifiedCount?: number; highRiskCount?: number;
+}
+/** 016 整体评估：可按时完成 / 有风险需要支持 / 无法承担请改派 */
+export type AssessmentVerdict = 'ok' | 'risk' | 'reassign';
+export interface TaskAssessment { verdict: AssessmentVerdict; note?: string; by: string; at: string }
+export const ASSESSMENT_LABEL: Record<AssessmentVerdict, string> = { ok: '可按时完成', risk: '有风险，需要支持', reassign: '无法承担，请改派' };
+/**
+ * 016 交付物所处阶段：在上传/审核/归档前面加「待指派」「待评估」。
+ * 只对由招标解析生成的交付物要求评估；里程碑模板交付物没有客户需求，指派后直接进入执行。
+ */
+export type DeliveryPhase = '待指派' | '待评估' | DeliveryState;
+export function deliveryPhase(t: DeliveryTask): DeliveryPhase {
+  if (delivered(t) || t.state !== '待上传' || t.filename) return t.state;
+  if (!t.assigned) return '待指派';
+  if (t.tenderDerived && t.assessmentRequired !== false && (!t.assessment || t.assessment.verdict === 'reassign')) return '待评估';
+  return t.state;
 }
 export interface DeliveryStage {
   side: TenderSide; key: string; rule: string; rfp?: 'feedback'|'bafo'; node: number; name: string; start: string; end: string; days: number; tasks: DeliveryTask[];

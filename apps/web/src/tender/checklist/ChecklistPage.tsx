@@ -15,6 +15,7 @@ import { ItemCard, MultiRole, RoleSelect, RolesCtx, TrialPicker, type TrialState
 import { Select } from './Select';
 import { LibraryPanel, SuggestionsPanel, VersionsPanel } from '../EvolvePanels';
 import { TenderRulesPage } from '../TenderRulesPage';
+import { RoleOwnersPanel } from '../role-owners';
 
 type Api = (path: string, options?: Record<string, unknown>) => Promise<any>;
 type Tab = 'checklist' | 'pending' | 'standards' | 'system';
@@ -302,6 +303,7 @@ export function ChecklistPage({ api }: { api: Api }) {
       {tab === 'standards' && <div className="rp-body"><Standards rows={draft.standards} disabled={!canEdit} onChange={(s) => setDraft({ ...draft, standards: s })} /></div>}
       {tab === 'system' && <div className="rp-body cl-system">
         <RolesPanel cl={draft} disabled={!canEdit || !source.roleDict} legacy={!source.roleDict} onChange={(roles) => setDraft({ ...draft, roles })} />
+        <RoleOwnersPanel api={api} roles={draft.roles} canEdit={canEdit} />
         <div className="rp-card cl-bidder-aliases">
           <label htmlFor="bidder-aliases"><b>我方在招标文件中的叫法</b></label>
           <p id="bidder-aliases-help" className="rp-hint">每行填写一个责任矩阵表头。发布后，找不到匹配列的矩阵条款会标为待确认。</p>

@@ -155,9 +155,9 @@ export function P9Provider({ api, user, onExit, children }: { api: Api; user: an
   }, [setTab]);
   const openBid = useCallback((id: string, t: Tab = 'cockpit') => {
     if (id !== bidId) {activeBidId.current = id; setModal(null); setTodos([]); setClars([]); setClarIdRaw(null); setRounds(D.ROUNDS);}
-    roomTaskOrigin.current=null; setPersonalFilter('我的'); setArchiveTarget(null); setBidId(id); setView('detail'); setTabRaw(t); setMeetingId(null); setTodoId(null);
-    // 新发起（节点 ①②）的投标还没有招标文件：招标文件 Tab 显示空态，计划 Tab 显示阶段级初版
     const row = bids.find(b => b.id === id);
+    roomTaskOrigin.current=null; setPersonalFilter('我的'); setArchiveTarget(null); setBidId(id); setView('detail'); setTabRaw(row?.deliveryOnly ? 'todos' : t); setMeetingId(null); setTodoId(null);
+    // 新发起（节点 ①②）的投标还没有招标文件：招标文件 Tab 显示空态，计划 Tab 显示阶段级初版
     if (row) { setNode(row.node); setDocsState(row.node < 2 ? 'empty' : 'parsed'); }
   }, [bids, bidId]);
 

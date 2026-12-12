@@ -1,9 +1,13 @@
 import { ProjectBreakdown, deliveryWorkItems } from './breakdown-deliveries';
 import type { DeliveryEditor } from './delivery';
+import { DispatchConfirm } from './dispatch-assign';
+import { DeviationRegister } from '../../tender/DeviationRegister';
+import { isDeviation, validityOf } from '../../../../../packages/contracts/tender';
 // P9.4 标书拆解（接后端）：空态（上传整包 / 选样本）→ 解析中（后台任务真实进度）→ 已解析。
-// 已解析分三个子 Tab：拆标分解表（默认，列表 / 左右两种视图，复核在表内完成）、解析概况、已排除。
-import React, { useEffect, useRef, useState } from 'react';
-import { CircleCheck, Download, FileArchive, FileUp, FolderInput, FolderOpen, Globe, HardDrive, Info, Loader, RotateCw, Send, Upload } from 'lucide-react';
+// 已解析分为拆标分解表、偏差表、解析概况和已排除。
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, CircleCheck, Download, FileArchive, FileUp, FolderInput, FolderOpen, Globe, HardDrive, Info, Loader, RotateCw, Send, Upload } from 'lucide-react';
+import { checkPicked, fromDrop, fromInput, packageName, type Picked } from '../../tender/pick-files';
 import type { ExcludedClause, TenderJob, TenderParseResult, TenderProgress } from '../../../../../packages/contracts/tender';
 import { Coverage, ExcludedCard, FieldsCard, FilesCard, JudgeNote, ReviewSummary, Kpi, OverridesCard, fmtSize, type ReviewFn } from '../../tender/TenderResult';
 import { TenderBreakdown, type AddRequirementFn, type WorkItem } from '../../tender/TenderBreakdown';
@@ -14,9 +18,8 @@ import { useP9 } from '../store';
 import { Btn } from '../ui';
 
 type Sample = { id: string; name: string; kind: 'single' | 'package'; files: number; size: number };
-type TenderAction = 'dispatch' | 'regroup';
-type Dispatch = { at: string; by: string; dispatched: number; total: number; pending: number };
 type TenderWorkItem = WorkItem & { tenderRunId?: string; submissionSlot?: boolean };
+type Dispatch = { at: string; by: string; dispatched: number; total: number; pending: number };
 type Bundle = {
   doc: { filename: string; version: string; size: string } | null;
   result: TenderParseResult | null;
@@ -27,13 +30,14 @@ type Bundle = {
   readOnlyReason?: string;
   dispatch?: Dispatch | null;
 };
+type TenderAction = 'regroup' | 'dispatch';
 const at = (s?: string) => (s ? s.slice(5, 16).replace('T', ' ') : '');
 const STEPS: [TenderProgress['stage'], string, string][] = [['extract', '文件抽取', '读取正文 / 规范 / 修订 / 澄清 / 报价表 / 图纸'], ['judge', '条款判断', '配置了模型时逐批判断，否则按规则打标'], ['summary', '归纳交付物', '模型把需求归到交付物下，写回投标']];
 const POLL_MS = 1500;
-type Sub = 'breakdown' | 'overview' | 'excluded';
+type Sub = 'breakdown' | 'deviations' | 'overview' | 'excluded';
 const token = () => localStorage.getItem('sb-token') || '';
 
-export function Empty({ onSample, onUpload, listSamples }: { onSample: (s: Sample) => void; onUpload: (files: FileList | null) => void; listSamples?: () => Promise<{ packages: Sample[] }> }) {
+export function Empty({ onSample, onUpload, listSamples }: { onSample: (s: Sample) => void; onUpload: (files: Picked[]) => void; listSamples?: () => Promise<{ packages: Sample[] }> }) {
   const { api, notify } = useP9();
   const file = useRef<HTMLInputElement>(null);
   const dir = useRef<HTMLInputElement>(null);
@@ -45,8 +49,8 @@ export function Empty({ onSample, onUpload, listSamples }: { onSample: (s: Sampl
       <h2>还没有上传招标文件</h2>
       <p>可以一次传整包（正文、技术规范、修订、澄清、报价表、图纸都放进来），AI 会识别每个文件的角色，拆出要求并归到技术 / 交付 / 价格 / 商务 / 偏差，再生成拆标分解条目。</p>
       <div className="p9-btn-row is-center">
-        <input ref={file} type="file" hidden multiple onChange={e => onUpload(e.target.files)} />
-        <input ref={dir} type="file" hidden multiple {...({ webkitdirectory: '' } as Record<string, string>)} onChange={e => onUpload(e.target.files)} />
+        <input ref={file} type="file" hidden multiple onChange={e => { onUpload(fromInput(e.target.files)); e.target.value = ''; }} />
+        <input ref={dir} type="file" hidden multiple {...({ webkitdirectory: '' } as Record<string, string>)} onChange={e => { onUpload(fromInput(e.target.files)); e.target.value = ''; }} />
         <Btn kind="primary" size="lg" icon={Upload} onClick={() => file.current?.click()}>上传招标文件</Btn>
         <Btn kind="outline" size="lg" icon={FolderOpen} onClick={() => dir.current?.click()}>上传整包文件夹</Btn>
         <Btn kind="outline" size="lg" icon={FolderInput} onClick={openSamples}>从样本库选择</Btn>
@@ -64,7 +68,7 @@ export function Empty({ onSample, onUpload, listSamples }: { onSample: (s: Sampl
         </div>
       )}
       <div className="p9-steps3">
-        {[['上传招标整包', 'PDF / Word / Excel，可一次传多份'], ['AI 解析并拆解', '按「标书解析规则」生成条目、责任人与截止'], ['BSPD 拆完直接分发', '按交付物生成主责待办']].map(([t, s], i) => (
+        {[['上传招标整包', 'PDF / Word / Excel，可一次传多份'], ['AI 解析并拆解', '按「标书解析规则」生成条目、责任人与截止'], ['BSPD 拆完直接分发', '逐个指派交付物，负责人在待办中评估和送审']].map(([t, s], i) => (
           <div key={t}><span className="p9-num tone-blue">{i + 1}</span><div><b>{t}</b><small>{s}</small></div></div>
         ))}
       </div>
@@ -106,10 +110,13 @@ export function LiveDocs({ delivery }: {delivery: DeliveryEditor}) {
   const [job, setJob] = useState<TenderJob | null>(null);
   const [sub, setSub] = useState<Sub>('breakdown');
   const [excluded, setExcluded] = useState<ExcludedClause[]>([]);
+  const [bsdBusy, setBsdBusy] = useState(false);
   const [confirming, setConfirming] = useState<TenderAction | null>(null);
-  const [actionBusy, setActionBusy] = useState(false);
   const [uploading, setUploading] = useState('');
   const reupload = useRef<HTMLInputElement>(null);
+  const reuploadDir = useRef<HTMLInputElement>(null);
+  const [upMenu, setUpMenu] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const base = '/bids/' + encodeURIComponent(bid.id);
   useEffect(() => {
     setData(null); setJob(null);
@@ -124,7 +131,7 @@ export function LiveDocs({ delivery }: {delivery: DeliveryEditor}) {
       if (!alive) return;
       if (j.status === 'running') { setJob(j); timer = window.setTimeout(tick, POLL_MS); return; }
       if (j.status === 'failed') notify('解析失败：' + (j.error || '未知原因'));
-      else void api(base + '/plan').then((p: { items?: Record<string, unknown>[] }) => { if (p?.items?.length) setPlan(mapPlan(p.items, today)); }).catch(() => undefined);
+      else { refreshPlan(); delivery.refresh?.(); }
       const b: Bundle = await api(base + '/tender');
       if (!alive) return;
       setData(b); setJob(null);
@@ -135,6 +142,12 @@ export function LiveDocs({ delivery }: {delivery: DeliveryEditor}) {
   }, [jobId, base]);
 
   const runId = data?.result?.id;
+  const toDispatch = useMemo(() => (data?.items ?? []).filter(item =>
+    item.tenderRunId === runId && item.status === 'pending' && ((item.requirementCount ?? 0) > 0 || item.submissionSlot)
+  ), [data?.items, runId]);
+  const refreshPlan = () => void api(base + '/plan').then((plan: { items?: Record<string, unknown>[] }) => {
+    if (plan?.items) setPlan(mapPlan(plan.items, today));
+  }).catch(() => undefined);
   useEffect(() => {
     if (sub !== 'excluded' || !runId) return;
     void api(base + '/tender/excluded').then(setExcluded).catch((e: Error) => notify('读取已排除条款失败：' + e.message));
@@ -144,7 +157,8 @@ export function LiveDocs({ delivery }: {delivery: DeliveryEditor}) {
       const b: Bundle = await api(`${base}/tender/clauses/${key}`, { method: 'PATCH', body });
       setData(b);
       if (sub === 'excluded') setExcluded(await api(base + '/tender/excluded'));
-      void api(base + '/plan').then((p: { items?: Record<string, unknown>[] }) => { if (p?.items?.length) setPlan(mapPlan(p.items, today)); }).catch(() => undefined);
+      refreshPlan();
+      delivery.refresh?.();
       notify(body.validity === 'na' || !body.isRequirement || (body.party && body.party !== 'bidder') ? '已标为不适用，移到「已排除」，需要时可以捞回' : '已保存');
     } catch (e) { notify('保存失败：' + (e as Error).message); }
   };
@@ -153,64 +167,83 @@ export function LiveDocs({ delivery }: {delivery: DeliveryEditor}) {
     try {
       const b: Bundle = await api(`${base}/tender/requirements`, { method: 'POST', body });
       setData(b);
-      notify('已新增需求，有效性待 BSPD 确认');
+      delivery.refresh?.();
+      refreshPlan();
+      notify('已新增需求');
     } catch (e) { notify('新增失败：' + (e as Error).message); throw e; }
   };
   async function parseSample(s: Sample) {
     try { setJob(await api(base + '/tender/parse', { method: 'POST', body: { sample: s.id } })); }
     catch (e) { notify('解析失败：' + (e as Error).message); }
   }
-  async function upload(list: FileList | null) {
-    if (!list?.length) return;
+  // 文件、文件夹、拖拽都走这里；文件名带相对路径（文件夹/子文件夹/文件），后端按它保留目录结构
+  async function upload(picked: Picked[]) {
+    if (!picked.length || uploading || bsdBusy || job || confirming || (data?.result && !data.canEdit)) return;
+    const { files: list, error, skipped } = checkPicked(picked);
+    if (error) { notify(error); return; }
+    if (skipped) notify(`已跳过 ${skipped} 个系统隐藏文件或空文件`);
     const form = new FormData();
-    const first = (list[0] as File & { webkitRelativePath?: string }).webkitRelativePath?.split('/')[0];
-    form.append('name', first || list[0].name);
-    for (const f of Array.from(list)) form.append('files', f, (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name);
-    setUploading(first || list[0].name);
+    const name = packageName(list);
+    form.append('name', name);
+    for (const p of list) form.append('files', p.file, p.path);
+    setUploading(name);
     try {
       const r = await fetch('/api' + base + '/tender/upload', { method: 'POST', headers: { Authorization: 'Bearer ' + token() }, body: form });
       const j = await r.json();
       if (!r.ok) throw new Error(j.message || j.error);
       setJob(j);
-    } catch (e) { notify('解析失败：' + (e as Error).message); } finally { setUploading(''); if (reupload.current) reupload.current.value = ''; }
+    } catch (e) { notify('解析失败：' + (e as Error).message); } finally { setUploading(''); if (reupload.current) reupload.current.value = ''; if (reuploadDir.current) reuploadDir.current.value = ''; }
   }
 
+  const canUpload = (!data?.result || data.canEdit) && !confirming && !job && !bsdBusy;
+  const isFileDrag = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
+  const dropProps = {
+    onDragOver: (e: React.DragEvent) => { if (!isFileDrag(e)) return; e.preventDefault(); if (!canUpload) return; e.dataTransfer.dropEffect = 'copy'; if (!dragging) setDragging(true); },
+    onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); },
+    onDrop: (e: React.DragEvent) => { if (!isFileDrag(e)) return; e.preventDefault(); setDragging(false); if (!canUpload) return; void fromDrop(e.dataTransfer).then(upload).catch(err => notify('读取拖入的文件失败：' + (err as Error).message)); },
+  };
   if (uploading) return <Parsing name={uploading} />;
   if (job) return <Parsing name={job.packageName} progress={job.progress} />;
   if (!data) return <div className="p9-docs-empty"><Loader size={16} className="spin" /></div>;
   if (!data.result) {
-    const intake = <Empty onSample={parseSample} onUpload={upload}/>;
+    const intake = (
+      <div className="tb-drop-zone" {...dropProps}>
+        {dragging && <div className="tb-drop-mask"><FolderOpen size={28} /><b>松开上传招标文件</b><small>可以拖整个文件夹，子文件夹结构会保留</small></div>}
+        <Empty onSample={parseSample} onUpload={upload}/>
+      </div>
+    );
     return delivery.board.stages.some(s=>s.tasks.length) ? <ProjectBreakdown editor={delivery} intake={intake}/> : intake;
   }
   const workItems = deliveryWorkItems(delivery, data.items);
   const r = data.result;
   const s = r.stats;
-  const onReview = data.canEdit && !actionBusy ? review : undefined;
+  const onReview = data.canEdit && !bsdBusy ? review : undefined;
   const dispatch = data.dispatch;
-  const pendingCount = dispatch?.pending ?? data.items.filter(item =>
-    item.tenderRunId === r.id && item.status === 'pending' && ((item.requirementCount ?? 0) > 0 || item.submissionSlot)
-  ).length;
-  const canConfirm = confirming === 'dispatch' ? data.canDispatch && pendingCount > 0 : data.canEdit;
-  const refreshPlan = () => void api(base + '/plan').then((p: { items?: Record<string, unknown>[] }) => { if (p?.items?.length) setPlan(mapPlan(p.items, today)); }).catch(() => undefined);
-  const runAction = async (action: TenderAction) => {
-    if (!canConfirm || actionBusy) return;
-    setActionBusy(true);
+  const pendingCount = dispatch?.pending ?? toDispatch.length;
+  const runAction = async (action: TenderAction, assignments?: Record<string, string>) => {
+    if (bsdBusy || (action === 'regroup' ? !data.canEdit : !data.canDispatch || !toDispatch.length)) return;
+    setBsdBusy(true);
     try {
-      const updated: Bundle = await api(base + '/tender/' + action, { method: 'POST', body: {} });
+      const updated: Bundle = await api(base + '/tender/' + action, {
+        method: 'POST', body: action === 'dispatch' ? { assignments } : {},
+      });
       setData(updated);
       setConfirming(null);
       delivery.refresh?.();
       refreshPlan();
+      const unassigned = toDispatch.filter(item => !assignments?.[item.id]).length;
       notify(action === 'dispatch'
-        ? `已分发 ${updated.dispatch?.dispatched ?? 0} 个交付物`
+        ? `已分发 ${updated.dispatch?.dispatched ?? 0} 个交付物` + (unassigned ? `，${unassigned} 个待指派` : '')
         : `已重新归纳，当前共 ${updated.items.length} 个交付物`);
-    } catch (e) {
-      notify((action === 'dispatch' ? '分发失败：' : '重新归纳失败：') + (e as Error).message);
+    } catch (error) {
+      notify((action === 'dispatch' ? '分发失败：' : '重新归纳失败：') + (error as Error).message);
     } finally {
-      setActionBusy(false);
+      setBsdBusy(false);
     }
   };
   const excludedCount = r.judge?.excluded ?? 0;
+  // 偏差表子页的角标：偏差 + 需澄清条数
+  const devCount = r.items.filter(i => validityOf(i) !== 'na' && (isDeviation(i.compliance) || i.compliance === 'clarify')).length;
   const addWord = async (kind: string, word: string) => {
     const label = { prohibited: '否决词', mandatory: '强制词', required: '一般要求词', risk: '风险词' }[kind];
     try { const r = await api('/tender/rules/keyword', { method: 'POST', body: { kind, word } }); notify(`已把「${word}」加为${label}，规则更新为 v${r.version}，下次解析生效`); }
@@ -218,42 +251,52 @@ export function LiveDocs({ delivery }: {delivery: DeliveryEditor}) {
   };
   const openFile = (fileId: string, name: string) => { void openTenderFile(bid.id, fileId, name).catch((e: Error) => notify(e.message)); };
   return (
-    <div className="p9-docs-live tb-page">
+    <div className="p9-docs-live tb-page" {...dropProps}>
+      {dragging && <div className="tb-drop-mask"><FolderOpen size={28} /><b>松开上传为招标文件新版</b><small>可以拖整个文件夹，子文件夹结构会保留</small></div>}
       <div className="tb-subtabs">
         <nav>
-          {([['breakdown', '拆标分解表', workItems.length], ['overview', '解析概况', null], ['excluded', '已排除', excludedCount]] as [Sub, string, number | null][]).map(([k, l, n]) => (
+          {([['breakdown', '拆标分解表', workItems.length], ['deviations', '偏差表', devCount], ['overview', '解析概况', null], ['excluded', '已排除', excludedCount]] as [Sub, string, number | null][]).map(([k, l, n]) => (
             <button type="button" key={k} className={sub === k ? 'on' : ''} onClick={() => setSub(k)}>{l}{n !== null && <span>{n}</span>}</button>
           ))}
         </nav>
         <div className="tb-subtabs-right">
           <span className="tb-subtabs-meta"><FileArchive size={12} /> {r.packageName} · {data.doc?.version} · {r.createdAt.slice(5, 10)} 解析 · {r.judge?.mode === 'model' ? '模型判断' : '规则判断'}</span>
-          <input ref={reupload} type="file" hidden multiple onChange={e => upload(e.target.files)} />
-          <Btn kind="outline" size="sm" icon={Upload} disabled={!data.canEdit || actionBusy} title={data.readOnlyReason} onClick={() => reupload.current?.click()}>上传新版</Btn>
+          <input ref={reupload} type="file" hidden multiple onChange={e => void upload(fromInput(e.target.files))} />
+          <input ref={reuploadDir} type="file" hidden multiple {...({ webkitdirectory: '' } as Record<string, string>)} onChange={e => void upload(fromInput(e.target.files))} />
+          <span className="tb-upmenu-wrap">
+            <Btn kind="outline" size="sm" icon={Upload} disabled={!canUpload} title={data.readOnlyReason} onClick={() => setUpMenu(v => !v)}>上传新版<ChevronDown size={12} /></Btn>
+            {upMenu && canUpload && <>
+              <div className="p9-pop-layer" onClick={() => setUpMenu(false)} />
+              <div className="p9-sort-menu tb-upmenu">
+                <button type="button" onClick={() => { setUpMenu(false); reuploadDir.current?.click(); }}><span><FolderOpen size={12} /> 选择整个文件夹</span></button>
+                <button type="button" onClick={() => { setUpMenu(false); reupload.current?.click(); }}><span><FileUp size={12} /> 选择文件（可多选 / ZIP）</span></button>
+                <small>也可以把文件夹直接拖到页面上</small>
+              </div>
+            </>}
+          </span>
           <Btn kind="outline" size="sm" icon={Download} onClick={() => { void api(base + '/tender/excluded').catch(() => []).then((ex: ExcludedClause[]) => exportBreakdownXlsx(r, data.items, ex)).then(() => notify('已导出拆标分解表（Excel：工作项、要求明细、已排除）')).catch((e: Error) => notify('导出失败：' + e.message)); }}>导出</Btn>
-          {sub === 'breakdown' && data.canEdit && <Btn kind="outline" size="sm" icon={RotateCw} disabled={!!confirming} onClick={() => setConfirming('regroup')}>重新归纳</Btn>}
-          {data.canDispatch && <Btn kind="primary" size="sm" icon={Send} disabled={!!confirming || pendingCount === 0} onClick={() => setConfirming('dispatch')}>{dispatch ? (pendingCount ? `分发新增（${pendingCount}）` : '已全部分发') : '分发'}</Btn>}
+          {sub === 'breakdown' && data.canEdit && <Btn kind="outline" size="sm" icon={RotateCw} disabled={!!confirming || bsdBusy} onClick={() => setConfirming('regroup')}>重新归纳</Btn>}
+          {data.canDispatch && <Btn kind="primary" size="sm" icon={Send} disabled={!!confirming || bsdBusy || toDispatch.length === 0} onClick={() => setConfirming('dispatch')}>{!dispatch ? '分发' : pendingCount ? `分发新增（${pendingCount}）` : '已全部分发'}</Btn>}
         </div>
       </div>
       {data.readOnlyReason && <div className="tb-bsd" role="status"><b>只读</b><span>{data.readOnlyReason}</span></div>}
-      {confirming && (
-        <div className="tb-bsd is-pending" role="group" aria-label={confirming === 'dispatch' ? '分发确认' : '重新归纳确认'} aria-busy={actionBusy}>
-          <b>{confirming === 'dispatch' ? `分发 ${pendingCount} 个交付物` : '重新归纳交付物'}</b>
-          <span>{confirming === 'dispatch' ? '将按现有主责生成待办，分发后仍可继续修改拆解。' : '将更新交付物目录和需求归属，保留原解析版本及人工复核结论。'}</span>
-          <span className="tb-bsd-actions">
-            <Btn kind="ghost" size="sm" disabled={actionBusy} onClick={() => setConfirming(null)}>取消</Btn>
-            <Btn kind="primary" size="sm" disabled={!canConfirm || actionBusy} onClick={() => void runAction(confirming)}>{confirming === 'dispatch' ? '确认分发' : '确认重新归纳'}</Btn>
-          </span>
-        </div>
-      )}
-      {dispatch && (
+      {confirming === 'dispatch' && <DispatchConfirm items={toDispatch} busy={bsdBusy} onConfirm={assignments => void runAction('dispatch', assignments)} onCancel={() => setConfirming(null)} />}
+      {confirming === 'regroup' && <div className="tb-bsd is-pending" role="group" aria-label="重新归纳确认" aria-busy={bsdBusy}>
+        <b>重新归纳交付物</b>
+        <span>将更新交付物目录和需求归属，保留原解析版本及人工复核结论。</span>
+        <span className="tb-bsd-actions">
+          <Btn kind="ghost" size="sm" disabled={bsdBusy} onClick={() => setConfirming(null)}>取消</Btn>
+          <Btn kind="primary" size="sm" disabled={!data.canEdit || bsdBusy} onClick={() => void runAction('regroup')}>确认重新归纳</Btn>
+        </span>
+      </div>}
+      {!confirming && dispatch && (
         <div className="tb-bsd is-approved">
-          <b>已分发 {dispatch.total} 个交付物</b>
-          <span>{dispatch.by} {at(dispatch.at)} 最近一次分发 {dispatch.dispatched} 个{dispatch.pending ? `，还有 ${dispatch.pending} 个新增交付物待分发` : ''}。</span>
+          <b>已分发 {dispatch.total} 个交付物</b><span>{dispatch.by} {at(dispatch.at)} 最近一次分发 {dispatch.dispatched} 个{dispatch.pending ? `；还有 ${dispatch.pending} 个新增交付物没分发` : ''}。拆解仍可修改。</span>
           <button type="button" className="tb-linkbtn" onClick={() => setTab('plan')}>去计划查看</button>
         </div>
       )}
       <div className="tb-tabbody">
-        {sub === 'breakdown' && <TenderBreakdown result={r} items={workItems} onReview={onReview} onAddRequirement={onReview ? addRequirement : undefined} excludedCount={excludedCount} onAddWord={onReview ? addWord : undefined} />}
+        {sub === 'breakdown' && <TenderBreakdown result={r} items={workItems} onReview={onReview} onAddRequirement={onReview ? addRequirement : undefined} excludedCount={excludedCount} onAddWord={onReview ? addWord : undefined} readOnlyReason={data.readOnlyReason} />}
         {sub === 'overview' && (
           <div className="tb-overview">
             <section className="p9-card">
@@ -276,6 +319,7 @@ export function LiveDocs({ delivery }: {delivery: DeliveryEditor}) {
             {!!r.overrides.length && <OverridesCard r={r} />}
           </div>
         )}
+        {sub === 'deviations' && <DeviationRegister result={r} items={workItems} />}
         {sub === 'excluded' && <div className="tb-excluded"><ExcludedCard rows={excluded} onReview={onReview} /></div>}
       </div>
       {delivery.settings}

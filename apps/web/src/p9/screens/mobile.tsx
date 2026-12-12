@@ -30,6 +30,21 @@ function Phone({ title, onBack, children, input = true }: { title: string; onBac
 const STATUS_CLASS: Record<string, string> = { 进行中: 'blue', 风险: 'orange', 已逾期: 'red' };
 
 export function Mobile() {
+  const { bids, openBid, setView } = useP9();
+  if (bids.length >= 3 && !bids.some(bid => bid.deliveryOnly || bid.hasMyPendingDeliveries)) return <MobilePrototype />;
+  return <div className="m9-stage">
+    <div className="m9-stage-bar">
+      <button type="button" className="p9-link" onClick={() => setView('list')}><Monitor size={12} />回 PC 列表</button>
+    </div>
+    <Phone title="我的投标" onBack={() => setView('list')}>
+      {bids.map(bid => <button key={bid.id} type="button" className="m9-card m9-bid" onClick={() => openBid(bid.id, 'todos')}>
+        <b>{bid.number}</b><small>{[bid.customer, bid.project].filter(Boolean).join(' · ')}</small>
+      </button>)}
+    </Phone>
+  </div>;
+}
+
+function MobilePrototype() {
   const { setView, bids, todos, completeTodo, notify } = useP9();
   const [screen, setScreen] = useState<MScreen>('bids');
   const [filter, setFilter] = useState('全部');

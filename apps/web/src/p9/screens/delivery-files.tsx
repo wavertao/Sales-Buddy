@@ -5,12 +5,13 @@ import { sourceDocumentHtml } from '../../../../../packages/contracts/delivery-s
 import { delivered, type DeliveryTask } from '../../../../../packages/contracts/bid-delivery';
 import { COMPLIANCE_LABEL, COMPLIANCE_OPTIONS, PROGRESS_LABEL, RISK_CRITERIA, complianceNeedsNote, type Compliance, type ComplianceHistory, type ReviewProgress } from '../../../../../packages/contracts/tender';
 
-/** 后端 014：PATCH …/sources/:source/compliance 的请求体（reviewProgress 是前端先行，后端待接） */
+/** PATCH …/sources/:source/compliance 的请求体。 */
 type ComplianceBody = { compliance: Compliance; deviation?: string; clarification?: string; basis?: string; reviewProgress?: ReviewProgress };
 const RISK_NAME = { veto: '否决', high: '高', medium: '中', low: '低', none: '无' } as const;
 const RISK_TIP = (['veto','high','medium','low'] as const).map(k=>RISK_NAME[k]+'：'+RISK_CRITERIA[k]).join('\n')+'\n\nAI 只判影响；填完能否达成后：满足降一档，不满足至少高，其余不变。';
 import './delivery-requirements.css';
 import { useP9 } from '../store';
+import { canManageBid } from './delivery-assess';
 
 const xmlElements = (node: Document | Element, tag: string) => Array.from(node.getElementsByTagNameNS('*',tag));
 async function officeText(blob:Blob, ext:string, sheet?:number) {
@@ -188,8 +189,10 @@ function ComplianceEditor({src,editable,onSave,history}:{src:DeliverySource;edit
   </div>;
 }
 
-export function DeliveryFiles({task,onPending}:{task:DeliveryTask;onPending?:(n:number)=>void}) {
-  const {bid,api,notify,online}=useP9();
+/** 交付物下需求的填写情况：pending 没填（含待评估），unverified 待验证。提交评估只看 pending，上传送审两者都要清零（014 后端同样拦）。 */
+export type ComplianceCounts = { total:number; pending:number; unverified:number; loaded:boolean };
+export function DeliveryFiles({task,onCounts}:{task:DeliveryTask;onCounts?:(c:ComplianceCounts)=>void}) {
+  const {bid,api,notify,online,user}=useP9();
   const path='/bids/'+encodeURIComponent(bid.id)+'/delivery/'+encodeURIComponent(task.id);
   const [sources,setSources]=useState<DeliverySource[]|null>(null);
   const [error,setError]=useState('');
@@ -201,12 +204,15 @@ export function DeliveryFiles({task,onPending}:{task:DeliveryTask;onPending?:(n:
   useEffect(()=>{
     let active=true;
     setError('');
+    setSources(null);
     api(path+'/sources').then(data=>{if(active)setSources(data);}).catch(e=>{if(active)setError(e.message);});
     return ()=>{active=false;};
   },[api,path,attempt]);
   const reqs=(sources || []).filter(s=>s.clauseKey);
-  const pending=reqs.filter(s=>!s.compliance || s.compliance==='pending').length;
-  useEffect(()=>{onPending?.(pending);},[pending,onPending]);
+  const validReqs=reqs.filter(s=>s.validity === 'valid');
+  const pending=validReqs.filter(s=>!s.compliance || s.compliance==='pending').length;
+  const unverified=validReqs.filter(s=>s.compliance==='unverified').length;
+  useEffect(()=>{onCounts?.({total:validReqs.length,pending,unverified,loaded:sources !== null});},[validReqs.length,pending,unverified,sources,onCounts]);
   const src=sources?.find(s=>s.id===selected) || sources?.[0];
   async function bind() {
     setBusy(true);
@@ -221,33 +227,35 @@ export function DeliveryFiles({task,onPending}:{task:DeliveryTask;onPending?:(n:
       notify(body.compliance==='clarify'?'已保存，澄清问题已进「待办与澄清」':'已保存'); }
     catch(e) {notify('保存失败：'+(e instanceof Error?e.message:String(e)));}
   }
-  const editable=online && task.mine && !delivered(task);
-  /** 后端 014：同一审查项在其他投标里判过满足 / 有条件满足的记录；接口没上线或没有记录时静默不显示 */
+  // 负责人填；投标负责人、主管、管理员也能代填（后端 012 同口径放行 admin/manager）
+  const editable=online && (task.mine || (task.canReview ?? canManageBid(bid,user))) && !delivered(task) && task.state !== '待审核';
+  /** 同一审查项在其他投标中判过满足或有条件满足的历史记录。 */
   const [hist,setHist]=useState<Record<string,ComplianceHistory[]>>({});
   const reviewItems=[...new Set(reqs.map(s=>s.reviewItem).filter((x):x is string=>!!x))].join('|');
   useEffect(()=>{
-    if(!editable || !reviewItems) return;
+    if(!editable || bid.deliveryOnly || !reviewItems) return;
     let active=true;
     for (const id of reviewItems.split('|')) api('/tender/history/compliance?reviewItem='+encodeURIComponent(id)+'&exclude='+encodeURIComponent(bid.id))
       .then((list:ComplianceHistory[])=>{if(active && Array.isArray(list))setHist(h=>({...h,[id]:list}));}).catch(()=>undefined);
     return ()=>{active=false;};
-  },[api,bid.id,editable,reviewItems]);
+  },[api,bid.id,bid.deliveryOnly,editable,reviewItems]);
   const compare=task.state==='待审核' || task.state==='审核驳回';
   return <div className={'delivery-evidence'+(compare?' is-compare':'')}>
-    <section className="source-pane"><h5>客户需求 · 招标原文{reqs.length>0 && <span className="dr-count">{reqs.length} 条 · 能否达成已填 {reqs.length-pending}</span>}</h5>
+    <section className="source-pane"><h5>客户需求 · 招标原文{reqs.length>0 && <span className="dr-count">{reqs.length} 条 · 能否达成已填 {validReqs.length-pending}{unverified ? ` · 待验证 ${unverified}` : ''}</span>}</h5>
       {error ? <p>{error} <button type="button" onClick={()=>setAttempt(n=>n+1)}>重试</button></p> : sources===null ? <p>正在读取来源…</p> : src ? <>
         {sources.length>1 && <ol className="dr-list">{sources.map((s,i)=><li key={s.id} className={s.id===src.id?'on':''} onClick={()=>setSelected(s.id)}>
           <div className="dr-head"><b>{i+1}. {s.refined || s.text.slice(0,80)}</b>{s.manual && <em>人工新增</em>}<small>{s.name} · {sourceLocation(s)}</small></div>
           {s.clauseKey && <ComplianceEditor src={s} editable={editable} onSave={b=>saveCompliance(s.id,b)} history={s.reviewItem?hist[s.reviewItem]:undefined}/>}
         </li>)}</ol>}
         {sources.length===1 && src.clauseKey && <ComplianceEditor src={src} editable={editable} onSave={b=>saveCompliance(src.id,b)} history={src.reviewItem?hist[src.reviewItem]:undefined}/>}
-        {pending>0 && editable && <p className="dr-warn">还有 {pending} 条没填能否达成，填完才能提交审核。</p>}
+        {pending>0 && editable && <p className="dr-warn">还有 {pending} 条没填能否达成，填完才能提交评估。</p>}
+        {!pending && unverified>0 && editable && <p className="dr-warn">有 {unverified} 条「待验证」，验证完改成结论后才能上传送审。</p>}
         <strong>{src.name}</strong><small>{sourceLocation(src)}</small>
         <blockquote>{src.text}</blockquote>
-        {src.documentKey ? <ReferenceLink key={src.id} source={src}/> :
-          <DocumentView key={src.id} path={path+'/sources/'+encodeURIComponent(src.id)+'/file'} name={src.name} source={src}/>}
+        {!bid.deliveryOnly && (src.documentKey ? <ReferenceLink key={src.id} source={src}/> :
+          <DocumentView key={src.id} path={path+'/sources/'+encodeURIComponent(src.id)+'/file'} name={src.name} source={src}/>)}
       </> : <p>这项交付物尚未关联原文条款。</p>}
-      {sources && online && <div className="source-bind">
+      {sources && online && !bid.deliveryOnly && task.state !== '待审核' && !delivered(task) && <div className="source-bind">
         {choices && (choices.length ? <select aria-label="要关联的解析条款" value={choice} onChange={e=>setChoice(e.target.value)}>{choices.map(s=><option key={s.id} value={s.id}>{s.name} · {sourceLocation(s)} · {s.text.slice(0,48)}</option>)}</select> : <p>本项目尚无可选条款，请先在「标书拆解」解析文件。</p>)}
         {(choices===null || choices.length>0) && <button disabled={busy} type="button" onClick={()=>void bind()}>{choices===null?'关联已有解析条款':'保存关联'}</button>}
         {choices && <button type="button" onClick={()=>setChoices(null)}>取消</button>}

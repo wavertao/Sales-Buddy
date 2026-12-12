@@ -33,7 +33,9 @@ export function publicText(raw: string): string {
 }
 
 function rendered(element: Element): boolean {
-  for (let current: Element | null = element; current; current = current.parentElement) {
+  let child: Element | null = null;
+  for (let current: Element | null = element; current; child = current, current = current.parentElement) {
+    if (child && current.matches("details:not([open])") && child !== current.querySelector(":scope > summary")) return false;
     if (current.matches('[hidden],[aria-hidden="true"],[inert]')) return false;
     const style = getComputedStyle(current);
     if (style.display === 'none' || style.visibility !== 'visible' || style.opacity === '0' || style.contentVisibility === 'hidden') return false;
@@ -101,7 +103,8 @@ function collect(scope: Scope): ReadablePage {
     }
     const block = node.matches(boundary);
     if (block) flush();
-    for (const child of node.childNodes) walk(child);
+    const children = node.matches("details:not([open])") ? [node.querySelector(":scope > summary")].filter(child => child !== null) : node.childNodes;
+    for (const child of children) walk(child);
     if (node.matches('td,th')) line += ' | ';
     if (block) flush();
   }
@@ -157,7 +160,7 @@ export function useReadablePage(enabled: boolean, userId: string, route: string)
     const observer = new MutationObserver(update);
     observer.observe(document.body, {
       childList: true, subtree: true, characterData: true, attributes: true,
-      attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'aria-selected', 'aria-pressed', 'data-sb-readable-page'],
+      attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'aria-selected', 'aria-pressed', 'inert', 'open', 'data-sb-readable-page'],
     });
     window.addEventListener('resize', update);
     update();

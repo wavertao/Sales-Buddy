@@ -34,7 +34,7 @@ function Detail() {
         <DetailHeader right={right} />
         <div className="p9-work">
           <div className={'p9-body is-' + tab}>{body}</div>
-          {tab === 'cockpit' ? <Dock variant="cockpit" initial={D.COCKPIT_CHAT} key="cockpit" /> : <Dock key="default" />}
+          {!bid.deliveryOnly && (tab === 'cockpit' ? <Dock variant="cockpit" initial={D.COCKPIT_CHAT} key="cockpit" /> : <Dock key="default" />)}
         </div>
       </main>
       {modal?.kind === 'advance' && <AdvanceModal />}
@@ -51,9 +51,9 @@ function Detail() {
 
 /** 读取中、读取失败、没有可查看的投标：都不显示演示数据 */
 function ListStatus() {
-  const { listState, listError, reloadList, exit } = useP9();
+  const { listState, listError, reloadList, exit, toast } = useP9();
   const box = (icon: React.ReactNode, title: string, text: string, actions: React.ReactNode) => (
-    <div className="p9-root"><div className="p9-status-page"><div className="p9-status-card">{icon}<b>{title}</b><p>{text}</p><div className="p9-status-actions">{actions}</div></div></div></div>
+    <div className="p9-root"><div className="p9-status-page"><div className="p9-status-card">{icon}<b>{title}</b><p>{text}</p><div className="p9-status-actions">{actions}</div></div></div><Toast text={toast} /></div>
   );
   if (listState === 'loading') return box(<LoaderCircle size={22} className="spin" />, '正在读取投标…', '', null);
   if (listState === 'error') return box(<AlertTriangle size={22} />, '投标列表读取失败', listError, <><Btn kind="primary" icon={RefreshCw} onClick={reloadList}>重试</Btn><Btn onClick={() => exit('advisor')}>返回工作空间</Btn></>);
