@@ -298,13 +298,20 @@ deliveryRoutes.patch(root + '/:task/sources/:source/compliance', (req, res) => {
   if (delivered(task)) throw new AppError('CONFLICT', '交付物已完成或已归档，不能修改能否达成', 409);
   res.json(setDeliveryCompliance(user, bid, task, String(req.params.source), complianceSchema.parse(req.body)));
 });
+function assertSourceDocumentAccess(user: User, bid: string) {
+  if (!loadDeliveryAccess(user, bid).full) throw new AppError('FORBIDDEN', '限交付物负责人查看所分配的需求条款，原件请联系投标负责人', 403);
+}
 deliveryRoutes.get(root + '/:task/sources/:source/file', async (req,res) => {
-  const bid=String(req.params.bid), task=taskFor(res.locals.user,bid,String(req.params.task));
+  const bid=String(req.params.bid);
+  assertSourceDocumentAccess(res.locals.user, bid);
+  const task=taskFor(res.locals.user,bid,String(req.params.task));
   const f=await deliveryOriginal(bid,task,String(req.params.source));
   res.attachment(f.name).type('application/octet-stream').send(Buffer.from(f.bytes));
 });
 deliveryRoutes.get(root + '/:task/sources/:source/passage', async (req,res) => {
-  const bid=String(req.params.bid), task=taskFor(res.locals.user,bid,String(req.params.task));
+  const bid=String(req.params.bid);
+  assertSourceDocumentAccess(res.locals.user, bid);
+  const task=taskFor(res.locals.user,bid,String(req.params.task));
   const id=String(req.params.source), source=deliverySources(bid,task).find(s=>s.id===id);
   const f=await deliveryOriginal(bid,task,id);
   const page=source?.page || 1;

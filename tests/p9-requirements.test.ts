@@ -671,7 +671,10 @@ test('016 分发、评估、退回和跨轮保留：分配成员只见自己的�
   await send(admin, bid + '/todos/' + target.recordId + '/complete', 'POST', { outcome: 'completed', note: '跳过交付审核' }, 409);
   await request(path + '/source-options', 403, as(assignee));
   const source = await sourceFor(bid, target.id, clause.clauseKey!);
-  const compliancePath = path + '/sources/' + encodeURIComponent(source.id) + '/compliance';
+  const itemSource = path + '/sources/' + encodeURIComponent(source.id);
+  await request(itemSource + '/file', 403, as(assignee));
+  await request(itemSource + '/passage', 403, as(assignee));
+  const compliancePath = itemSource + '/compliance';
   await send(assignee, compliancePath, 'PATCH', { compliance: 'unverified' });
   await assessment(assignee, 'risk', '等待外部验证');
   assert.match((await upload(409) as { message: string }).message, /需求待评估或待验证/);
@@ -694,4 +697,22 @@ test('016 分发、评估、退回和跨轮保留：分配成员只见自己的�
   assert.ok(carried?.assessmentRequired && !carried.assessment);
   await assessment(alternate, 'ok', '', 409);
   await send(admin, path + '/assignee', 'PATCH', { assigneeId: assignee.id }, 409);
+  const carriedPath = deliveryPath(bid, carried.id);
+  await send(alternate, carriedPath + '/sources/' + encodeURIComponent(source.id) + '/compliance', 'PATCH', { compliance: 'comply' });
+  await send(alternate, carriedPath + '/assessment', 'POST', { verdict: 'ok' });
+  await request(carriedPath + '/file', 200, {
+    method: 'POST', body: '最终交付物', headers: {
+      'X-Test-User': alternate.id, 'Content-Type': 'application/octet-stream',
+      'X-Delivery-Filename': 'delivered.txt', 'X-Delivery-Revision': '0',
+    },
+  });
+  const attachment = await fetch(origin + carriedPath + '/file', as(alternate));
+  assert.equal(attachment.status, 200);
+  assert.equal(await attachment.text(), '最终交付物');
+  await send(alternate, carriedPath + '/review', 'POST', { action: 'approve', revision: 1 }, 403);
+  await send(admin, carriedPath + '/review', 'POST', { action: 'approve', revision: 1 });
+  const doneBoard = await request<DeliveryBoard>(bid + '/delivery', 200, as(alternate));
+  assert.equal(doneBoard.stages.flatMap(stage => stage.tasks).find(task => task.id === carried.id)?.state, '已完成');
+  const relatedTodos = await request<BidTask[]>(bid + '/todos', 200, as(alternate));
+  assert.equal(relatedTodos.find(todo => todo.id === carried.recordId)?.status, 'done');
 });
