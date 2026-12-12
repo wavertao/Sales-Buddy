@@ -185,6 +185,17 @@ function assertBeforeUpload(task: DeliveryTask) {
   if (task.state !== '待上传' || task.filename) throw new AppError('CONFLICT', '交付物已送审，不能改派或修改评估', 409);
 }
 
+function assertDeliverySourcesWritable(task: DeliveryTask) {
+  if (task.state === '待审核' || delivered(task)) {
+    throw new AppError('CONFLICT', '交付物待审核、已完成或已归档时不能修改需求及来源', 409);
+  }
+}
+
+function assertRequirementsReady(bid: string, task: DeliveryTask) {
+  const pending = pendingDeliveryRequirements(bid, task);
+  if (pending) throw new AppError('CONFLICT', `还有 ${pending} 条需求待评估或待验证`, 409);
+}
+
 function updateDeliveryOwner(bid: string, todo: AssignedTask, owner: User | null, changes: Partial<AssignedTask>) {
   const assigneeId = owner?.id ?? null;
   const assigneeName = owner?.name ?? null;
@@ -215,7 +226,7 @@ deliveryRoutes.patch(root + '/:task/assignee', (req, res) => {
   if (todo.assigneeId !== person.id) {
     const text = '交付物已指派给' + person.name;
     updateDeliveryOwner(bidId, todo, person, {
-      assessmentRequired: true, assessment: null,
+      assessmentRequired: !!task.tenderDerived, assessment: null,
       comments: [...(todo.comments ?? []), { id: newId('CM'), author: user.name, text, at: stamp() }],
     });
   }
@@ -276,6 +287,7 @@ deliveryRoutes.post(root + '/:task/sources', (req,res) => {
   const bid=String(req.params.bid), task=taskFor(res.locals.user,bid,String(req.params.task));
   assertRoundWritable(bid, task.roundNo);
   loadBid(res.locals.user, bid);
+  assertDeliverySourcesWritable(task);
   linkSource(bid,task.id,String(req.body?.id || ''));
   res.json(deliverySources(bid,task));
 });
@@ -295,7 +307,7 @@ deliveryRoutes.patch(root + '/:task/sources/:source/compliance', (req, res) => {
   if (!task.mine && !task.canReview) {
     throw new AppError('FORBIDDEN', '仅交付物主责、主管或管理员可修改能否达成', 403);
   }
-  if (delivered(task)) throw new AppError('CONFLICT', '交付物已完成或已归档，不能修改能否达成', 409);
+  assertDeliverySourcesWritable(task);
   res.json(setDeliveryCompliance(user, bid, task, String(req.params.source), complianceSchema.parse(req.body)));
 });
 function assertSourceDocumentAccess(user: User, bid: string) {
@@ -360,8 +372,7 @@ deliveryRoutes.post(root + '/:task/file', express.raw({ type: 'application/octet
     if (!t.mine) throw new AppError('FORBIDDEN', '仅交付物当前负责人可以上传送审', 403);
     if (!t.assessment || t.assessment.verdict === 'reassign') throw new AppError('CONFLICT', '请先提交交付物整体评估', 409);
   }
-  const pending = pendingDeliveryRequirements(bid, t);
-  if (pending) throw new AppError('CONFLICT', `还有 ${pending} 条需求待评估或待验证`, 409);
+  assertRequirementsReady(bid, t);
   if (!Buffer.isBuffer(req.body) || !req.body.length) throw new AppError('INVALID_ARGUMENT', '请选择非空文件', 400);
   if (Number(req.get('X-Delivery-Revision')) !== t.revision || (t.filename && t.state !== '审核驳回')) throw new AppError('CONFLICT','交付状态已变化，请刷新',409);
   db.prepare(`INSERT INTO p9_delivery_file VALUES (?,?,?,?,'待审核',?,'')
@@ -385,6 +396,7 @@ deliveryRoutes.post(root + '/:task/review', (req,res) => {
   if (t.state !== '待审核' || t.revision !== req.body.revision) throw new AppError('CONFLICT','请刷新后审核当前版本',409);
   db.exec('BEGIN');
   try {
+    if (pass) assertRequirementsReady(bid, t);
     db.prepare('UPDATE p9_delivery_file SET state=?,reason=?,revision=revision+1 WHERE bid=? AND task=?').run(pass ? '已完成' : '审核驳回',reason,bid,task);
     if (pass) {
       const todo = children<AssignedTask>(bid,'bid_task').find(x => x.id === (t.recordId ?? task));

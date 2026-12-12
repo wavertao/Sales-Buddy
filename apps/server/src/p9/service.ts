@@ -101,6 +101,10 @@ function nudge(bid: P9Bid): P9Bid {
 // ---- 列表 / 详情 -------------------------------------------------------------
 export function listBids(user: User, q: Record<string, string>) {
   const deliveryOnly = new Set<string>();
+  const pendingByBid = new Set((allRecords('bid_task') as AssignedTask[])
+    .filter(task => task.assessmentRequired !== undefined && task.assigneeId === user.id &&
+      task.status !== 'done' && task.status !== 'cancelled')
+    .map(task => task.bidId));
   let rows = (allRecords('bid') as P9Bid[]).filter(bid => {
     const scope = deliveryAccess(user, bid);
     if (!scope.full && scope.assigned.length) deliveryOnly.add(bid.id);
@@ -118,7 +122,11 @@ export function listBids(user: User, q: Record<string, string>) {
   const cursor = Math.max(0, Number(q.cursor) || 0);
   const records = rows.slice(cursor, cursor + limit).map((bid) => {
     const { roundNo, name } = currentRoundForBid(bid.id) ?? { roundNo: 1, name: defaultRoundName(1) };
-    return { ...(deliveryOnly.has(bid.id) ? deliveryBidHeader(bid) : bid), currentRound: { roundNo, name } };
+    return {
+      ...(deliveryOnly.has(bid.id) ? deliveryBidHeader(bid) : bid),
+      hasMyPendingDeliveries: pendingByBid.has(bid.id) && bidTeam(bid) === user.teamId,
+      currentRound: { roundNo, name },
+    };
   });
   return { records, total: rows.length, nextCursor: cursor + limit < rows.length ? cursor + limit : null, today: todayStr() };
 }
@@ -326,8 +334,13 @@ export function reopenPlanItem(user: User, bidId: string, itemId: string) {
   const bid = loadBid(user, bidId);
   const item = loadChild<BidItem>(user, bid, itemId, 'bid_item');
   assertRoundWritable(bidId, item.roundNo);
+  const linked = children<AssignedTask>(bidId, 'bid_task').filter(task =>
+    task.bidItemId === item.id && (task.roundNo ?? 1) === (item.roundNo ?? 1));
+  if (linked.some(task => task.assessmentRequired)) {
+    throw new AppError('CONFLICT', '招标交付物由送审流程管理，不能从计划重新打开', 409);
+  }
   const next = saveChild({ ...item, status: 'pending', updatedAt: stamp() });
-  const task = children<BidTask>(bidId, 'bid_task').find((t) => t.bidItemId === item.id && (t.roundNo ?? 1) === (item.roundNo ?? 1) && (t.status === 'done' || t.status === 'cancelled'));
+  const task = linked.find(task => task.status === 'done' || task.status === 'cancelled');
   if (task) reopenTaskRecord(bid, task, user);
   return next;
 }
@@ -546,8 +559,9 @@ export function commentTodo(user: User, bidId: string, taskId: string, text: str
 }
 export function reopenTodo(user: User, bidId: string, taskId: string) {
   const bid = loadBid(user, bidId);
-  const task = loadChild<BidTask>(user, bid, taskId, 'bid_task');
+  const task = loadChild<AssignedTask>(user, bid, taskId, 'bid_task');
   assertRoundWritable(bidId, task.roundNo);
+  if (task.assessmentRequired) throw new AppError('CONFLICT', '招标交付物由送审流程管理，不能从待办重新打开', 409);
   if (task.status === 'todo' || task.status === 'in_progress') throw new AppError('CONFLICT', '该待办尚未完成，无需重新打开', 409);
   return reopenTaskRecord(bid, task, user);
 }

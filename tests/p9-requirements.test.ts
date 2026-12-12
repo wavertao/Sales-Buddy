@@ -654,6 +654,8 @@ test('016 分发、评估、退回和跨轮保留：分配成员只见自己的�
   assert.deepEqual(scoped.stages.flatMap(stage => stage.tasks).map(task => task.id), [target.id]);
   assert.deepEqual((await request<BidTask[]>(bid + '/todos', 200, as(assignee))).map(task => task.id), [target.recordId]);
   assert.equal((await request<{ deliveryOnly: boolean }>(bid, 200, as(assignee))).deliveryOnly, true);
+  const listing = await request<{ records: { id: string; hasMyPendingDeliveries: boolean }[] }>('/bids', 200, as(assignee));
+  assert.equal(listing.records.find(row => '/bids/' + row.id === bid)?.hasMyPendingDeliveries, true);
   for (const path of ['/files', '/quote-versions', '/tender', '/clarifications']) await request(bid + path, 403, as(assignee));
   await request(bid + '/delivery', 403, as(outsider));
   const path = deliveryPath(bid, target.id);
@@ -687,6 +689,9 @@ test('016 分发、评估、退回和跨轮保留：分配成员只见自己的�
   await send(admin, path + '/assignee', 'PATCH', { assigneeId: alternate.id });
   assert.equal((await currentTask()).assessment, null);
   assert.equal((await sourceFor(bid, target.id, clause.clauseKey!)).compliance, 'unverified');
+  const beforePlanReopen = record(primary.id);
+  await send(admin, bid + '/plan/items/' + primary.id + '/reopen', 'POST', {}, 409);
+  assert.deepEqual(record(primary.id), beforePlanReopen);
   const [newTodo] = await request<BidTask[]>(bid + '/todos', 200, as(alternate));
   assert.equal(newTodo.id, target.recordId);
   assert.ok(newTodo.comments.some(comment => comment.text.includes('改由技术同事处理')));
@@ -709,10 +714,50 @@ test('016 分发、评估、退回和跨轮保留：分配成员只见自己的�
   const attachment = await fetch(origin + carriedPath + '/file', as(alternate));
   assert.equal(attachment.status, 200);
   assert.equal(await attachment.text(), '最终交付物');
+  const carriedCompliance = carriedPath + '/sources/' + encodeURIComponent(source.id) + '/compliance';
+  await send(alternate, carriedCompliance, 'PATCH', { compliance: 'unverified' }, 409);
+  await send(admin, carriedPath + '/sources', 'POST', { id: source.id }, 409);
   await send(alternate, carriedPath + '/review', 'POST', { action: 'approve', revision: 1 }, 403);
-  await send(admin, carriedPath + '/review', 'POST', { action: 'approve', revision: 1 });
+
+  // 另开一轮复制同一交付物。该轮修改共享条款，待审核的前一轮必须重新校验。
+  const third = await write<{ copiedTasks: BidTask[] }>(bid + '/rounds', { name: '第三轮', carryDeliveryTaskIds: [carried.id] }, 'POST', 201);
+  const thirdTask = await taskFor(bid, third.copiedTasks[0]);
+  await writeCompliance(bid, thirdTask.id, source.id, { compliance: 'unverified' });
+  const rejectedApproval = await send<{ message: string }>(admin, carriedPath + '/review', 'POST', { action: 'approve', revision: 1 }, 409);
+  assert.match(rejectedApproval.message, /需求待评估或待验证/);
+  await send(admin, carriedPath + '/review', 'POST', { action: 'reject', revision: 1, reason: '共享需求仍待验证' });
+  await send(alternate, carriedCompliance, 'PATCH', { compliance: 'comply' });
+  await request(carriedPath + '/file', 200, {
+    method: 'POST', body: '验证完成后的交付物', headers: {
+      'X-Test-User': alternate.id, 'Content-Type': 'application/octet-stream',
+      'X-Delivery-Filename': 'delivered.txt', 'X-Delivery-Revision': '2',
+    },
+  });
+  await send(admin, carriedPath + '/review', 'POST', { action: 'approve', revision: 3 });
   const doneBoard = await request<DeliveryBoard>(bid + '/delivery', 200, as(alternate));
   assert.equal(doneBoard.stages.flatMap(stage => stage.tasks).find(task => task.id === carried.id)?.state, '已完成');
   const relatedTodos = await request<BidTask[]>(bid + '/todos', 200, as(alternate));
   assert.equal(relatedTodos.find(todo => todo.id === carried.recordId)?.status, 'done');
+  const beforeTodoReopen = record(carried.recordId!);
+  await send(admin, bid + '/todos/' + carried.recordId + '/reopen', 'POST', {}, 409);
+  assert.deepEqual(record(carried.recordId!), beforeTodoReopen);
+  const afterReopen = (await board(bid)).find(task => task.id === carried.id);
+  assert.deepEqual([afterReopen?.state, afterReopen?.revision], ['已完成', 4]);
+});
+
+
+test('016 改派里程碑待办无需招标交付物评估', async () => {
+  const bid = await createBid('里程碑待办指派');
+  const todo = await write<BidTask>(bid + '/todos', { title: '同步里程碑准备状态', node: 3 }, 'POST', 201);
+  const task = await taskFor(bid, todo);
+  const reassigned = await write<{ assessmentRequired: boolean }>(deliveryPath(bid, task.id) + '/assignee', { assigneeId: sales.id }, 'PATCH');
+  assert.equal(reassigned.assessmentRequired, false);
+  assert.equal(record(todo.id).assessmentRequired, false);
+  const completed = await write<{ task: BidTask }>(bid + '/todos/' + todo.id + '/complete', { outcome: 'completed', note: '已同步' }, 'POST', 200, true);
+  assert.equal(completed.task.status, 'done');
+  const reopened = await write<BidTask>(bid + '/todos/' + todo.id + '/reopen', {}, 'POST', 200, true);
+  assert.equal(reopened.status, 'todo');
+  const planItem = await write<BidItem>(bid + '/plan/items', { title: '普通计划项' }, 'POST', 201);
+  saveRecord({ ...record(planItem.id), status: 'done' });
+  assert.equal((await write<BidItem>(bid + '/plan/items/' + planItem.id + '/reopen', {})).status, 'pending');
 });
