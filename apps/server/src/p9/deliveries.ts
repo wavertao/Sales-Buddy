@@ -33,6 +33,10 @@ function buildBoard(user: User, id: string, includeAllEvidence = false) {
   const visible = new Set(visibleTasks.map(task => task.id));
   const manage = canManageDelivery(user, bid);
   const settings = settingsForBid(bid);
+  if (!full) {
+    settings.publicationFile = '';
+    settings.publicationNotice = '';
+  }
   const plan = settings.selectedSide && !includeAllEvidence ? tenderPackages(bid.deadlineAt, settings) :
     (['DC','AC'] as const).flatMap(selectedSide=>tenderPackages(bid.deadlineAt,{...settings,selectedSide}));
   const stages: DeliveryStage[] = plan.map(s => ({...s, tasks: []}));
@@ -376,8 +380,8 @@ deliveryRoutes.post(root + '/:task/review', (req,res) => {
   try {
     db.prepare('UPDATE p9_delivery_file SET state=?,reason=?,revision=revision+1 WHERE bid=? AND task=?').run(pass ? '已完成' : '审核驳回',reason,bid,task);
     if (pass) {
-      const todo = children<BidTask>(bid,'bid_task').find(x => x.id === (t.recordId ?? task));
-      if (todo && todo.status !== 'done') completeTodo(res.locals.user,bid,todo.id,{ outcome:'completed',note:'交付物审核通过' });
+      const todo = children<AssignedTask>(bid,'bid_task').find(x => x.id === (t.recordId ?? task));
+      if (todo && todo.status !== 'done') completeTodo(res.locals.user,bid,todo.id,{ outcome:'completed',note:'交付物审核通过' }, true);
       const item = children<BidItem>(bid,'bid_item').find(x => x.id === (t.recordId ?? task));
       if (item) saveChild({ ...item,status:'done' });
     }

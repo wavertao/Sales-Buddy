@@ -508,10 +508,13 @@ export function addTodo(user: User, id: string, body: Record<string, unknown>) {
   if (bid.aiPipeline === 'dispatched') saveBid({ ...bid, aiPipeline: 'executing' });
   return task;
 }
-export function completeTodo(user: User, bidId: string, taskId: string, body: { outcome: string; note: string }) {
-  let bid = loadBid(user, bidId);
-  const task = loadChild<BidTask>(user, bid, taskId, 'bid_task');
+export function completeTodo(user: User, bidId: string, taskId: string, body: { outcome: string; note: string }, deliveryApproved = false) {
+  let bid = deliveryApproved ? loadTenderBid(user, bidId) : loadBid(user, bidId);
+  const task = loadChild<AssignedTask>(user, bid, taskId, 'bid_task');
   assertRoundWritable(bidId, task.roundNo);
+  if (task.assessmentRequired && !deliveryApproved) {
+    throw new AppError('CONFLICT', '请在交付物中完成评估、上传和审核', 409);
+  }
   const statusMap: Record<string, BidTask['status']> = { completed: 'done', partial: 'partial', cancelled: 'cancelled', delayed: 'delayed' };
   const status = statusMap[body.outcome] || 'done';
   const next = saveChild({ ...task, status, completedAt: status === 'done' ? stamp() : null, updatedAt: stamp(),
@@ -760,15 +763,16 @@ function advanceRound(user: User, id: string, body: Omit<CreateRound, 'name'> & 
         missingTaskIds.push(key);
         continue;
       }
-      const source = tasks.find((t) => t.id === task.recordId);
+      const source = tasks.find((t): t is AssignedTask => t.id === task.recordId);
       const bidItemId = source?.bidItemId ?? task.bidItemId ?? null;
       const item = items.find((i) => i.id === bidItemId);
       const title = task.output || task.title;
       copiedTasks.push(saveChild({
         ...childBase(bid, newId('BT'), 'bid_task', title, nextNo), title, bidItemId, node: task.node as BidTask['node'],
-        assigneeId: source?.assigneeId ?? item?.assigneeId ?? (!task.recordId && task.assigned ? bid.ownerId : null),
+        assigneeId: source ? source.assigneeId : item?.assigneeId ?? (!task.recordId && task.assigned ? bid.ownerId : null),
         assigneeRole: source?.assigneeRole ?? item?.assigneeRole ?? '', dueAt: round.dueAt || task.due,
-        assigneeName: source?.assigneeName ?? item?.assigneeName, tenderSide: task.side,
+        assigneeName: source ? source.assigneeName : item?.assigneeName, tenderSide: task.side,
+        ...(source?.assessmentRequired !== undefined ? { assessmentRequired: source.assessmentRequired } : {}),
         priority: source?.priority ?? 'P1', status: 'todo', source: 'round-carry', carriedFrom: key,
         comments: [], result: null, completedAt: null, escalationLevel: null,
       }));
