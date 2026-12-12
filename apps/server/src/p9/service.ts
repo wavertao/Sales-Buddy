@@ -16,7 +16,7 @@ import { allowedRecord, canAccess } from '../crm.ts';
 import { allRecords, db, get, put, record } from '../db.ts';
 import { tenderCategoryLabel, validityOf } from '../../../../packages/contracts/tender.ts';
 import type { ChecklistModule, ClauseReview, DecompItem, ManualRequirement, ReviewItem, TenderParseResult, TenderProgress, TenderProjectType, TenderWorkItem } from '../../../../packages/contracts/tender.ts';
-import { getRun, parseSample, parseUpload, readRunFile, runningJobForBid, startJob } from '../tender/service.ts';
+import { getRun, parseSample, parseUpload, previousClauseSources, readRunFile, runningJobForBid, startJob } from '../tender/service.ts';
 import { getRules } from '../tender/rules.ts';
 import { applyFeedback, excludedOf, refreshTenderReview, reviewClause } from '../tender/review.ts';
 import { appendManualRequirements, applyRequirementCompliance, requirementCounts, requirementRisk, riskDefaults, saveManualRequirement, type RequirementCompliance } from '../tender/requirements.ts';
@@ -990,9 +990,12 @@ export async function parseTenderForBid(user: User, bidId: string, input: Tender
     const roundNo = requestedRound(bidId, input.roundNo) ?? currentRoundForBid(bidId)?.roundNo ?? 1;
     assertRoundWritable(bidId, roundNo);
     const rules = getRules();
+    const priorDocs = children<BidDoc>(bid.id, 'bid_doc').filter((doc) => doc.tenderRunId)
+      .sort((a, b) => Number(a.version.slice(1)) - Number(b.version.slice(1)));
+    const clauseSources = previousClauseSources(priorDocs.map((doc) => String(doc.tenderRunId)));
     const result = input.sample
-      ? await parseSample(user.name, input.sample, onProgress, input.projectType)
-      : await parseUpload(user.name, input.upload?.name || '', input.upload?.files || [], onProgress, input.projectType);
+      ? await parseSample(user.name, input.sample, onProgress, input.projectType, clauseSources)
+      : await parseUpload(user.name, input.upload?.name || '', input.upload?.files || [], onProgress, input.projectType, clauseSources);
     const doc: BidDoc = {
       ...childBase(bid, newId('DOC'), 'bid_doc', result.packageName, roundNo), filename: result.packageName,
       category: '招标文件原件', version: 'v' + (children<BidDoc>(bid.id, 'bid_doc').filter((d) => d.tenderRunId).length + 1),

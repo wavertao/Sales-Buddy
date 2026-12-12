@@ -85,7 +85,7 @@ export const OUTCOME_LABEL: Record<Outcome, string> = { none: '没找到', norma
 export type RowKind = 'same' | 'extra' | 'missing' | 'wrong';
 export const KIND_LABEL: Record<RowKind, string> = { same: '一致', extra: '多了', missing: '少了', wrong: '判错' };
 export interface TrialRow { kind: RowKind; clauseKey: string; ref: string; excerpt: string; fileId: string; page: number; gold: Outcome; now: Outcome; reason?: string }
-export interface TrialBid { bidId: string; name: string; counts: Record<RowKind, number>; summary: string; rows: TrialRow[] }
+export interface TrialBid { bidId: string; name: string; counts: Record<RowKind, number>; summary: string; rows: TrialRow[]; pending?: number }
 export interface TrialSuggestion { id: string; text: string; ops: ChecklistOp[] }
 export interface TrialReport {
   itemId: string; itemHash: string; at: string; durationMs: number;

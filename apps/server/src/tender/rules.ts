@@ -4,13 +4,14 @@ import { db, get, list, now, put } from '../db.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
 import { checklistApplicabilitySchema, checklistItemFields, checklistRoleEntrySchema, checklistRoleSchema, checklistRolesInUse } from '../../../../packages/contracts/checklist-ops.ts';
-import { DEFAULT_BIDDER_ALIASES } from '../../../../packages/contracts/tender.ts';
-import type { ChecklistModule, OwnerRule, ReviewItem, TenderRuleSet, TrialReport } from '../../../../packages/contracts/tender.ts';
+import { DEFAULT_BIDDER_ALIASES, summarizeTrialReport } from '../../../../packages/contracts/tender.ts';
+import type { ChecklistModule, OwnerRule, ReviewItem, TenderRuleSet } from '../../../../packages/contracts/tender.ts';
 import { DEFAULT_RULES } from './default-rules.ts';
 import { DEFAULT_GUARDS, LEGACY_DEFAULT_ITEMS } from './default-checklist.ts';
 import { DEFAULT_LOCKED, type ModelCall } from './judge.ts';
 import { defaultModules, legacyCheckText, upgradeChecklist, upgradeSubcategoryIds, type LegacyItem } from './checklist-migration.ts';
 import { checklistItemHash, compileChecklistItem, compiledRedLineSchema, riskLevelSchema } from './checklist-redlines.ts';
+import { getTrialReport, requiresCurrentTrialLogic } from './checklist-trial-reports.ts';
 
 /** 规则存储：documents 表 tender_rules/active 存当前版本，tender_rules_history/v{n} 留每次保存的快照。 */
 const ACTIVE = 'active';
@@ -95,12 +96,12 @@ export const ruleSetSchema = z.object({
 });
 
 type StoredRules = Omit<TenderRuleSet, 'modules' | 'items' | 'roles'> & {
-  roles?: TenderRuleSet['roles'];
+  roles?: TenderRuleSet['roles']; legacyTrialItemIds?: string[];
   owners?: OwnerRule[]; modules?: ChecklistModule[]; items?: ReviewItem[] | LegacyItem[];
 };
 
 export function upgrade(rules: StoredRules): TenderRuleSet {
-  const { owners, modules, items, roles, ...rest } = rules;
+  const { owners, modules, items, roles, legacyTrialItemIds: _legacy, ...rest } = rules;
   const checklist = modules && items ? items as ReviewItem[] : upgradeChecklist((items as LegacyItem[]) ?? LEGACY_DEFAULT_ITEMS);
   const rename = (code: string) => code === 'BSD' ? 'BSPD' : code;
   const checklistModules = (modules ?? defaultModules(owners)).map((module) => ({
@@ -167,38 +168,89 @@ export function getRules(): TenderRuleSet {
 }
 
 type DraftState = { draft: TenderRuleSet | null; draftRev: number; replacedItemIds?: string[] };
+type StoredDraftState = Omit<DraftState, 'draft'> & { draft: StoredRules | null; legacyDraftItemIds?: string[] };
+
+function readChecklistDraft(): StoredDraftState {
+  return get<StoredDraftState>('tender_rules', 'draft') ?? { draft: null, draftRev: 0 };
+}
+
+function rawLegacyItemIds(rules: StoredRules | null | undefined): string[] {
+  if (!rules?.modules) return [];
+  return (rules.items ?? []).filter((item) => 'dedupe' in item && item.dedupe != null).map(({ id }) => id);
+}
+
+function storedLegacyTrialItemIds(stored: StoredRules | undefined, rules: TenderRuleSet): string[] {
+  if (!stored) return [];
+  if (stored.legacyTrialItemIds) return stored.legacyTrialItemIds;
+  const ids = new Set(rawLegacyItemIds(stored));
+  // A deployed reader could already have published a cleaned copy. Recover only
+  // contiguous, identical items so a deleted or reused ID cannot inherit a marker.
+  const unchanged = new Map(rules.items.map((item) => [item.id, checklistItemHash(item)]));
+  for (let version = stored.version - 1; unchanged.size && version > 0; version--) {
+    const previous = get<StoredRules>('tender_rules_history', `v${version}`);
+    if (!previous || previous.legacyTrialItemIds) break;
+    const historical = new Map(upgrade(previous).items.map((item) => [item.id, checklistItemHash(item)]));
+    for (const [id, hash] of unchanged) {
+      if (historical.get(id) !== hash) unchanged.delete(id);
+    }
+    for (const id of rawLegacyItemIds(previous)) {
+      if (unchanged.has(id)) ids.add(id);
+    }
+  }
+  return [...ids];
+}
+
+function activeLegacyTrialItemIds(active: TenderRuleSet): string[] {
+  return storedLegacyTrialItemIds(get<StoredRules>('tender_rules', ACTIVE), active);
+}
+
+function draftLegacyItemIds(state: StoredDraftState): string[] {
+  return [...new Set([...(state.legacyDraftItemIds ?? []), ...rawLegacyItemIds(state.draft)])];
+}
+
+export function checklistLegacyTrialItemIds(active: TenderRuleSet, draft: { items: readonly ReviewItem[] } = active): string[] {
+  const state = readChecklistDraft();
+  const ids = new Set([
+    ...activeLegacyTrialItemIds(active),
+    ...(state.draft?.version === active.version ? draftLegacyItemIds(state) : []),
+  ]);
+  return draft.items.filter(({ id }) => ids.has(id)).map(({ id }) => id);
+}
+
 export function getChecklistDraft(): DraftState {
-  const state = get<DraftState>('tender_rules', 'draft') ?? { draft: null, draftRev: 0 };
-  if (!state.draft) return state;
+  const { draft: stored, legacyDraftItemIds: _legacy, ...state } = readChecklistDraft();
+  if (!stored) return { ...state, draft: null };
   const active = get<StoredRules>('tender_rules', ACTIVE);
-  const draft = upgrade(state.draft);
+  const draft = upgrade(stored);
   if (active?.updatedBy !== '系统默认' || active.version !== 1 || draft.version !== active.version) return { ...state, draft };
   return { ...state, draft: refreshDefaultRedLineText(draft, upgrade(active)) };
 }
 export function checklistTrialSummaries(items: readonly ReviewItem[]) {
-  const current = new Map(items.map((item) => [item.id, item]));
-  return Object.fromEntries(list<TrialReport>('tender_item_trials').flatMap(({ itemId, itemHash, passed, at, noSample }) => {
-    const item = current.get(itemId);
-    if (!item || checklistItemHash(item) !== itemHash) return [];
-    return [[itemId, { itemHash, passed, at, noSample }] as const];
+  const active = getRules();
+  const legacyIds = new Set(checklistLegacyTrialItemIds(active, { items }));
+  return Object.fromEntries(items.flatMap((item) => {
+    const report = getTrialReport(item.id, checklistItemHash(item), requiresCurrentTrialLogic(item, legacyIds));
+    return report ? [[item.id, summarizeTrialReport(report)] as const] : [];
   }));
 }
 
 export function checklistUnverifiedItems(active: TenderRuleSet): Record<string, number> {
+  const legacyIds = new Set(activeLegacyTrialItemIds(active));
   const versions = [active, ...list<TenderRuleSet>('tender_rules_history')
     .filter((version) => version.forced && version.version < active.version)
     .sort((a, b) => b.version - a.version)];
-  const pending = new Map(active.items.filter((item) => item.enabled).map((item) => [item.id, checklistItemHash(item)]));
+  const pending = new Map(active.items.filter((item) => item.enabled).map((item) => [item.id, item]));
   const result = new Map<string, number>();
   for (const version of versions) {
     if (!version.forced) continue;
     const unverified = new Set([...version.forced.untrialed, ...version.forced.failed]);
     for (const item of version.items) {
       if (!unverified.has(item.id)) continue;
-      const hash = pending.get(item.id);
-      if (hash === undefined || hash !== checklistItemHash(item)) continue;
+      const current = pending.get(item.id);
+      const hash = checklistItemHash(item);
+      if (!current || hash !== checklistItemHash(current)) continue;
       pending.delete(item.id);
-      const trial = get<TrialReport>('tender_item_trials', item.id);
+      const trial = getTrialReport(item.id, hash, requiresCurrentTrialLogic(current, legacyIds));
       if (trial?.itemHash !== hash || !trial.passed) result.set(item.id, version.version);
     }
   }
@@ -271,7 +323,9 @@ export async function saveChecklistDraft(user: User, body: { baseVersion: number
   const replacedItemIds = (importMode === 'replace' ? cur.items.map(({ id }) => id) : priorReplacedIds)
     .filter((id) => !draftIds.has(id));
   const next = { draft, draftRev: state.draftRev + 1, ...(replacedItemIds.length ? { replacedItemIds } : {}) };
-  put('tender_rules', 'draft', next);
+  const stored = readChecklistDraft();
+  const legacyDraftItemIds = stored.draft?.version === cur.version ? draftLegacyItemIds(stored).filter((id) => draftIds.has(id)) : [];
+  put('tender_rules', 'draft', { ...next, ...(legacyDraftItemIds.length ? { legacyDraftItemIds } : {}) });
   return next;
 }
 
@@ -288,13 +342,13 @@ function validateItemRemoval(cur: TenderRuleSet, draft: TenderRuleSet, replacedI
   if (removed.length) throw invalid(`请停用审查项以保留历史记录：${removed.map((item) => item.name).join('、')}`);
 }
 
-function validateTrials(cur: TenderRuleSet, draft: TenderRuleSet) {
+function validateTrials(cur: TenderRuleSet, draft: TenderRuleSet, legacyIds: ReadonlySet<string>) {
   const before = new Map(cur.items.map((item) => [item.id, checklistItemHash(item)]));
   const missing: string[] = [], failed: string[] = [], noSample: string[] = [];
   for (const item of draft.items) {
     const hash = checklistItemHash(item);
-    if (before.get(item.id) === hash) continue;
-    const trial = get<TrialReport>('tender_item_trials', item.id);
+    if (before.get(item.id) === hash && !legacyIds.has(item.id)) continue;
+    const trial = getTrialReport(item.id, hash, requiresCurrentTrialLogic(item, legacyIds));
     if (trial?.itemHash !== hash) missing.push(item.id);
     else if (!trial.passed) failed.push(item.id);
     else if (trial.noSample) noSample.push(item.id);
@@ -308,11 +362,12 @@ export class ChecklistTrialConflict extends AppError {
   }
 }
 
-function writeVersion(next: TenderRuleSet, clearDraftRev?: number) {
+function writeVersion(next: TenderRuleSet, clearDraftRev?: number, legacyTrialItemIds: string[] = []) {
   db.exec('BEGIN IMMEDIATE');
   try {
-    put('tender_rules', ACTIVE, next);
-    put('tender_rules_history', `v${next.version}`, next);
+    const stored = { ...next, legacyTrialItemIds };
+    put('tender_rules', ACTIVE, stored);
+    put('tender_rules_history', `v${next.version}`, stored);
     if (clearDraftRev !== undefined) put('tender_rules', 'draft', { draft: null, draftRev: clearDraftRev });
     db.exec('COMMIT');
   } catch (error) {
@@ -330,7 +385,8 @@ export function publishChecklistDraft(user: User, body: { draftRev: number; note
   if ((draft.judge.locked ?? '') !== (cur.judge.locked ?? '') && user.role !== 'admin') throw new AppError('FORBIDDEN', '安全约束、适用方、输出格式只有管理员能改', 403);
   validateRules(draft, true);
   validateItemRemoval(cur, draft, replacedItemIds ?? []);
-  const trials = validateTrials(cur, draft);
+  const legacyIds = new Set(checklistLegacyTrialItemIds(cur, draft));
+  const trials = validateTrials(cur, draft, legacyIds);
   const { missing, failed } = trials;
   const reason = body.override?.reason.trim() ?? '';
   if (missing.length) {
@@ -348,7 +404,7 @@ export function publishChecklistDraft(user: User, body: { draftRev: number; note
   const reasonLabel = missing.length ? '强制发布理由' : '试跑未通过的发布理由';
   const changeNote = [body.note?.trim(), forced && `${reasonLabel}：${reason}`].filter(Boolean).join('\n');
   const next: TenderRuleSet = { ...draft, version: cur.version + 1, updatedAt: at, updatedBy: user.name, changeNote, forced };
-  writeVersion(next, draftRev + 1);
+  writeVersion(next, draftRev + 1, [...missing, ...failed].filter((id) => legacyIds.has(id)));
   return next;
 }
 
@@ -370,7 +426,8 @@ export function resetRules(user: User): TenderRuleSet {
   const next = { ...seedDefault(), version: cur.version + 1, updatedBy: `${user.name}（恢复默认）` };
   requireAliasAdmin(user, cur, next);
   if (user.role !== 'admin' && !isDeepStrictEqual(cur.roles, next.roles)) throw new AppError('FORBIDDEN', '只有管理员可以恢复含不同角色字典的版本', 403);
-  writeVersion(next);
+  const pendingIds = new Set(activeLegacyTrialItemIds(cur));
+  writeVersion(next, undefined, next.items.filter(({ id }) => pendingIds.has(id)).map(({ id }) => id));
   return next;
 }
 
@@ -380,7 +437,7 @@ export function publishRules(by: string, note: string, mutate: (r: TenderRuleSet
   const next = { ...mutate(structuredClone(cur)), version: cur.version + 1, updatedAt: now(), updatedBy: by, changeNote: note };
   delete next.forced;
   if (JSON.stringify([cur.modules, cur.items, cur.roles]) !== JSON.stringify([next.modules, next.items, next.roles])) throw conflict('请将审查清单的改动暂存并试跑后发布');
-  writeVersion(next);
+  writeVersion(next, undefined, activeLegacyTrialItemIds(cur));
   return next;
 }
 
@@ -418,13 +475,15 @@ export function ruleHistory() {
 }
 
 export function restoreRules(user: User, version: number): TenderRuleSet {
-  const old = ruleSnapshot(version);
-  if (!old) throw new AppError('NOT_FOUND', `没有 v${version} 的规则快照`, 404);
+  const stored = get<StoredRules>('tender_rules_history', 'v' + version);
+  if (!stored) throw new AppError('NOT_FOUND', `没有 v${version} 的规则快照`, 404);
+  const old = upgrade(stored);
   const cur = getRules();
   if (user.role !== 'admin' && old.judge.locked !== cur.judge.locked) throw new AppError('FORBIDDEN', '只有管理员可以恢复含不同安全约束的版本', 403);
   requireAliasAdmin(user, cur, old);
   if (user.role !== 'admin' && !isDeepStrictEqual(cur.roles, old.roles)) throw new AppError('FORBIDDEN', '只有管理员可以恢复含不同角色字典的版本', 403);
   const next: TenderRuleSet = { ...structuredClone(old), forced: undefined, version: cur.version + 1, updatedAt: now(), updatedBy: `${user.name}（回滚到 v${version}）` };
-  writeVersion(next);
+  const pendingIds = new Set([...activeLegacyTrialItemIds(cur), ...storedLegacyTrialItemIds(stored, old)]);
+  writeVersion(next, undefined, next.items.filter(({ id }) => pendingIds.has(id)).map(({ id }) => id));
   return next;
 }

@@ -3,10 +3,17 @@ import type {
   StandardEntry, TrialBidOption, TrialReport, TrialRow,
 } from './types';
 import { DEFAULT_ROLES, LEGACY_ROLES, ROLE_ALIAS } from './types';
-import { checklistTrialInput, DEFAULT_BIDDER_ALIASES, type ForcedChecklistPublication, type FullTrialJob, type FullTrialScope } from '../../../../../packages/contracts/tender';
+import { checklistTrialInput, DEFAULT_BIDDER_ALIASES, type ForcedChecklistPublication, type FullTrialJob, type FullTrialScope, type FullTrialSummary, type TrialReportSummary } from '../../../../../packages/contracts/tender';
 
 type Api = (path: string, options?: Record<string, unknown>) => Promise<any>;
 type Any = any;
+
+export function classifyFullTrialIssues(issues: FullTrialSummary['issues'] = []) {
+  return {
+    differences: issues.filter(({ extra, missing, wrong }) => extra > 0 || missing > 0 || wrong > 0),
+    pending: issues.filter(({ pending }) => (pending ?? 0) > 0),
+  };
+}
 
 export const uid = (p: string) => `${p}-${Math.random().toString(36).slice(2, 8)}`;
 const clone = <T,>(v: T): T => structuredClone(v);
@@ -271,11 +278,28 @@ export type Loaded = {
   published: Checklist; draft: Checklist | null; draftRev: number;
   version: number; updatedAt: string; updatedBy: string;
   canEdit: boolean; isAdmin: boolean; model: string | null;
-  trials: Record<string, { itemHash: string; passed: boolean; at: string; noSample?: boolean }>;
+  trials: Record<string, TrialReportSummary>;
   forced?: ForcedChecklistPublication;
   unverified: Record<string, number>;
+  legacyTrialItemIds: string[];
   raw: Any;
 };
+/** The server summary is scoped to the saved draft. Prefer a report for the currently edited item. */
+export function currentTrialSummaries(fetched: Loaded['trials'], local: Loaded['trials'], hashes: Record<string, string>): Loaded['trials'] {
+  const trials = { ...fetched };
+  for (const [id, report] of Object.entries(local)) {
+    const remote = fetched[id];
+    if (!remote) {
+      trials[id] = report;
+      continue;
+    }
+    const localMatches = report.itemHash === hashes[id];
+    const remoteMatches = remote.itemHash === hashes[id];
+    if (localMatches === remoteMatches ? report.at >= remote.at : localMatches) trials[id] = report;
+  }
+  return trials;
+}
+
 const PREVIEW_KEY = 'sb-checklist-preview-draft';
 const PREVIEW_TRIALS = 'sb-checklist-preview-trials';
 const fromRules = (r: Any): Checklist => normalizeRoles({ modules: r.modules, items: r.items, bidderAliases: r.bidderAliases ?? [...DEFAULT_BIDDER_ALIASES], standards: r.guards?.standards || [], roles: r.roles || [] }, !Array.isArray(r.roles));
@@ -309,6 +333,7 @@ export function makeSource(api: Api) {
       trials: mode === 'live' ? j.trials || {} : read(PREVIEW_TRIALS, {}),
       forced: j.rules.forced,
       unverified: j.unverified || {},
+      legacyTrialItemIds: j.legacyTrialItemIds || [],
       raw,
     };
   }

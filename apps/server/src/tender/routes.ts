@@ -4,9 +4,9 @@ import { z } from 'zod';
 import { TENDER_PROJECT_TYPES } from '../../../../packages/contracts/tender.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
-import { addKeyword, getRules, resetRules, restoreRules, ruleHistory, ruleSetSchema, saveRules, getChecklistDraft, saveChecklistDraft, discardChecklistDraft, publishChecklistDraft, ChecklistTrialConflict, checklistTrialSummaries, checklistUnverifiedItems, reviewItemSchema, upgrade } from './rules.ts';
+import { addKeyword, getRules, resetRules, restoreRules, ruleHistory, ruleSetSchema, saveRules, getChecklistDraft, saveChecklistDraft, discardChecklistDraft, publishChecklistDraft, ChecklistTrialConflict, checklistLegacyTrialItemIds, checklistTrialSummaries, checklistUnverifiedItems, reviewItemSchema, upgrade } from './rules.ts';
 import { previewText } from './pipeline.ts';
-import { getJob, getRunForDisplay, listRuns, listSamples, parseSample, parseUpload } from './service.ts';
+import { getJob, getRunForDisplay, listRuns, listSamples, parseSample, parseUpload, tenderMultipartSources } from './service.ts';
 import { generateSuggestions, library, publish, reject, replay, suggestions, versions } from './evolve.ts';
 import { record } from '../db.ts';
 import { modelStatus } from '../model.ts';
@@ -32,7 +32,7 @@ const editor = (res: express.Response) => {
   if (u.role !== 'admin' && u.role !== 'manager') throw new AppError('FORBIDDEN', '只有主管或管理员可以修改解析规则', 403);
   return u;
 };
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 120 * 1024 * 1024, files: 60, fields: 4 } });
+const upload = multer({ storage: multer.memoryStorage(), preservePath: true, limits: { fileSize: 120 * 1024 * 1024, files: 60, fields: 4 } });
 
 const complianceHistoryQuery = z.object({ reviewItem: z.string().trim().min(1).max(60), exclude: z.string().trim().min(1).max(100).optional() });
 r.get('/tender/history/compliance', (req, res) => {
@@ -44,7 +44,9 @@ r.get('/tender/history/compliance', (req, res) => {
 r.get('/tender/rules', (_req, res) => {
   const rules = getRules();
   const draftState = getChecklistDraft();
-  res.json({ rules, ...draftState, trials: checklistTrialSummaries((draftState.draft ?? rules).items), unverified: checklistUnverifiedItems(rules),
+  const draft = draftState.draft ?? rules;
+  res.json({ rules, ...draftState, trials: checklistTrialSummaries(draft.items), unverified: checklistUnverifiedItems(rules),
+    legacyTrialItemIds: checklistLegacyTrialItemIds(rules, draft),
     canEdit: ['admin', 'manager'].includes(user(res).role), model: modelStatus().configured ? modelStatus().model : null, isAdmin: user(res).role === 'admin' });
 });
 /**
@@ -102,7 +104,10 @@ r.get('/tender/rules/trial/full/latest', (_req, res) => res.json(getLatestFullTr
 r.get('/tender/rules/trial/full/:jobId', (req, res) => res.json(getFullTrial(editor(res), req.params.jobId)));
 r.post('/tender/rules/trial/full/:jobId/cancel', (req, res) => res.json(cancelFullTrial(editor(res), req.params.jobId)));
 r.get('/tender/rules/trial/bids', (_req, res) => res.json(listTrialBids(user(res))));
-r.get('/tender/rules/items/:itemId/trial', (req, res) => res.json(getItemTrial(user(res), req.params.itemId)));
+r.get('/tender/rules/items/:itemId/trial', (req, res) => {
+  const itemHash = z.string().regex(/^[a-f0-9]{12}$/).optional().parse(req.query.itemHash);
+  res.json(getItemTrial(user(res), req.params.itemId, itemHash));
+});
 r.post('/tender/rules/items/:itemId/trial', (req, res) => {
   const u = editor(res);
   const body = z.object({ bidIds: z.array(z.string().min(1).max(100)).min(1).max(5), item: reviewItemSchema }).parse(req.body);
@@ -143,10 +148,7 @@ r.post('/tender/parse', async (req, res) => {
   res.json(await parseSample(user(res).name, sample, undefined, projectType));
 });
 r.post('/tender/upload', upload.array('files', 60), async (req, res) => {
-  const files = ((req.files as Express.Multer.File[]) || []).map((f) => {
-    const name = Buffer.from(f.originalname, 'latin1').toString('utf8');
-    return { name: name.split(/[\\/]/).pop()!, path: name, bytes: new Uint8Array(f.buffer) };
-  });
+  const files = tenderMultipartSources((req.files as Express.Multer.File[]) || []);
   const { name, projectType } = z.object({ name: z.string().optional(), projectType: z.enum(TENDER_PROJECT_TYPES).optional() }).parse(req.body ?? {});
   res.json(await parseUpload(user(res).name, name || '', files, undefined, projectType));
 });
