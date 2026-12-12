@@ -30,3 +30,41 @@
 .app > main > .conversation-topbar { display: none; }
 .workspace-hub > .hub-subheader { padding-inline: 0; }
 .general-chat > .general-subheader { padding-inline: 0; flex: none; }
+
+.app.app--opencode-opportunity {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.app--opencode-opportunity > main {
+  min-height: 0;
+  padding-bottom: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.app--opencode-opportunity.app--opencode-detail-open > main {
+  overflow: hidden;
+}
+
+.app--opencode-opportunity > main > .mobile-page-toolbar,
+.app--opencode-opportunity > main > .topbar,
+.app--opencode-opportunity .customer-record-list > .customer-list-back,
+.app--opencode-opportunity .customer-record-list > .navigator-floating-button,
+.app--opencode-opportunity .customer-record-list > .mobile-project-card > .cue-link {
+  display: none;
+}
+
+.app--opencode-opportunity .customer-record-list {
+  padding-inline: clamp(12px, 4vw, 24px);
+  padding-bottom: 24px;
+}
+
+.app--opencode-opportunity .customer-record-list .hub-search input {
+  min-width: 0;
+}
+
+.app--opencode-opportunity .entity-modal {
+  overscroll-behavior: contain;
+}

@@ -62,9 +62,19 @@ export function ConversationHub({api,onOpen,onStart,onNew,historyVersion,onArchi
 }
 const customerMenus=[['customer','客户',Building2],['lead','线索',Search],['opportunity','商机',Layers2],['activity','商务活动',CalendarDays]] as const;
 export function CustomerOperations({onList,onNavigator}:Any){return <div className="workspace-hub customer-operations"><NavigatorFloatingButton onClick={onNavigator}/><h1>客户空间</h1><p className="hub-subtitle">从客户关系到项目推进，查看你的业务记录。</p><div className="workspace-tools customer-operation-menu">{customerMenus.map(([type,label,Icon])=><button key={type} onClick={()=>onList(type)}><Icon size={23}/><span>{label}</span><ChevronRight size={16}/></button>)}</div></div>;}
-export function MobileProjects({api,type,onRecord,onOpen,onNavigator,onBack}:Any){
+export function MobileProjects({api,type,onRecord,onOpen,onNavigator,onBack,onSnapshot,reloadKey}:Any){
  const [query,setQuery]=useState(''),[page,setPage]=useState(0),[data,setData]=useState<Any>({records:[],total:0}),[error,setError]=useState(''),[loading,setLoading]=useState(true);const label=customerMenus.find(m=>m[0]===type)?.[1]||'业务';
- useEffect(()=>{let active=true;setLoading(true);setError('');const timer=setTimeout(()=>void api('/crm/'+type+'?cursor='+page*30+'&q='+encodeURIComponent(query)).then((r:Any)=>{if(active)setData(r);}).catch((e:Error)=>{if(active)setError(e.message);}).finally(()=>{if(active)setLoading(false);}),200);return()=>{active=false;clearTimeout(timer);};},[type,query,page]);
+ useEffect(()=>{
+  let active=true;
+  setLoading(true);
+  setError('');
+  onSnapshot?.({kind:'loading',query});
+  const timer=setTimeout(()=>void api('/crm/'+type+'?cursor='+page*30+'&q='+encodeURIComponent(query))
+   .then((r:Any)=>{if(active){setData(r);onSnapshot?.({kind:'list',query,data:r});}})
+   .catch((e:Error)=>{if(active){setError(e.message);onSnapshot?.({kind:'unavailable',query});}})
+   .finally(()=>{if(active)setLoading(false);}),200);
+  return()=>{active=false;clearTimeout(timer);};
+ },[type,query,page,onSnapshot,reloadKey]);
  return <div className="workspace-hub mobile-projects customer-record-list"><NavigatorFloatingButton onClick={onNavigator}/><button className="customer-list-back" aria-label="返回客户空间" onClick={onBack}>← 返回客户空间</button><h1>{label}列表</h1><label className="hub-search"><Search size={18}/><input aria-label={'筛选'+label} placeholder="搜索名称或编号" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}}/></label>{error&&<p role="alert">{error}</p>}{loading?<p role="status">正在读取{label}…</p>:data.records.map((r:Any)=><article className="mobile-project-card" key={r.id}><button onClick={()=>onRecord(r)}><b>{r.name}</b><small>{r.id}{r.stage?' · '+(stages.find(s=>s.id===r.stage)?r.stage+' - '+stages.find(s=>s.id===r.stage)!.name:r.stage):''}</small><p>{r.description||r.summary||r.content||r.customerId}</p>{type==='activity'&&r.scheduledAt&&<small>{new Date(r.scheduledAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}</small>}</button>{r.type==='opportunity'&&<button className="cue-link" onClick={()=>onOpen(r)}>进入商机领航员 <ChevronRight size={14}/></button>}</article>)}{!loading&&!data.records.length&&!error&&<p className="hub-empty">暂无匹配{label}</p>}<div className="cue-pagination"><button disabled={!page||loading} onClick={()=>setPage(page-1)}>上一页</button><span>{page+1}</span><button disabled={loading||(page+1)*30>=data.total} onClick={()=>setPage(page+1)}>下一页</button></div></div>;
 }
 export function WorkspaceTools({onNavigate}:Any){return <div className="workspace-hub"><h1>工具箱</h1><p className="hub-subtitle">选择需要的能力，继续推进项目。</p><div className="workspace-tools">{[['conversations','对话',MessagesSquare],['goals','目标',ListTodo],['advisor','赢单领航员',Sparkles],['meetings','关键会晤赋能',Presentation],['materials','个人素材库',FolderOpen],['knowledge','储能知识库',BookOpen],['stages','阶段作战手册',Layers2],['memory','记忆管理',Brain],['crm','客户360 / CRM',Users],['p9','投标全流程',ClipboardList],['tender','标书解析规则',ScanSearch]].map(([id,label,Icon]:Any)=><button key={id} onClick={()=>onNavigate(id)}><Icon size={23}/><span>{label}</span><ChevronRight size={16}/></button>)}</div></div>;}
