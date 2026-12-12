@@ -267,10 +267,16 @@ export async function extractFile(f: SourceFile, maxPages: number, minChars: num
   }
 }
 
+export function isTenderMetadataPath(path: string): boolean {
+  const parts = path.split(/[/\\]/u);
+  return parts.some((part) => /^(?:\.|~\$|__MACOSX$|Thumbs\.db$|desktop\.ini$)/iu.test(part))
+    || /(?:^目录\.txt$|\.partial$)/iu.test(parts.at(-1) ?? '');
+}
+
 /** 压缩包：展开一层，逐个文件按上面的规则抽取，路径记成「包名/内部路径」。 */
 async function extractZip(f: SourceFile, maxPages: number, minChars: number, dedupe?: Dedupe): Promise<Extracted[]> {
   const zip = await JSZip.loadAsync(f.bytes);
-  const all = Object.values(zip.files);
+  const all = Object.values(zip.files).filter((entry) => !isTenderMetadataPath(entry.name));
   f.layout?.archive(f.path, all.slice(0, 5000).map((e) => ({ path: e.name, directory: e.dir })));
   const entries = all.filter((e) => !e.dir).slice(0, ZIP_MAX_ENTRIES);
   const out: Extracted[] = [];

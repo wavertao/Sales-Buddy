@@ -147,7 +147,15 @@ r.post('/tender/parse', async (req, res) => {
   const { sample, projectType } = z.object({ sample: z.string().min(1).max(400), projectType: z.enum(TENDER_PROJECT_TYPES).optional() }).parse(req.body);
   res.json(await parseSample(user(res).name, sample, undefined, projectType));
 });
-r.post('/tender/upload', upload.array('files', 60), async (req, res) => {
+const uploadTenderFiles = upload.array('files', 60);
+r.post('/tender/upload', (req, res, next) => {
+  uploadTenderFiles(req, res, (error: unknown) => {
+    if (!(error instanceof multer.MulterError)) return next(error);
+    if (error.code === 'LIMIT_FILE_SIZE') return next(new AppError('INVALID_ARGUMENT', '单个文件超过 120 MB', 413));
+    if (error.code === 'LIMIT_FILE_COUNT') return next(new AppError('INVALID_ARGUMENT', '最多上传 60 个文件', 413));
+    return next(new AppError('INVALID_ARGUMENT', '上传表单超出限制或包含意外字段', 400));
+  });
+}, async (req, res) => {
   const files = tenderMultipartSources((req.files as Express.Multer.File[]) || []);
   const { name, projectType } = z.object({ name: z.string().optional(), projectType: z.enum(TENDER_PROJECT_TYPES).optional() }).parse(req.body ?? {});
   res.json(await parseUpload(user(res).name, name || '', files, undefined, projectType));

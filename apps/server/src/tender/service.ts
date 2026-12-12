@@ -9,11 +9,10 @@ import { modelStatus } from '../model.ts';
 import { getRules, ruleSnapshot } from './rules.ts';
 import { parsePackage } from './pipeline.ts';
 import { makeJudge } from './judge.ts';
-import type { SourceFile } from './extract.ts';
+import { isTenderMetadataPath, type SourceFile } from './extract.ts';
 import { excludedOf } from './review.ts';
 import { collectSubmission } from './submission.ts';
 import { buildCustomerDeliverables } from './customer-deliverables.ts';
-import { excludedOf } from './review.ts';
 import { requirementRisk } from './requirements.ts';
 
 /**
@@ -206,7 +205,8 @@ export async function readRunFile(runId: string, fileId: string) {
 }
 export function tenderMultipartSources(files: { originalname: string; buffer: Buffer }[]): SourceFile[] {
   const byPath = new Map<string, Buffer>();
-  return files.map(({ originalname, buffer }) => {
+  let total = 0;
+  return files.flatMap(({ originalname, buffer }) => {
     const path = Buffer.from(originalname, 'latin1').toString('utf8').replace(/\\/g, '/');
     const segments = path.split('/');
     // 检查文件系统可能视为同一路径的拼写，保留用户实际上传的路径。
@@ -214,6 +214,9 @@ export function tenderMultipartSources(files: { originalname: string; buffer: Bu
     if (/^[a-z]:/i.test(path) || path.includes('\0') || storageSegments.some((segment) => !segment)) {
       throw new AppError('INVALID_ARGUMENT', '招标文件路径必须是有效的相对路径', 400);
     }
+    if (isTenderMetadataPath(path)) return [];
+    total += buffer.length;
+    if (total > MAX_PACKAGE_BYTES) throw new AppError('INVALID_ARGUMENT', '整包超过 400 MB，请拆开解析', 413);
     const storagePath = storageSegments.join('/');
     const existing = byPath.get(storagePath);
     if (existing && !existing.equals(buffer)) throw new AppError('INVALID_ARGUMENT', `同一路径的招标文件内容不同：${path}`, 400);
