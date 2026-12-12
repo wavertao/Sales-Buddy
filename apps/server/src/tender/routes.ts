@@ -1,5 +1,4 @@
 import express from 'express';
-import multer from 'multer';
 import { z } from 'zod';
 import { TENDER_PROJECT_TYPES } from '../../../../packages/contracts/tender.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
@@ -15,6 +14,7 @@ import { riskLevelSchema } from './checklist-redlines.ts';
 import { registerChecklistExchangeRoutes } from './checklist-exchange.ts';
 import { listTrialBids, startItemTrial, getItemTrial, saveItemAnswer } from './checklist-trial.ts';
 import { cancelFullTrial, getFullTrial, getLatestFullTrial, startFullTrial } from './checklist-full-trial.ts';
+import { tenderUpload } from './multipart.ts';
 import { complianceHistory } from './compliance-history.ts';
 
 /**
@@ -32,7 +32,6 @@ const editor = (res: express.Response) => {
   if (u.role !== 'admin' && u.role !== 'manager') throw new AppError('FORBIDDEN', '只有主管或管理员可以修改解析规则', 403);
   return u;
 };
-const upload = multer({ storage: multer.memoryStorage(), preservePath: true, limits: { fileSize: 120 * 1024 * 1024, files: 60, fields: 4 } });
 
 const complianceHistoryQuery = z.object({ reviewItem: z.string().trim().min(1).max(60), exclude: z.string().trim().min(1).max(100).optional() });
 r.get('/tender/history/compliance', (req, res) => {
@@ -147,15 +146,7 @@ r.post('/tender/parse', async (req, res) => {
   const { sample, projectType } = z.object({ sample: z.string().min(1).max(400), projectType: z.enum(TENDER_PROJECT_TYPES).optional() }).parse(req.body);
   res.json(await parseSample(user(res).name, sample, undefined, projectType));
 });
-const uploadTenderFiles = upload.array('files', 60);
-r.post('/tender/upload', (req, res, next) => {
-  uploadTenderFiles(req, res, (error: unknown) => {
-    if (!(error instanceof multer.MulterError)) return next(error);
-    if (error.code === 'LIMIT_FILE_SIZE') return next(new AppError('INVALID_ARGUMENT', '单个文件超过 120 MB', 413));
-    if (error.code === 'LIMIT_FILE_COUNT') return next(new AppError('INVALID_ARGUMENT', '最多上传 60 个文件', 413));
-    return next(new AppError('INVALID_ARGUMENT', '上传表单超出限制或包含意外字段', 400));
-  });
-}, async (req, res) => {
+r.post('/tender/upload', tenderUpload, async (req, res) => {
   const files = tenderMultipartSources((req.files as Express.Multer.File[]) || []);
   const { name, projectType } = z.object({ name: z.string().optional(), projectType: z.enum(TENDER_PROJECT_TYPES).optional() }).parse(req.body ?? {});
   res.json(await parseUpload(user(res).name, name || '', files, undefined, projectType));

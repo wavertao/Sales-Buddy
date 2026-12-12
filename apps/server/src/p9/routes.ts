@@ -14,6 +14,7 @@ import {
 } from '../../../../packages/contracts/p9.ts';
 import * as S from './service.ts';
 import { assigneeIdSchema, getRoleOwners, listTenderAssignees, roleOwnersSchema, tenderAssignmentTeam, updateRoleOwners } from './delivery-assignment.ts';
+import { tenderUpload } from '../tender/multipart.ts';
 import { tenderMultipartSources } from '../tender/service.ts';
 
 /**
@@ -28,7 +29,6 @@ const r = p9Routes;
 r.use(deliveryRoutes);
 const u = (_req: express.Request, res: express.Response) => res.locals.user;
 const q = (req: express.Request) => req.query as Record<string, string>;
-const upload = multer({ storage: multer.memoryStorage(), preservePath: true, limits: { fileSize: 120 * 1024 * 1024, files: 60, fields: 4 } });
 const parse = <T>(schema: z.ZodType<T>, body: unknown): T => schema.parse(body);
 
 const assignmentScope = z.object({ bidId: z.string({ error: '投标编号无效' }).trim().min(1, '投标编号不能为空').max(100, '投标编号过长').optional() });
@@ -146,7 +146,7 @@ r.post('/bids/:id/ai/plan', async (req, res) => res.json(await S.aiPlanRoute(u(r
 // 招标文件解析：选样本（JSON {sample}）或上传整包（multipart files）→ 后台跑标书解析流水线 → 写回分解条目；这两个接口返回任务，进度查 /tender/jobs/:id
 r.get('/bids/:id/tender', (req, res) => res.json(S.readTenderForBid(u(req, res), req.params.id)));
 r.post('/bids/:id/tender/parse', (req, res) => res.json(S.startTenderJobForBid(u(req, res), req.params.id, z.object({ sample: z.string().min(1).max(400), projectType: z.enum(TENDER_PROJECT_TYPES).optional(), roundNo: roundNoSchema.optional() }).parse(req.body))));
-r.post('/bids/:id/tender/upload', upload.array('files', 60), (req, res) => {
+r.post('/bids/:id/tender/upload', tenderUpload, (req, res) => {
   const files = tenderMultipartSources((req.files as Express.Multer.File[]) || []);
   const { name, projectType, roundNo } = z.object({
     name: z.string().optional(), projectType: z.enum(TENDER_PROJECT_TYPES).optional(),

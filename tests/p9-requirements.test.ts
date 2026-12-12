@@ -570,3 +570,24 @@ test('015.6 删除审核接口，兼容旧审批并一次性取消遗留待办',
     assert.equal(task.comments.length, 1);
   }
 });
+
+test('投标上传忽略文件夹与 ZIP 的系统文件，并为两条上传路由返回中文超限原因', async () => {
+  const data = new FormData();
+  const archive = new JSZip();
+  archive.file('资料/技术要求.txt', tenderText + '补充技术要求。');
+  archive.file('__MACOSX/垃圾.txt', tenderText);
+  archive.file('资料/.DS_Store', '系统文件');
+  data.append('files', new Blob([Buffer.from(await archive.generateAsync({ type: 'uint8array' }))]), '招标包/资料.zip');
+  data.append('files', new Blob(['系统文件']), '招标包/Thumbs.db');
+  data.append('files', new Blob(['系统文件']), '招标包/.DS_Store');
+  data.append('files', new Blob([tenderText]), '招标包/商务要求.txt');
+  const parsed = await request<TenderParseResult>('/tender/upload', 200, { method: 'POST', body: data });
+  assert.deepEqual(parsed.files.map(({ path }) => path).sort(), ['招标包/商务要求.txt', '招标包/资料.zip/资料/技术要求.txt'].sort());
+
+  for (const path of ['/tender/upload', '/bids/any/tender/upload']) {
+    const overflow = new FormData();
+    for (let i = 0; i < 61; i++) overflow.append('files', new Blob(['内容']), `资料/${i}.txt`);
+    const rejected = await request<{ message: string }>(path, 413, { method: 'POST', body: overflow });
+    assert.match(rejected.message, /最多上传 60 个文件/);
+  }
+});
