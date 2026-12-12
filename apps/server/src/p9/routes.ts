@@ -13,6 +13,9 @@ import {
   planItemSchema, regenerateSchema, rescheduleSchema, reviewSchema, rollbackRoundSchema, roundNoSchema, strategySchema, submitSchema, todoSchema,
 } from '../../../../packages/contracts/p9.ts';
 import * as S from './service.ts';
+import { assigneeIdSchema, getRoleOwners, listTenderAssignees, roleOwnersSchema, tenderAssignmentTeam, updateRoleOwners } from './delivery-assignment.ts';
+import { tenderUpload } from '../tender/multipart.ts';
+import { tenderMultipartSources } from '../tender/service.ts';
 
 /**
  * P9 路由：挂载方式（由协调人统一接线，本文件不改 index.ts）：
@@ -26,8 +29,18 @@ const r = p9Routes;
 r.use(deliveryRoutes);
 const u = (_req: express.Request, res: express.Response) => res.locals.user;
 const q = (req: express.Request) => req.query as Record<string, string>;
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 120 * 1024 * 1024, files: 60, fields: 4 } });
 const parse = <T>(schema: z.ZodType<T>, body: unknown): T => schema.parse(body);
+
+const assignmentScope = z.object({ bidId: z.string({ error: '投标编号无效' }).trim().min(1, '投标编号不能为空').max(100, '投标编号过长').optional() });
+const assignmentTeam = (req: express.Request, res: express.Response) =>
+  tenderAssignmentTeam(u(req, res), assignmentScope.parse(req.query).bidId);
+r.get('/tender/assignees', (req, res) => res.json(listTenderAssignees(assignmentTeam(req, res))));
+r.get('/tender/settings/role-owners', (req, res) => res.json(getRoleOwners(assignmentTeam(req, res))));
+r.put('/tender/settings/role-owners', (req, res) => {
+  const parsed = roleOwnersSchema.safeParse(req.body);
+  if (!parsed.success) throw new AppError('INVALID_ARGUMENT', '请提供有效的部门及负责人，清除时传空值', 400);
+  res.json(updateRoleOwners(u(req, res), assignmentTeam(req, res), parsed.data.owners));
+});
 
 r.get('/bids', (req, res) => res.json(S.listBids(u(req, res), q(req))));
 r.get('/bids/:id', (req, res) => res.json(S.bidDetail(u(req, res), req.params.id)));
@@ -133,11 +146,8 @@ r.post('/bids/:id/ai/plan', async (req, res) => res.json(await S.aiPlanRoute(u(r
 // 招标文件解析：选样本（JSON {sample}）或上传整包（multipart files）→ 后台跑标书解析流水线 → 写回分解条目；这两个接口返回任务，进度查 /tender/jobs/:id
 r.get('/bids/:id/tender', (req, res) => res.json(S.readTenderForBid(u(req, res), req.params.id)));
 r.post('/bids/:id/tender/parse', (req, res) => res.json(S.startTenderJobForBid(u(req, res), req.params.id, z.object({ sample: z.string().min(1).max(400), projectType: z.enum(TENDER_PROJECT_TYPES).optional(), roundNo: roundNoSchema.optional() }).parse(req.body))));
-r.post('/bids/:id/tender/upload', upload.array('files', 60), (req, res) => {
-  const files = ((req.files as Express.Multer.File[]) || []).map((f) => {
-    const name = Buffer.from(f.originalname, 'latin1').toString('utf8');
-    return { name: name.split(/[\\/]/).pop()!, path: name, bytes: new Uint8Array(f.buffer) };
-  });
+r.post('/bids/:id/tender/upload', tenderUpload, (req, res) => {
+  const files = tenderMultipartSources((req.files as Express.Multer.File[]) || []);
   const { name, projectType, roundNo } = z.object({
     name: z.string().optional(), projectType: z.enum(TENDER_PROJECT_TYPES).optional(),
     roundNo: z.preprocess((value) => typeof value === 'string' ? Number(value) : value, roundNoSchema).optional(),
@@ -183,9 +193,13 @@ function validateTenderAction(body: unknown) {
     throw new AppError('INVALID_ARGUMENT', '请求体必须为空对象', 400);
   }
 }
+const dispatchSchema = z.strictObject({
+  assignments: z.record(z.string().min(1, '交付物编号不能为空').max(300, '交付物编号过长'), assigneeIdSchema, { error: '请选择各交付物的负责人' }).optional(),
+}, { error: '请填写分发信息' });
 r.post('/bids/:id/tender/dispatch', (req, res) => {
-  validateTenderAction(req.body);
-  res.json(S.dispatchTender(u(req, res), req.params.id));
+  const parsed = dispatchSchema.safeParse(req.body === undefined ? {} : req.body);
+  if (!parsed.success) throw new AppError('INVALID_ARGUMENT', '请提供有效的交付物编号和负责人', 400);
+  res.json(S.dispatchTender(u(req, res), req.params.id, parsed.data.assignments));
 });
 r.post('/bids/:id/tender/regroup', async (req, res) => {
   validateTenderAction(req.body);

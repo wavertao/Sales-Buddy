@@ -10,11 +10,16 @@ import { z } from 'zod';
 import { COMPLIANCE_LABEL, PROGRESS_LABEL, type Compliance, type ReviewProgress } from '../../../../packages/contracts/tender.ts';
 import { db, get, put } from '../db.ts';
 import { AppError, type User } from '../../../../packages/contracts/index.ts';
-import { type BidItem, type BidTask } from '../../../../packages/contracts/p9.ts';
+import { type BidItem } from '../../../../packages/contracts/p9.ts';
 import { delivered, type DeliveryTask, type DeliveryBoard, type DeliveryStage } from '../../../../packages/contracts/bid-delivery.ts';
 import { assertRoundWritable, children, loadBid, roundsForBid, saveChild } from './store.ts';
 import { tenderPackages, packageDates, type TenderSide, validPlanDate } from '../../../../packages/contracts/tender-milestones.ts';
 import { completeTodo, todayStr } from './service.ts';
+import {
+  assessmentSchema, assigneeIdSchema, bidTeam, canManageDelivery, loadDeliveryAccess, teamAssignees,
+  type AssignedTask,
+} from './delivery-assignment.ts';
+import { newId, stamp } from './store.ts';
 
 
 type Evidence = Pick<DeliveryTask, 'filename' | 'fileSize' | 'revision' | 'reason' | 'state'> & {task: string};
@@ -24,27 +29,35 @@ export function board(user: User, id: string): DeliveryBoard {
 }
 
 function buildBoard(user: User, id: string, includeAllEvidence = false) {
-  const bid = loadBid(user, id);
+  const { bid, full, assigned: visibleTasks } = loadDeliveryAccess(user, id);
+  const visible = new Set(visibleTasks.map(task => task.id));
+  const manage = canManageDelivery(user, bid);
   const settings = settingsForBid(bid);
+  if (!full) {
+    settings.publicationFile = '';
+    settings.publicationNotice = '';
+  }
   const plan = settings.selectedSide && !includeAllEvidence ? tenderPackages(bid.deadlineAt, settings) :
     (['DC','AC'] as const).flatMap(selectedSide=>tenderPackages(bid.deadlineAt,{...settings,selectedSide}));
   const stages: DeliveryStage[] = plan.map(s => ({...s, tasks: []}));
   const records = db.prepare('SELECT task,filename,length(content) AS fileSize,revision,reason,state FROM p9_delivery_file WHERE bid=?').all(id) as unknown as Evidence[];
   const evidence = new Map(records.map(f => [f.task, f]));
   const items = children<BidItem>(id, 'bid_item');
-  const tasks = children<BidTask>(id, 'bid_task');
+  const tasks = children<AssignedTask>(id, 'bid_task');
   const itemById = new Map(items.map(i => [i.id, i]));
   const linked = new Set(tasks.filter(t => t.source !== 'round-carry').map(t => t.bidItemId));
   const cancelledRounds = new Set(includeAllEvidence ? roundsForBid(id).filter(r => r.status === 'cancelled').map(r => r.roundNo) : []);
   const preserved = new Set<string>();
+  const readOnlyRounds = new Set(roundsForBid(id).filter(round => round.locked || round.status === 'cancelled').map(round => round.roundNo));
 
-  function recordSide(title: string, item?: BidItem, task?: BidTask): TenderSide {
+  function recordSide(title: string, item?: BidItem, task?: AssignedTask): TenderSide {
     const side = task?.tenderSide ?? item?.tenderSide;
     if (side === 'AC' || side === 'DC') return side;
     const match = (title + ' ' + (item?.title || '')).match(/(?:^|[^a-z])(DC|AC)\s*侧/i);
     return match ? match[1].toUpperCase() as TenderSide : settings.selectedSide ?? settings.side;
   }
-  function add(node: number, key: string, title: string, task?: BidTask, item?: BidItem, standardKey?: string, side = recordSide(title,item,task), cancelled = false) {
+  function add(node: number, key: string, title: string, task?: AssignedTask, item?: BidItem, standardKey?: string, side = recordSide(title,item,task), cancelled = false) {
+    if (!full && (!task || !visible.has(task.id))) return;
     const roundNo = task ? task.roundNo : item?.roundNo;
     const preserve = includeAllEvidence && evidence.has(key) && (cancelled || cancelledRounds.has(roundNo ?? 1));
     if (cancelled && !preserve) return;
@@ -57,14 +70,22 @@ function buildBoard(user: User, id: string, includeAllEvidence = false) {
       (/ATB/i.test(text) ? 'atb' : node === 5 && /商务|报价|价格/.test(text) ? 'commercial' : undefined);
     const spec = specs.find(s => s.key === preferred) ?? specs.find(s => s.node === Math.max(1,node)) ?? specs[8];
     const stage = stages.find(s => s.side === side && s.key === spec.key)!;
-    const ownerId = standard ? bid.ownerId : task?.assigneeId ?? item?.assigneeId;
+    const ownerId = standard ? bid.ownerId : task ? task.assigneeId : item?.assigneeId;
+    const assessmentRequired = !!task?.assessmentRequired && !!item?.tenderKey;
+    const assessment = task?.assessment ?? null;
+    const uploadStarted = !!evidence.get(key);
+    const writable = !readOnlyRounds.has(roundNo ?? 1);
     const carried = task?.source === 'round-carry';
     const scheduled = !carried && (!!standardKey || title === stage.name || title === spec.planTitle);
     const due = String(scheduled ? stage.end : task?.dueAt || item?.end || stage.end).slice(0, 10);
     const done = ['completed', 'done', '已完成'].includes(String(task?.status ?? item?.status));
     stage.tasks.push({
-      side, id: key, recordId: task?.id ?? item?.id, bidItemId: task?.bidItemId ?? item?.id, roundNo, title, node, due, owner: String(task?.assigneeName || item?.assigneeName || (ownerId === user.id ? user.name : ownerId === bid.ownerId ? bid.ownerName || bid.ownerId : ownerId) || '待指派'),
-      mine: ownerId === user.id, assigned: !!ownerId, output: String(item?.deliverable || (carried ? title : scheduled ? spec.output : title + '交付材料')),
+      side, id: key, recordId: task?.id ?? item?.id, bidItemId: task?.bidItemId ?? item?.id, roundNo, title, node, due, owner: String((task ? task.assigneeName : item?.assigneeName) || (ownerId === user.id ? user.name : ownerId === bid.ownerId ? bid.ownerName || bid.ownerId : ownerId) || '待指派'),
+      mine: ownerId === user.id, assigned: !!ownerId, assigneeId: ownerId ?? null,
+      assessment, assessmentRequired,
+      canAssign: !!task && manage && writable && !done && !uploadStarted,
+      canReview: manage && writable,
+      output: String(item?.deliverable || (carried ? title : scheduled ? spec.output : title + '交付材料')),
       tenderDerived: item?.tenderKey ? true : undefined,
       customerFolder: typeof item?.customerFolder === 'string' ? item.customerFolder : undefined,
       customerFileName: typeof item?.customerFileName === 'string' ? item.customerFileName : undefined,
@@ -103,7 +124,7 @@ function buildBoard(user: User, id: string, includeAllEvidence = false) {
   }
   const data: DeliveryBoard = { settings, today: todayStr(), deadline: bid.deadlineAt,
     submitted: !!bid.submission || ['submitted','awarded'].includes(bid.status),
-    stages: stages.filter(s => s.side === settings.selectedSide || s.tasks.length) };
+    stages: stages.filter(s => (full && s.side === settings.selectedSide) || s.tasks.length) };
   return { data, preserved, cancelledRounds };
 }
 
@@ -131,7 +152,12 @@ export function deliveryFileRows(user: User, bid: string) {
 }
 
 export function readDeliveryFile(user: User, bid: string, task: string, revision?: number) {
-  loadBid(user, bid);
+  const { full } = loadDeliveryAccess(user, bid);
+  if (!full) taskFor(user, bid, task);
+  return storedDeliveryFile(bid, task, revision);
+}
+
+function storedDeliveryFile(bid: string, task: string, revision?: number) {
   const row = db.prepare('SELECT filename,content,revision FROM p9_delivery_file WHERE bid=? AND task=?').get(bid, task);
   if (!row) throw new AppError('NOT_FOUND','还没有上传文件',404);
   if (revision !== undefined && revision !== row.revision) throw new AppError('CONFLICT','送审版本已变化，请刷新查看',409);
@@ -147,6 +173,92 @@ function taskFor(user: User, bid: string, key: string) {
 export const deliveryRoutes = express.Router();
 const root = '/bids/:bid/delivery';
 deliveryRoutes.get(root, (req,res) => res.json(board(res.locals.user, String(req.params.bid))));
+const assigneeSchema = z.strictObject({ assigneeId: assigneeIdSchema }, { error: '请选择负责人' });
+
+function deliveryTodo(bid: string, task: DeliveryTask) {
+  const todo = children<AssignedTask>(bid, 'bid_task').find(row => row.id === task.recordId);
+  if (!todo) throw new AppError('CONFLICT', '请先分发交付物，再修改负责人与评估', 409);
+  return todo;
+}
+
+function assertBeforeUpload(task: DeliveryTask) {
+  if (task.state !== '待上传' || task.filename) throw new AppError('CONFLICT', '交付物已送审，不能改派或修改评估', 409);
+}
+
+function assertDeliverySourcesWritable(task: DeliveryTask) {
+  if (task.state === '待审核' || delivered(task)) {
+    throw new AppError('CONFLICT', '交付物待审核、已完成或已归档时不能修改需求及来源', 409);
+  }
+}
+
+function assertRequirementsReady(bid: string, task: DeliveryTask) {
+  const pending = pendingDeliveryRequirements(bid, task);
+  if (pending) throw new AppError('CONFLICT', `还有 ${pending} 条需求待评估或待验证`, 409);
+}
+
+function updateDeliveryOwner(bid: string, todo: AssignedTask, owner: User | null, changes: Partial<AssignedTask>) {
+  const assigneeId = owner?.id ?? null;
+  const assigneeName = owner?.name ?? null;
+  const item = children<BidItem>(bid, 'bid_item').find(row => row.id === todo.bidItemId);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (item && todo.source !== 'round-carry') saveChild({ ...item, assigneeId, assigneeName });
+    saveChild({ ...todo, ...changes, assigneeId, assigneeName });
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+deliveryRoutes.patch(root + '/:task/assignee', (req, res) => {
+  const user = res.locals.user as User;
+  const bidId = String(req.params.bid);
+  const { bid } = loadDeliveryAccess(user, bidId);
+  if (!canManageDelivery(user, bid)) throw new AppError('FORBIDDEN', '仅投标负责人、主管或管理员可以改派', 403);
+  const task = taskFor(user, bidId, String(req.params.task));
+  assertRoundWritable(bidId, task.roundNo);
+  assertBeforeUpload(task);
+  const todo = deliveryTodo(bidId, task);
+  const { assigneeId } = assigneeSchema.parse(req.body);
+  const person = teamAssignees(bidTeam(bid)).get(assigneeId);
+  if (!person) throw new AppError('INVALID_ARGUMENT', '交付物负责人必须属于投标团队', 400);
+  if (todo.assigneeId !== person.id) {
+    const text = '交付物已指派给' + person.name;
+    updateDeliveryOwner(bidId, todo, person, {
+      assessmentRequired: !!task.tenderDerived, assessment: null,
+      comments: [...(todo.comments ?? []), { id: newId('CM'), author: user.name, text, at: stamp() }],
+    });
+  }
+  res.json(taskFor(user, bidId, task.id));
+});
+
+deliveryRoutes.post(root + '/:task/assessment', (req, res) => {
+  const user = res.locals.user as User;
+  const bid = String(req.params.bid);
+  const task = taskFor(user, bid, String(req.params.task));
+  assertRoundWritable(bid, task.roundNo);
+  if (!task.mine) throw new AppError('FORBIDDEN', '仅交付物当前负责人可以提交评估', 403);
+  if (!task.tenderDerived) throw new AppError('INVALID_ARGUMENT', '此交付物无需提交整体评估', 400);
+  assertBeforeUpload(task);
+  const todo = deliveryTodo(bid, task);
+  const assessment = { ...assessmentSchema.parse(req.body), by: user.name, at: stamp() };
+  if (assessment.verdict !== 'reassign' && deliverySources(bid, task).some(source =>
+    source.validity === 'valid' && (!source.compliance || source.compliance === 'pending'))) {
+    throw new AppError('CONFLICT', '请先填写所有有效需求的能否达成', 409);
+  }
+  const label = { ok: '可按时完成', risk: '有风险，需要支持', reassign: '无法承担，请改派' }[assessment.verdict];
+  const comments = [...(todo.comments ?? []), {
+    id: newId('CM'), author: user.name, text: label + (assessment.note ? '：' + assessment.note : ''), at: assessment.at,
+  }];
+  if (assessment.verdict === 'reassign') {
+    updateDeliveryOwner(bid, todo, null, { assessmentRequired: true, assessment, comments });
+    return res.json({ ok: true });
+  }
+  saveChild({ ...todo, assessment, comments });
+  res.json({ ok: true });
+});
+
 type DeliveryComment = { who:string; time:string; text:string };
 deliveryRoutes.get(root + '/:task/comments', (req,res) => {
   const bid=String(req.params.bid), task=taskFor(res.locals.user,bid,String(req.params.task));
@@ -167,12 +279,15 @@ deliveryRoutes.get(root + '/:task/sources', (req,res) => {
 });
 deliveryRoutes.get(root + '/:task/source-options', (req,res) => {
   const bid=String(req.params.bid);
+  loadBid(res.locals.user, bid);
   taskFor(res.locals.user,bid,String(req.params.task));
   res.json(sourceOptions(bid));
 });
 deliveryRoutes.post(root + '/:task/sources', (req,res) => {
   const bid=String(req.params.bid), task=taskFor(res.locals.user,bid,String(req.params.task));
   assertRoundWritable(bid, task.roundNo);
+  loadBid(res.locals.user, bid);
+  assertDeliverySourcesWritable(task);
   linkSource(bid,task.id,String(req.body?.id || ''));
   res.json(deliverySources(bid,task));
 });
@@ -189,19 +304,26 @@ deliveryRoutes.patch(root + '/:task/sources/:source/compliance', (req, res) => {
   const bid = String(req.params.bid);
   const task = taskFor(user, bid, String(req.params.task));
   assertRoundWritable(bid, task.roundNo);
-  if (!task.mine && user.role !== 'admin' && user.role !== 'manager') {
+  if (!task.mine && !task.canReview) {
     throw new AppError('FORBIDDEN', '仅交付物主责、主管或管理员可修改能否达成', 403);
   }
-  if (delivered(task)) throw new AppError('CONFLICT', '交付物已完成或已归档，不能修改能否达成', 409);
+  assertDeliverySourcesWritable(task);
   res.json(setDeliveryCompliance(user, bid, task, String(req.params.source), complianceSchema.parse(req.body)));
 });
+function assertSourceDocumentAccess(user: User, bid: string) {
+  if (!loadDeliveryAccess(user, bid).full) throw new AppError('FORBIDDEN', '限交付物负责人查看所分配的需求条款，原件请联系投标负责人', 403);
+}
 deliveryRoutes.get(root + '/:task/sources/:source/file', async (req,res) => {
-  const bid=String(req.params.bid), task=taskFor(res.locals.user,bid,String(req.params.task));
+  const bid=String(req.params.bid);
+  assertSourceDocumentAccess(res.locals.user, bid);
+  const task=taskFor(res.locals.user,bid,String(req.params.task));
   const f=await deliveryOriginal(bid,task,String(req.params.source));
   res.attachment(f.name).type('application/octet-stream').send(Buffer.from(f.bytes));
 });
 deliveryRoutes.get(root + '/:task/sources/:source/passage', async (req,res) => {
-  const bid=String(req.params.bid), task=taskFor(res.locals.user,bid,String(req.params.task));
+  const bid=String(req.params.bid);
+  assertSourceDocumentAccess(res.locals.user, bid);
+  const task=taskFor(res.locals.user,bid,String(req.params.task));
   const id=String(req.params.source), source=deliverySources(bid,task).find(s=>s.id===id);
   const f=await deliveryOriginal(bid,task,id);
   const page=source?.page || 1;
@@ -246,8 +368,11 @@ deliveryRoutes.post(root + '/:task/file', express.raw({ type: 'application/octet
   const bid = String(req.params.bid), task = String(req.params.task);
   const t = taskFor(res.locals.user, bid, task);
   assertRoundWritable(bid, t.roundNo);
-  const pending = pendingDeliveryRequirements(bid, t);
-  if (pending) throw new AppError('CONFLICT', `还有 ${pending} 条需求待评估或待验证`, 409);
+  if (t.assessmentRequired) {
+    if (!t.mine) throw new AppError('FORBIDDEN', '仅交付物当前负责人可以上传送审', 403);
+    if (!t.assessment || t.assessment.verdict === 'reassign') throw new AppError('CONFLICT', '请先提交交付物整体评估', 409);
+  }
+  assertRequirementsReady(bid, t);
   if (!Buffer.isBuffer(req.body) || !req.body.length) throw new AppError('INVALID_ARGUMENT', '请选择非空文件', 400);
   if (Number(req.get('X-Delivery-Revision')) !== t.revision || (t.filename && t.state !== '审核驳回')) throw new AppError('CONFLICT','交付状态已变化，请刷新',409);
   db.prepare(`INSERT INTO p9_delivery_file VALUES (?,?,?,?,'待审核',?,'')
@@ -264,16 +389,18 @@ deliveryRoutes.post(root + '/:task/review', (req,res) => {
   const bid = String(req.params.bid), task = String(req.params.task);
   const t = taskFor(res.locals.user,bid,task);
   assertRoundWritable(bid, t.roundNo);
+  if (!t.canReview) throw new AppError('FORBIDDEN', '仅投标负责人、主管或管理员可以审核交付物', 403);
   const pass = req.body.action === 'approve';
   const reason = String(req.body.reason || '').trim().slice(0,1000);
   if (!pass && (req.body.action !== 'reject' || !reason)) throw new AppError('INVALID_ARGUMENT','请填写驳回原因',400);
   if (t.state !== '待审核' || t.revision !== req.body.revision) throw new AppError('CONFLICT','请刷新后审核当前版本',409);
   db.exec('BEGIN');
   try {
+    if (pass) assertRequirementsReady(bid, t);
     db.prepare('UPDATE p9_delivery_file SET state=?,reason=?,revision=revision+1 WHERE bid=? AND task=?').run(pass ? '已完成' : '审核驳回',reason,bid,task);
     if (pass) {
-      const todo = children<BidTask>(bid,'bid_task').find(x => x.id === (t.recordId ?? task));
-      if (todo && todo.status !== 'done') completeTodo(res.locals.user,bid,todo.id,{ outcome:'completed',note:'交付物审核通过' });
+      const todo = children<AssignedTask>(bid,'bid_task').find(x => x.id === (t.recordId ?? task));
+      if (todo && todo.status !== 'done') completeTodo(res.locals.user,bid,todo.id,{ outcome:'completed',note:'交付物审核通过' }, true);
       const item = children<BidItem>(bid,'bid_item').find(x => x.id === (t.recordId ?? task));
       if (item) saveChild({ ...item,status:'done' });
     }
@@ -283,7 +410,10 @@ deliveryRoutes.post(root + '/:task/review', (req,res) => {
 });
 deliveryRoutes.post(root + '/archive', async (req,res) => {
   const bid = String(req.params.bid);
-  const { data, preserved, cancelledRounds } = buildBoard(res.locals.user, bid, true);
+  const user = res.locals.user as User;
+  const { bid: record } = loadDeliveryAccess(user, bid);
+  if (!canManageDelivery(user, record)) throw new AppError('FORBIDDEN', '仅投标负责人、主管或管理员可以归档交付物', 403);
+  const { data, preserved, cancelledRounds } = buildBoard(user, bid, true);
   const rounds = roundsForBid(bid);
   const requestedRound = req.get('X-Delivery-Round');
   const roundNo = requestedRound === undefined ? undefined

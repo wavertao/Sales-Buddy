@@ -1,4 +1,4 @@
-import { delivered } from '../../../../../packages/contracts/bid-delivery';
+import { ASSESSMENT_LABEL, delivered, deliveryPhase } from '../../../../../packages/contracts/bid-delivery';
 import React from 'react';
 import { TENDER_CATEGORIES, type TenderParseResult } from '../../../../../packages/contracts/tender';
 import { TenderBreakdown, type WorkItem } from '../../tender/TenderBreakdown';
@@ -13,7 +13,11 @@ export function deliveryWorkItems(editor: DeliveryEditor, parsed: WorkItem[]): W
     const category = label || (/报价|价格/.test(task.title) ? '价格' : stage.key === 'commercial' ? '商务' : stage.key === 'stage-5' ? '技术' : '交付');
     return {
       ...item, id: task.id, title: task.title, category: item?.category || category,
-      assigneeRole: task.owner, end: task.due, status: delivered(task) ? '已完成' : '待处理', sourceClause: task.requirement,
+      // 016：状态显示到「待指派 / 待评估 / 有风险」，评估结论悬停可看
+      assigneeRole: task.assigned ? task.owner : '待指派', end: task.due,
+      status: delivered(task) ? '已完成' : task.assessment?.verdict === 'risk' && !['待指派','待评估'].includes(deliveryPhase(task)) ? '有风险' : deliveryPhase(task),
+      assessmentNote: task.assessment ? ASSESSMENT_LABEL[task.assessment.verdict] + (task.assessment.note ? '：' + task.assessment.note : '') + '（' + task.assessment.by + '）' : undefined,
+      sourceClause: task.requirement,
       deliverable: task.output, side: task.side, stage: stage.name,
       openTodo: () => editor.openTodo(task.id)
     };

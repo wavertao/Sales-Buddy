@@ -21,11 +21,14 @@ export const checklistItemFields = z.object({
   terms: list, enabled: z.boolean(),
 });
 const item = checklistItemFields.extend({ moduleId: id, subcategoryId: id.optional() });
+const itemPatch = item.omit({ redLines: true }).partial().extend({ dedupe: z.unknown().optional() }).strict()
+  .transform(({ dedupe: _legacyDedupe, ...patch }) => patch)
+  .refine((patch) => Object.keys(patch).length > 0);
 export const checklistOpSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('addModule'), module: z.object({ name }) }),
   z.object({ op: z.literal('addSubcategory'), moduleId: id, name }),
   z.object({ op: z.literal('addItem'), item }),
-  z.object({ op: z.literal('updateItem'), itemId: id, patch: item.omit({ redLines: true }).partial() }),
+  z.object({ op: z.literal('updateItem'), itemId: id, patch: itemPatch }),
   z.object({ op: z.literal('addRedLine'), itemId: id, text: lineText, level: checklistRiskSchema }),
   z.object({ op: z.literal('updateRedLine'), itemId: id, redLineId: id, text: lineText.optional(), level: checklistRiskSchema.optional() }),
   z.object({ op: z.literal('removeRedLine'), itemId: id, redLineId: id }),
@@ -103,6 +106,8 @@ function applyOne(draft: ChecklistDraft, op: ChecklistOp): string | null {
     if (updated.moduleId !== item.moduleId && !Object.hasOwn(op.patch, 'subcategoryId')) delete updated.subcategoryId;
     const problem = itemProblem(draft, updated, item.id);
     if (problem) return problem;
+    const fields = Object.keys(op.patch) as (keyof typeof op.patch)[];
+    if (fields.every((field) => JSON.stringify(item[field]) === JSON.stringify(updated[field]))) return '这项修改没有改变审查项';
     draft.items[index] = updated;
     return null;
   }

@@ -1,4 +1,4 @@
-import type { DeliveryState } from '../../../../packages/contracts/bid-delivery';
+import type { DeliveryPhase } from '../../../../packages/contracts/bid-delivery';
 // P9 投标全流程 · 演示数据（文案与数字逐条取自设计稿 投标全流程.html，主标 BID-20261010-003）。
 // 后端接通时由 live.ts 覆盖能从接口拿到的部分；接口没有的 AI 文案、样例对话等仍用这里的设计稿内容。
 
@@ -21,6 +21,8 @@ export interface BidRow {
   fromDate: string;
   status: Status;
   mine?: boolean;
+  deliveryOnly?: boolean;
+  hasMyPendingDeliveries?: boolean;
 }
 
 export const NODES = ['商机判断', '投标策略', '标书分解', '开工会', '澄清跟进', '投标文件制作', '交标', '澄清环节跟进', 'BAFO', '定标'];
@@ -134,7 +136,7 @@ export const STRATEGY_SECTIONS: [string, string, string][] = [
   ['报价策略', '3 段：首轮锚定 / 短名单让价 / BAFO 收敛', '首轮按度电成本锚定、不报最低价；进入短名单后在 6-8% 空间内分两次让价；BAFO 只收敛付款与质保口径，不再降单价。'],
   ['技术策略', '10 年质保 + LTSA 为主线，不承诺超配', '技术标以 LTSA 长期服务协议 + 10 年质保为主线，可用率承诺按 20 台方案测算；不承诺超出招标要求的冗余配置。'],
   ['服务策略', '备件 2 年 + 4 小时响应', '备件含 2 年；远程诊断 7×24，现场 4 小时响应；运维培训 2 期写入技术标。'],
-  ['团队分工', '技术中心主责技术标，商务主责报价', 'SC 陈磊主责技术标与澄清答复；SLS 李明主责报价与商务偏差；PM 王强统筹排期与 BSD 审核。'],
+  ['团队分工', '技术中心主责技术标，商务主责报价', 'SC 陈磊主责技术标与澄清答复；SLS 李明主责报价与商务偏差；PM 王强统筹排期，BSPD 拆解后直接分发。'],
 ];
 export const AI_DIRECTION: [string, string][] = [
   ['主打点', '用全生命周期 IRR 打穿：技术标写 LTSA + 10 年质保，商务标给 3-3-4 付款'],
@@ -143,7 +145,7 @@ export const AI_DIRECTION: [string, string][] = [
 ];
 
 // ---------------- P9.2.3 节点推进 ----------------
-export const ADVANCE_CHECKS = ['拆标分解表 34 条已提交', '责任人与 RACI 22 人已指派', 'BSD 审核已通过'];
+export const ADVANCE_CHECKS = ['拆标分解表 34 条已提交', '责任人与 RACI 22 人已指派', '拆标分解表已分发'];
 
 // ---------------- P9.3 计划 ----------------
 export type PlanStatus = '未开始' | '进行中' | '已完成' | '已逾期';
@@ -152,7 +154,7 @@ export interface StageRow { name: string; round: string; owner: string; part: st
 export const STAGES: StageRow[] = [
   { name: '① 商机判断', round: 'R1', owner: 'SLS 李明', part: 'PM 王强', status: '进行中', start: 0, len: 4 },
   { name: '② 投标策略', round: 'R1', owner: 'SLS + PM', part: '王强、陈磊', status: '未开始', start: 4, len: 8 },
-  { name: '③ 标书分解', round: 'R1', owner: 'BSD 审核', part: 'SLS、PM', status: '未开始', start: 12, len: 10 },
+  { name: '③ 标书分解', round: 'R1', owner: 'BSPD 拆解分发', part: 'SLS、PM', status: '未开始', start: 12, len: 10 },
   { name: '④ 开工会', round: 'R1', owner: 'PM 王强', part: '全员', status: '未开始', start: 22, len: 2 },
   { name: '⑤ 澄清跟进', round: 'R2', owner: 'SLS + SC', part: 'SC 陈磊', status: '已逾期', start: 24, len: 6 },
   { name: '⑥ 投标文件制作', round: 'R2', owner: 'SC / AMD', part: 'AMD 王芳', status: '未开始', start: 30, len: 8 },
@@ -246,7 +248,7 @@ export interface Comment { who: string; time: string; text: string; system?: boo
 export interface Todo {
   deliveryRequirement?: string;
   id: string; title: string; full?: string; round: string; roundNo?: number; src: string; owner: string; due: string; pri: 'P0' | 'P1' | 'P2';
-  status: DeliveryState | '待开始' | '进行中' | '部分完成' | '已取消' | '需延期'; mine: boolean; overdue?: boolean;
+  status: DeliveryPhase | '有风险' | '待开始' | '进行中' | '部分完成' | '已取消' | '需延期'; mine: boolean; overdue?: boolean;
   comments: Comment[]; result?: { outcome: string; who: string; time: string; note: string; file?: string };
 }
 export const TODOS: Todo[] = [

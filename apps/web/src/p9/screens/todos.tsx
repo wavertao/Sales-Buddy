@@ -74,7 +74,7 @@ export function ProjectTodos({editor,onBack,backLabel}: {
       <section className="p9-card">
         <header className="p9-card-head">
           <div className="p9-card-head-left"><ListTodo size={13} className="ic-blue" /><h3>{taskFilter === '全部' ? '项目全部待办' : personalTaskLabels[taskFilter]} · {tRows.length} 项</h3><span className="p9-card-hint tone-purple">按交付物查看与办理</span></div>
-          <div className="p9-card-head-right">{roundFilter}{editor.archive}<Chips value={taskFilter} onChange={selectTaskFilter} counts={(Object.keys(taskFilters) as (keyof typeof taskFilters)[]).map(key=>[key,taskFilters[key].length])} /><Btn kind="primary" size="sm" icon={Plus} onClick={() => notify(`新建待办：默认挂当前轮次 ${curRound.no} · ${curRound.label}，可关联计划条目`)}>新建</Btn></div>
+          <div className="p9-card-head-right">{roundFilter}{!bid.deliveryOnly && editor.archive}<Chips value={taskFilter} onChange={selectTaskFilter} counts={(Object.keys(taskFilters) as (keyof typeof taskFilters)[]).map(key=>[key,taskFilters[key].length])} />{!bid.deliveryOnly && <Btn kind="primary" size="sm" icon={Plus} onClick={() => notify(`新建待办：默认挂当前轮次 ${curRound.no} · ${curRound.label}，可关联计划条目`)}>新建</Btn>}</div>
         </header>
         <div className="p9-table p9-todo-table" style={{ '--cols': '18px minmax(0,1fr) 34px 88px 54px 50px 40px 108px' } as React.CSSProperties}>
           <div className="p9-tr is-head"><div /><div className="p9-th">待办事项</div><div className="p9-th is-center">轮次</div><div className="p9-th">来源</div><div className="p9-th">负责人</div><div className="p9-th">截止</div><div className="p9-th">优先级</div><div className="p9-th is-right">评论 · 办理状态</div></div>
@@ -97,7 +97,7 @@ export function ProjectTodos({editor,onBack,backLabel}: {
         </div>
         <footer className="p9-card-foot"><span>已完成 {tRows.filter(t=>t.status==='已完成' || t.status==='已归档').length} 项 · 逾期 {tRows.filter(t=>t.overdue && !isDone(t)).length} 项</span></footer>
       </section>
-      <section className="p9-card">
+      {!bid.deliveryOnly && <section className="p9-card">
         <header className="p9-card-head">
           <div className="p9-card-head-left"><h3>澄清条目</h3><span className="p9-card-hint tone-orange">{clars.length} 条 · 未闭环 {open}</span></div>
           <div className="p9-card-head-right">{roundFilter}<Chips value={cf} onChange={setCf} counts={[['我的', clars.filter(isMineClar).length], ['全部', clars.length], ['待答复', open]]} /><Btn kind="primary" size="sm" icon={Plus} onClick={() => notify('新建澄清：选择方向（pre-bid / post-bid）与类别（技术 / 商务 / 偏差）')}>新建</Btn></div>
@@ -119,7 +119,7 @@ export function ProjectTodos({editor,onBack,backLabel}: {
           ))}
         </div>
         <footer className="p9-card-foot"><span>已答复 {clars.length - open} · 待答复 {open} · pre-bid {clars.filter(c => c.dir === 'pre-bid').length} / post-bid {clars.filter(c => c.dir === 'post-bid').length}</span><button type="button" className="p9-link" onClick={() => setCf('全部')}>查看全部</button></footer>
-      </section>
+      </section>}
       {deliveryComment && <DeliveryCommentModal taskId={deliveryComment.taskId} todo={deliveryComment.todo}
         onClose={()=>setDeliveryComment(null)} onOpenDetail={()=>{ setDeliveryComment(null); setTodoId(deliveryComment.todo.id); }}/>}
     </div>

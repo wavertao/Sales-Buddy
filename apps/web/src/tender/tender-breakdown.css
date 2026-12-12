@@ -219,3 +219,25 @@
 .tb-verdict.is-stop { background: var(--tb-red-bg); color: var(--tb-red); }
 .tb-summary ul { margin: 8px 0 0; padding-left: 18px; font-size: 12px; color: var(--tb-sub); }
 .tb-summary li button { border: 0; background: none; color: #4F6CF7; cursor: pointer; font: inherit; padding: 0 0 0 6px; }
+
+/* 只读原因：按钮灰掉时告诉用户为什么 */
+.tb-ro-note { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; padding: 6px 10px; border-radius: 6px; background: var(--tb-orange-bg, #FFF4E5); color: #8a5a00; font-size: 12px; }
+.tb-dispatch-note { color: var(--tb-sub); }
+
+/* 投标级偏差表（016） */
+.dev-register { display:flex; flex-direction:column; gap:12px; }
+.dev-kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+.dev-kpis > div { padding:10px 12px; border:1px solid #e2e8eb; border-radius:8px; background:#fff; display:flex; flex-direction:column; gap:2px; }
+.dev-kpis b { font-size:22px; line-height:1.2; }
+.dev-kpis span { font-size:13px; font-weight:600; }
+.dev-kpis small { font-size:12px; color:#8a99a3; }
+.dev-flagged { padding:10px 12px; border:1px solid #f3cfb3; border-radius:8px; background:#fff8f2; font-size:13px; }
+.dev-flagged h4 { display:flex; align-items:center; gap:6px; margin:0 0 6px; color:#a14b0d; font-size:13px; }
+.dev-flagged > div { display:flex; gap:10px; padding:3px 0; }
+.dev-work { padding:4px 6px; max-width:220px; }
+.dev-table { border:1px solid #e2e8eb; border-radius:8px; overflow:auto; background:#fff; }
+.dev-row { display:grid; grid-template-columns:56px 160px minmax(240px,2fr) 96px minmax(200px,1.5fr) 80px 130px; gap:10px; padding:8px 12px; border-top:1px solid #eef2f4; font-size:13px; align-items:start; }
+.dev-row.is-head { border-top:0; position:sticky; top:0; background:#f6f8fa; color:#677984; font-weight:600; font-size:12px; }
+.dev-row.is-high { background:#fff7f7; }
+.dev-row small { display:block; margin-top:2px; font-size:12px; line-height:1.5; }
+.dev-row .tb-linkbtn { text-align:left; }

@@ -68,16 +68,17 @@ export function BidList() {
   const [searching, setSearching] = useState(false);
   const [archived, setArchived] = useState(false);
   const [sort, setSort] = useState(SORTS[0][0]);
+  const mine = (bid: D.BidRow) => bid.mine || bid.hasMyPendingDeliveries;
   const rows = useMemo(() => bids.filter(b =>
-    (filter === '全部' || (filter === '待我处理' ? b.mine : b.status === filter)) &&
+    (filter === '全部' || (filter === '待我处理' ? mine(b) : b.status === filter)) &&
     (!q || q.split(/\s+/).every(k => (b.number + b.customer + b.project + b.owner + b.team + D.NODES[b.node]).includes(k)))
   ).sort(SORTS.find(s => s[0] === sort)![1]), [bids, filter, q, sort]);
-  const count = (f: string) => f === '全部' ? bids.length : f === '待我处理' ? bids.filter(b => b.mine).length : bids.filter(b => b.status === f).length;
+  const count = (f: string) => f === '全部' ? bids.length : f === '待我处理' ? bids.filter(mine).length : bids.filter(b => b.status === f).length;
   return (
     <div className="p9-page" onClick={() => setSearching(false)}>
       <main className="p9-main">
         <div className="p9-topbar">
-          <div className="p9-topbar-left"><h1 className="p9-h1">投标</h1><span className="p9-count-tag">{bids.length} 个在跟 · {bids.filter(b => b.mine).length} 个待我处理</span></div>
+          <div className="p9-topbar-left"><h1 className="p9-h1">投标</h1><span className="p9-count-tag">{bids.length} 个在跟 · {bids.filter(mine).length} 个待我处理</span></div>
           <div className="p9-topbar-right">
             <button type="button" className="p9-mobile-link" onClick={() => setView('mobile')}><Smartphone size={13} />移动端</button>
             <div className="p9-search-wrap" onClick={e => e.stopPropagation()}>
@@ -96,7 +97,7 @@ export function BidList() {
               <SortMenu value={sort} onChange={setSort} />
             </div>
             <div className="p9-stat-row">
-              {D.LIST_STATS.map(s => { const v = s.label === '进行中' ? bids.filter(b => b.status === '进行中').length : s.label === '待我处理' ? bids.filter(b => b.mine).length : '—'; return <div key={s.label} className="p9-stat"><span>{s.label}</span><b className={'tone-' + s.tone}>{v}</b><small>{v === '—' ? '暂无数据' : s.label === '进行中' ? '按投标状态统计' : '指派给我的投标'}</small></div>; })}
+              {D.LIST_STATS.map(s => { const v = s.label === '进行中' ? bids.filter(b => b.status === '进行中').length : s.label === '待我处理' ? bids.filter(mine).length : '—'; return <div key={s.label} className="p9-stat"><span>{s.label}</span><b className={'tone-' + s.tone}>{v}</b><small>{v === '—' ? '暂无数据' : s.label === '进行中' ? '按投标状态统计' : '指派给我的投标'}</small></div>; })}
             </div>
             <section className="p9-card is-fill">
               <header className="p9-card-head is-48">
@@ -125,7 +126,7 @@ export function BidList() {
               </footer>
             </section>
           </div>
-          <Dock context={{ badges: [`共 ${bids.length} 个在跟`, `待我处理 ${bids.filter(b => b.mine).length}`], note: '已接入：列表 / 节点 / 剩余天数' }} />
+          <Dock context={{ badges: [`共 ${bids.length} 个在跟`, `待我处理 ${bids.filter(mine).length}`], note: '已接入：列表 / 节点 / 剩余天数' }} />
         </div>
       </main>
       <EntryModals />

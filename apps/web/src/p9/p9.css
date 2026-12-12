@@ -992,7 +992,7 @@ button.m9-round { color: var(--text); }
 .file-step i { display:inline-grid; place-items:center; border-radius:50%; width:15px; height:15px; background:#e2e8eb; font:normal 9px system-ui; }
 /* 进度筛选与交付流程共用状态配色。 */
 .p9-root [data-status="待上传"] { --status-ink:#20568c; --status-fill:#e4f0ff; --status-border:#afcdef; }
-.p9-root [data-status="待审核"] { --status-ink:#804b08; --status-fill:#fff0cc; --status-border:#e9c67a; }
+.p9-root :is([data-status="待指派"], [data-status="待评估"], [data-status="有风险"], [data-status="待审核"]) { --status-ink:#804b08; --status-fill:#fff0cc; --status-border:#e9c67a; }
 .p9-root [data-status="审核驳回"] { --status-ink:#a02d38; --status-fill:#ffe7e9; --status-border:#e9b1b6; }
 .p9-root [data-status="已完成"] { --status-ink:#17633c; --status-fill:#dcf4e3; --status-border:#9ed6b2; }
 .p9-root [data-status="已归档"] { --status-ink:#60418b; --status-fill:#f0e8fb; --status-border:#cfb9e7; }
@@ -1259,3 +1259,42 @@ button.m9-round { color: var(--text); }
 .p9-todo-table .p9-tr:not(.is-head) { min-height:52px; padding-top:9px; padding-bottom:9px; }
 .p9-todo-table .p9-todo-title { line-height:1.5; }
 .p9-todo-table .p9-todo-title .todo-requirement { margin:4px 0 0; line-height:1.5; }
+
+/* 016 指派 / 评估 / 分发选人 */
+.delivery-assign { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:8px 0; font-size:13px; }
+.delivery-assign.is-empty { padding:8px 10px; border-radius:6px; background:#fff7e8; color:#8a5a00; }
+.delivery-assign select { padding:5px 8px; min-width:160px; }
+.delivery-assign small { flex-basis:100%; color:#677984; }
+.delivery-assess { margin:12px 0; padding:12px; border:1px solid #d9e3e8; border-radius:8px; display:flex; flex-direction:column; gap:8px; }
+.delivery-assess > small { color:#677984; }
+.delivery-assess.is-done { flex-direction:row; flex-wrap:wrap; align-items:center; background:#f2f9f4; border-color:#cfe8d6; }
+.delivery-assess.is-risk { background:#fff4ec; border-color:#f3cfb3; }
+.delivery-assess.is-wait { background:#f6f8fa; }
+.delivery-assess textarea { min-height:56px; padding:8px; resize:vertical; }
+.delivery-assess-options { display:flex; flex-wrap:wrap; gap:8px; }
+.delivery-assess-option { display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border:1px solid #d9e3e8; border-radius:6px; cursor:pointer; font-size:13px; }
+.delivery-assess-option.on { border-color:#2f6fed; background:#eef4ff; }
+.delivery-assess-option.is-risk.on { border-color:#e07b2a; background:#fff4ec; }
+.delivery-assess-option.is-reassign.on { border-color:#c0392b; background:#fdeeee; }
+.delivery-assess-note { flex-basis:100%; margin:0; font-size:13px; white-space:pre-wrap; }
+.delivery-assess-note.is-risk { color:#a14b0d; }
+.delivery-wait { font-size:13px; color:#677984; }
+.todo-state-link.is-risk { color:#a14b0d; background:#fff4ec; }
+.dispatch-assign { flex-direction:column; align-items:stretch; gap:8px; }
+.dispatch-assign-roles { display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-size:12px; }
+.dispatch-assign-roles label { display:inline-flex; align-items:center; gap:4px; }
+.dispatch-assign-table { max-height:360px; overflow:auto; border:1px solid #e2e8eb; border-radius:6px; background:#fff; }
+.dispatch-assign-row { display:grid; grid-template-columns:minmax(0,1fr) 90px 190px 56px; gap:8px; align-items:center; padding:6px 10px; border-top:1px solid #eef2f4; font-size:13px; }
+.dispatch-assign-row.is-head { border-top:0; font-weight:600; color:#677984; position:sticky; top:0; background:#f6f8fa; }
+.dispatch-assign-row small { display:block; color:#8a99a3; font-size:11px; }
+.dispatch-assign-row select { width:100%; padding:4px 6px; }
+
+/* 上传新版：文件 / 文件夹菜单 + 拖拽上传（2026-12-11） */
+.tb-upmenu-wrap { position: relative; display: inline-flex; }
+.tb-upmenu { z-index: 60; width: 210px; }
+.tb-upmenu button span { display: inline-flex; align-items: center; gap: 6px; }
+.tb-upmenu small { padding: 6px 10px 4px; font-size: 10px; color: var(--muted, #8a8fa3); border-top: 1px solid var(--border); margin-top: 2px; }
+.p9-docs-live.tb-page, .tb-drop-zone { position: relative; }
+.tb-drop-mask { position: absolute; inset: 0; z-index: 40; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: rgba(255, 255, 255, .88); border: 2px dashed var(--primary); border-radius: 12px; color: var(--primary); pointer-events: none; }
+.tb-drop-mask b { font-size: 14px; }
+.tb-drop-mask small { font-size: 11px; color: var(--text); }

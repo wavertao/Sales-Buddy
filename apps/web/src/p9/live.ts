@@ -50,7 +50,7 @@ export function mapBidRow(b: Json, today: string | null, userId?: string): BidRo
     owner: b.ownerName || '—', team: b.sppTeam || '—', due,
     left: n === null ? '—' : n < 0 ? '已过' : n + ' 天', leftTone: n === null ? undefined : n < 0 ? 'red' : n <= 7 ? 'orange' : undefined,
     from: b.creatorName || b.ownerName || '—', fromDate: day(b.createdAt), status: bidStatus(b, today),
-    mine: !!userId && b.ownerId === userId,
+    mine: !!userId && b.ownerId === userId, deliveryOnly: b.deliveryOnly === true, hasMyPendingDeliveries: b.hasMyPendingDeliveries === true,
   };
 }
 
@@ -131,10 +131,11 @@ export interface LiveBundle {
 export async function loadBundle(api: Api, bidId: string, userId?: string): Promise<LiveBundle | null> {
   const get = (p: string) => api(p).catch(() => null);
   const base = '/bids/' + encodeURIComponent(bidId);
-  const [detail, todos, clars, meetings, files, quote, plan] = await Promise.all([
-    get(base), get(base + '/todos'), get(base + '/clarifications'), get(base + '/meetings'), get(base + '/files'), get(base + '/quote-visibility'), get(base + '/plan'),
-  ]);
+  const [detail, todos] = await Promise.all([get(base), get(base + '/todos')]);
   if (!detail) return null;
+  const [clars, meetings, files, quote, plan] = detail.deliveryOnly ? [null, null, null, null, null] : await Promise.all([
+    get(base + '/clarifications'), get(base + '/meetings'), get(base + '/files'), get(base + '/quote-visibility'), get(base + '/plan'),
+  ]);
   const today: string | null = detail.today || null;
   const dims = detail.health?.dimensions || {};
   const order = ['进度排期', '商务部分', '技术部分', '报价文件', '偏差管理', '澄清响应'];

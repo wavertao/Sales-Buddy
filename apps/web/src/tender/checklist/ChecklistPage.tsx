@@ -6,15 +6,16 @@ import '../tender.css';
 import '../rules-page.css';
 import './checklist.css';
 import type { ChatMsg, Checklist, ChecklistModule, ChecklistOp, CkItem, DeliverableMode, Role, RoleDef, StandardEntry, TrialReport } from './types';
-import { DEFAULT_BIDDER_ALIASES } from '../../../../../packages/contracts/tender';
+import { DEFAULT_BIDDER_ALIASES, needsFullTrial, summarizeTrialReport } from '../../../../../packages/contracts/tender';
 import type { FullTrialJob, FullTrialScope } from '../../../../../packages/contracts/tender';
 import { FullTrialPanel } from './FullTrialPanel';
 import { MODE_HINT, MODE_LABEL } from './types';
-import { applyOps, applyPresets, describeOp, emptyItem, itemHash, makeSource, newModule, PublishTrialConflict, roleUsage, sameChecklist, uid, validate, type Loaded, type PublishOverride } from './data';
+import { applyOps, applyPresets, classifyFullTrialIssues, currentTrialSummaries, describeOp, emptyItem, itemHash, makeSource, newModule, PublishTrialConflict, roleUsage, sameChecklist, uid, validate, type Loaded, type PublishOverride } from './data';
 import { ItemCard, MultiRole, RoleSelect, RolesCtx, TrialPicker, type TrialState } from './ItemCard';
 import { Select } from './Select';
 import { LibraryPanel, SuggestionsPanel, VersionsPanel } from '../EvolvePanels';
 import { TenderRulesPage } from '../TenderRulesPage';
+import { RoleOwnersPanel } from '../role-owners';
 
 type Api = (path: string, options?: Record<string, unknown>) => Promise<any>;
 type Tab = 'checklist' | 'pending' | 'standards' | 'system';
@@ -36,7 +37,10 @@ export function ChecklistPage({ api }: { api: Api }) {
   const [fingerprints, setFingerprints] = useState<{ draft: Checklist; hashes: Record<string, string> } | null>(null);
   const hashes = fingerprints?.hashes ?? {};
   const [baseHashes, setBaseHashes] = useState<Record<string, string>>({});
-  const [trials, setTrials] = useState<Loaded['trials']>({});
+  const [fetchedTrials, setFetchedTrials] = useState<Loaded['trials']>({});
+  const [localTrials, setLocalTrials] = useState<Loaded['trials']>({});
+  const trialRefresh = useRef(0);
+  const trials = currentTrialSummaries(fetchedTrials, localTrials, hashes);
   const [msg, setMsg] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   // 窄屏时规则助理默认收起，给中间的表格留出宽度
@@ -56,10 +60,12 @@ export function ChecklistPage({ api }: { api: Api }) {
 
   const flash = (tone: 'green' | 'red', text: string) => { setMsg({ tone, text }); setTimeout(() => setMsg(null), 6000); };
   async function reload() {
+    const refresh = ++trialRefresh.current;
     const l = await source.load();
     setL(l);
     const d = l.draft || l.published;
-    setDraft(structuredClone(d)); setSaved(structuredClone(d)); setDraftRev(l.draftRev); setTrials(l.trials);
+    setDraft(structuredClone(d)); setSaved(structuredClone(d)); setDraftRev(l.draftRev);
+    if (refresh === trialRefresh.current) setFetchedTrials(l.trials);
     if (!d.modules.some((m) => m.id === sel.moduleId)) setSel({ moduleId: d.modules[0]?.id });
     const base: Record<string, string> = {};
     for (const i of l.published.items) base[i.id] = await itemHash(i);
@@ -107,10 +113,11 @@ export function ChecklistPage({ api }: { api: Api }) {
   useEffect(() => {
     if (!finishedSummary) return;
     let active = true;
+    const refresh = ++trialRefresh.current;
     source.load().then((latest) => {
-      if (active) {
-        setTrials(latest.trials);
-        setL((current) => current && current.version === latest.version ? { ...current, unverified: latest.unverified } : current);
+      if (active && refresh === trialRefresh.current) {
+        setFetchedTrials(latest.trials);
+        setL((current) => current && current.version === latest.version ? { ...current, unverified: latest.unverified, legacyTrialItemIds: latest.legacyTrialItemIds } : current);
       }
     }).catch((e) => { if (active) flash('red', e.message); });
     return () => { active = false; };
@@ -121,10 +128,15 @@ export function ChecklistPage({ api }: { api: Api }) {
   const canEdit = L.canEdit;
   const dirty = !sameChecklist(draft, saved);
   const hasDraft = !!L.draft || dirty || !sameChecklist(draft, L.published);
-  const changed = draft.items.filter((i) => hashes[i.id] && hashes[i.id] !== baseHashes[i.id]);
+  const legacyIds = new Set(L.legacyTrialItemIds);
+  const needsReview = (id: string) => hashes[id] && (legacyIds.has(id) || hashes[id] !== baseHashes[id]);
+  const changed = draft.items.filter((i) => needsReview(i.id));
+  const needed = draft.items.filter(({ id, enabled }) => hashes[id] && needsFullTrial({
+    enabled, itemHash: hashes[id], publishedHash: baseHashes[id], legacy: legacyIds.has(id), trial: trials[id],
+  })).length;
   const trialOf = (i: CkItem): TrialState => {
     const t = trials[i.id];
-    const isChanged = hashes[i.id] && hashes[i.id] !== baseHashes[i.id];
+    const isChanged = needsReview(i.id);
     if (t && t.itemHash === hashes[i.id]) return { status: t.passed ? 'passed' : 'failed', at: t.at, hash: t.itemHash, noSample: t.noSample };
     return { status: isChanged ? 'stale' : t ? 'passed' : 'none', at: t?.at, hash: t?.itemHash };
   };
@@ -132,6 +144,9 @@ export function ChecklistPage({ api }: { api: Api }) {
   const unverified = Object.fromEntries(draft.items.flatMap((item) => {
     const version = L.unverified[item.id];
     const trial = trials[item.id];
+    if (legacyIds.has(item.id) && !(trial?.passed && trial.itemHash === hashes[item.id])) {
+      return [[item.id, '请按移除归属后的审查项重新试跑']];
+    }
     if (!version || (trial?.passed && trial.itemHash === baseHashes[item.id])) return [];
     return [[item.id, `v${version} 强制发布时${version === L.version ? (L.forced?.untrialed.includes(item.id) ? '未试跑' : '试跑未通过') : '尚未验证'}`]];
   }));
@@ -161,6 +176,7 @@ export function ChecklistPage({ api }: { api: Api }) {
     const rev = await source.saveDraft(draft!, L!.version, draftRev);
     setDraftRev(rev);
     setSaved(structuredClone(draft!));
+    setL((current) => current && { ...current, draft: draft!, draftRev: rev });
     return rev;
   }
   async function startFull(ids: string[], scope: FullTrialScope) {
@@ -206,7 +222,13 @@ export function ChecklistPage({ api }: { api: Api }) {
       flash('green', `${r.summary}${r.changes.length ? `（${r.changes.slice(0, 4).join('；')}${r.changes.length > 4 ? ' …' : ''}）` : ''}。已存为暂存，检查、试跑后再发布`);
     } catch (e) { flash('red', (e as Error).message); } finally { setBusy(null); if (fileRef.current) fileRef.current.value = ''; }
   }
-  function onTrialDone(r: TrialReport) { setTrials((t) => ({ ...t, [r.itemId]: { itemHash: r.itemHash, passed: r.passed, at: r.at, noSample: r.noSample } })); }
+  function onTrialDone(r: TrialReport) { setLocalTrials((t) => ({ ...t, [r.itemId]: summarizeTrialReport(r) })); }
+
+  const { differences, pending } = classifyFullTrialIssues(fullJob?.summary?.issues);
+  const fullTrialCounts = [
+    differences.length && `差异 ${differences.length}`,
+    pending.length && `待复核 ${pending.length}`,
+  ].filter(Boolean).join(' · ');
 
   const tabs: [Tab, string][] = [['checklist', '审查清单'], ['pending', '改进建议'], ['standards', '我方资质'], ...(L.isAdmin ? [['system', '系统设置（管理员）'] as [Tab, string]] : [])];
   return (
@@ -222,10 +244,10 @@ export function ChecklistPage({ api }: { api: Api }) {
         {canEdit && <button className="rp-btn" disabled={!dirty || busy === 'save'} onClick={() => void stash()}>{busy === 'save' ? <Loader2 size={13} className="spin" /> : <Save size={13} />}暂存</button>}
         {supportsFull && <span className="cl-btn-group">
           <button className="rp-btn" disabled={!!runningId || !!busy || !hashesReady} onClick={() => setFullPicker(true)}><FlaskConical size={13} />全量试跑</button>
-          {fullJob?.summary && !runningId && <button className={'cl-last' + (fullJob.summary.totals.failed ? ' is-bad' : '')} title="查看上次全量试跑结果" onClick={() => setFullPanel((open) => !open)}>
-            上次 {fullJob.summary.totals.failed ? `差异 ${fullJob.summary.totals.failed}` : '无差异'}</button>}
+          {fullJob?.summary && !runningId && <button className={'cl-last' + (differences.length ? ' is-bad' : '')} title="查看上次全量试跑结果" onClick={() => setFullPanel((open) => !open)}>
+            上次 {fullTrialCounts || '无差异'}</button>}
         </span>}
-        {canEdit && <button className="rp-btn primary" disabled={!hasDraft || !!busy || !hashesReady} onClick={() => setPublishing(true)}><Upload size={13} />发布新版本</button>}
+        {canEdit && <button className="rp-btn primary" disabled={(!hasDraft && !changed.some((i) => legacyIds.has(i.id))) || !!busy || !hashesReady} onClick={() => setPublishing(true)}><Upload size={13} />发布新版本</button>}
         <span className="cl-more">
           <button className="rp-icon" title="更多" aria-label="更多操作" onClick={() => setMore((v) => !v)}><MoreHorizontal size={16} /></button>
           {more && <>
@@ -281,6 +303,7 @@ export function ChecklistPage({ api }: { api: Api }) {
       {tab === 'standards' && <div className="rp-body"><Standards rows={draft.standards} disabled={!canEdit} onChange={(s) => setDraft({ ...draft, standards: s })} /></div>}
       {tab === 'system' && <div className="rp-body cl-system">
         <RolesPanel cl={draft} disabled={!canEdit || !source.roleDict} legacy={!source.roleDict} onChange={(roles) => setDraft({ ...draft, roles })} />
+        <RoleOwnersPanel api={api} roles={draft.roles} canEdit={canEdit} />
         <div className="rp-card cl-bidder-aliases">
           <label htmlFor="bidder-aliases"><b>我方在招标文件中的叫法</b></label>
           <p id="bidder-aliases-help" className="rp-hint">每行填写一个责任矩阵表头。发布后，找不到匹配列的矩阵条款会标为待确认。</p>
@@ -319,12 +342,12 @@ export function ChecklistPage({ api }: { api: Api }) {
         </div>
       )}
       {fullPicker && <TrialPicker source={source} onCancel={() => setFullPicker(false)} onStart={startFull}
-        full={{ needed: changed.filter((i) => trials[i.id]?.itemHash !== hashes[i.id]).length, all: draft.items.filter((i) => i.enabled).length, batchSize: Number(L.raw.judge?.batchSize) || 24, modelEnabled: !!L.model && !!L.raw.judge?.enabled }} />}
+        full={{ needed, all: draft.items.filter((i) => i.enabled).length, batchSize: Number(L.raw.judge?.batchSize) || 24, modelEnabled: !!L.model && !!L.raw.judge?.enabled }} />}
       {publishing && <PublishDialog L={L} draft={draft} changed={changed} trialOf={trialOf} dirty={dirty}
         onCancel={() => setPublishing(false)}
         onTrial={supportsFull ? () => { setPublishing(false); if (runningId) setFullPanel(true); else setFullPicker(true); } : undefined}
         onPublish={async (note, override) => {
-          const rev = dirty ? await saveCurrent() : draftRev;
+          const rev = dirty || !L.draft ? await saveCurrent() : draftRev;
           const r = await source.publish(rev, note, override);
           setPublishing(false); await reload(); flash('green', `已发布为 v${r.version}，下次解析生效`);
         }} />}

@@ -1,3 +1,4 @@
+import { bidTeam, deliveryAccess, loadDeliveryAccess, teamAssignees, type AssignedTask } from './delivery-assignment.ts';
 import { board, deliveryFileRows, readDeliveryFile } from './deliveries.ts';
 import { settingsForBid, currentDraft, persistSchedule } from './milestone-plan.ts';
 import { safeName } from '../../../../packages/contracts/delivery-folders.ts';
@@ -16,7 +17,7 @@ import { allowedRecord, canAccess } from '../crm.ts';
 import { allRecords, db, get, put, record } from '../db.ts';
 import { tenderCategoryLabel, validityOf } from '../../../../packages/contracts/tender.ts';
 import type { ChecklistModule, ClauseReview, DecompItem, ManualRequirement, ReviewItem, TenderParseResult, TenderProgress, TenderProjectType, TenderWorkItem } from '../../../../packages/contracts/tender.ts';
-import { getRun, parseSample, parseUpload, readRunFile, runningJobForBid, startJob } from '../tender/service.ts';
+import { getRun, parseSample, parseUpload, previousClauseSources, readRunFile, runningJobForBid, startJob } from '../tender/service.ts';
 import { getRules } from '../tender/rules.ts';
 import { applyFeedback, excludedOf, refreshTenderReview, reviewClause } from '../tender/review.ts';
 import { appendManualRequirements, applyRequirementCompliance, requirementCounts, requirementRisk, riskDefaults, saveManualRequirement, type RequirementCompliance } from '../tender/requirements.ts';
@@ -99,7 +100,16 @@ function nudge(bid: P9Bid): P9Bid {
 
 // ---- 列表 / 详情 -------------------------------------------------------------
 export function listBids(user: User, q: Record<string, string>) {
-  let rows = (allRecords('bid') as P9Bid[]).filter((b) => canAccess(user, b.customerId));
+  const deliveryOnly = new Set<string>();
+  const pendingByBid = new Set((allRecords('bid_task') as AssignedTask[])
+    .filter(task => task.assessmentRequired !== undefined && task.assigneeId === user.id &&
+      task.status !== 'done' && task.status !== 'cancelled')
+    .map(task => task.bidId));
+  let rows = (allRecords('bid') as P9Bid[]).filter(bid => {
+    const scope = deliveryAccess(user, bid);
+    if (!scope.full && scope.assigned.length) deliveryOnly.add(bid.id);
+    return scope.full || scope.assigned.length > 0;
+  });
   if (q.status) rows = rows.filter((b) => b.status === q.status);
   if (q.node !== undefined && q.node !== '') rows = rows.filter((b) => String(b.currentNode) === q.node);
   if (q.ownerId) rows = rows.filter((b) => b.ownerId === q.ownerId);
@@ -112,12 +122,27 @@ export function listBids(user: User, q: Record<string, string>) {
   const cursor = Math.max(0, Number(q.cursor) || 0);
   const records = rows.slice(cursor, cursor + limit).map((bid) => {
     const { roundNo, name } = currentRoundForBid(bid.id) ?? { roundNo: 1, name: defaultRoundName(1) };
-    return { ...bid, currentRound: { roundNo, name } };
+    return {
+      ...(deliveryOnly.has(bid.id) ? deliveryBidHeader(bid) : bid),
+      hasMyPendingDeliveries: pendingByBid.has(bid.id) && bidTeam(bid) === user.teamId,
+      currentRound: { roundNo, name },
+    };
   });
   return { records, total: rows.length, nextCursor: cursor + limit < rows.length ? cursor + limit : null, today: todayStr() };
 }
+function deliveryBidHeader(bid: P9Bid) {
+  const { id, name, number, customerName, projectName, ownerId, ownerName, deadlineAt, currentNode, status } = bid;
+  return { id, name, number, customerName, projectName, ownerId, ownerName, deadlineAt, currentNode, status, deliveryOnly: true };
+}
 export function bidDetail(user: User, id: string) {
-  const bid = loadBid(user, id);
+  const { bid, full, assigned } = loadDeliveryAccess(user, id);
+  if (!full) {
+    const today = todayStr();
+    const rounds = roundsForBid(id).filter(round => assigned.some(task => (task.roundNo ?? 1) === round.roundNo))
+      .map(({ roundNo, name, status, locked }) => ({ roundNo, name, status, locked }));
+    return { bid: deliveryBidHeader(bid), deliveryOnly: true, rounds, today,
+      overdueTasks: assigned.filter(task => isOverdue(task, today)).map(({ id: taskId }) => ({ id: taskId })) };
+  }
   const c = collections(id);
   const today = todayStr();
   const health = computeHealth(c.tasks, c.clarifications, c.checklist, today);
@@ -309,8 +334,13 @@ export function reopenPlanItem(user: User, bidId: string, itemId: string) {
   const bid = loadBid(user, bidId);
   const item = loadChild<BidItem>(user, bid, itemId, 'bid_item');
   assertRoundWritable(bidId, item.roundNo);
+  const linked = children<AssignedTask>(bidId, 'bid_task').filter(task =>
+    task.bidItemId === item.id && (task.roundNo ?? 1) === (item.roundNo ?? 1));
+  if (linked.some(task => task.assessmentRequired)) {
+    throw new AppError('CONFLICT', '招标交付物由送审流程管理，不能从计划重新打开', 409);
+  }
   const next = saveChild({ ...item, status: 'pending', updatedAt: stamp() });
-  const task = children<BidTask>(bidId, 'bid_task').find((t) => t.bidItemId === item.id && (t.roundNo ?? 1) === (item.roundNo ?? 1) && (t.status === 'done' || t.status === 'cancelled'));
+  const task = linked.find(task => task.status === 'done' || task.status === 'cancelled');
   if (task) reopenTaskRecord(bid, task, user);
   return next;
 }
@@ -470,8 +500,8 @@ export function addMeeting(user: User, id: string, body: Record<string, unknown>
 
 // ---- 待办 ----------------------------------------------------------------------
 export function listTodos(user: User, id: string, q: Record<string, string>) {
-  loadBid(user, id);
-  let rows = children<BidTask>(id, 'bid_task');
+  const { full, assigned } = loadDeliveryAccess(user, id);
+  let rows = full ? children<BidTask>(id, 'bid_task') : assigned;
   if (q.assignee === 'me') rows = rows.filter((t) => t.assigneeId === user.id);
   if (q.status) rows = rows.filter((t) => t.status === q.status);
   if (q.overdue === 'true') { const today = todayStr(); rows = rows.filter((t) => isOverdue(t, today)); }
@@ -491,10 +521,13 @@ export function addTodo(user: User, id: string, body: Record<string, unknown>) {
   if (bid.aiPipeline === 'dispatched') saveBid({ ...bid, aiPipeline: 'executing' });
   return task;
 }
-export function completeTodo(user: User, bidId: string, taskId: string, body: { outcome: string; note: string }) {
-  let bid = loadBid(user, bidId);
-  const task = loadChild<BidTask>(user, bid, taskId, 'bid_task');
+export function completeTodo(user: User, bidId: string, taskId: string, body: { outcome: string; note: string }, deliveryApproved = false) {
+  let bid = deliveryApproved ? loadTenderBid(user, bidId) : loadBid(user, bidId);
+  const task = loadChild<AssignedTask>(user, bid, taskId, 'bid_task');
   assertRoundWritable(bidId, task.roundNo);
+  if (task.assessmentRequired && !deliveryApproved) {
+    throw new AppError('CONFLICT', '请在交付物中完成评估、上传和审核', 409);
+  }
   const statusMap: Record<string, BidTask['status']> = { completed: 'done', partial: 'partial', cancelled: 'cancelled', delayed: 'delayed' };
   const status = statusMap[body.outcome] || 'done';
   const next = saveChild({ ...task, status, completedAt: status === 'done' ? stamp() : null, updatedAt: stamp(),
@@ -526,8 +559,9 @@ export function commentTodo(user: User, bidId: string, taskId: string, text: str
 }
 export function reopenTodo(user: User, bidId: string, taskId: string) {
   const bid = loadBid(user, bidId);
-  const task = loadChild<BidTask>(user, bid, taskId, 'bid_task');
+  const task = loadChild<AssignedTask>(user, bid, taskId, 'bid_task');
   assertRoundWritable(bidId, task.roundNo);
+  if (task.assessmentRequired) throw new AppError('CONFLICT', '招标交付物由送审流程管理，不能从待办重新打开', 409);
   if (task.status === 'todo' || task.status === 'in_progress') throw new AppError('CONFLICT', '该待办尚未完成，无需重新打开', 409);
   return reopenTaskRecord(bid, task, user);
 }
@@ -743,15 +777,16 @@ function advanceRound(user: User, id: string, body: Omit<CreateRound, 'name'> & 
         missingTaskIds.push(key);
         continue;
       }
-      const source = tasks.find((t) => t.id === task.recordId);
+      const source = tasks.find((t): t is AssignedTask => t.id === task.recordId);
       const bidItemId = source?.bidItemId ?? task.bidItemId ?? null;
       const item = items.find((i) => i.id === bidItemId);
       const title = task.output || task.title;
       copiedTasks.push(saveChild({
         ...childBase(bid, newId('BT'), 'bid_task', title, nextNo), title, bidItemId, node: task.node as BidTask['node'],
-        assigneeId: source?.assigneeId ?? item?.assigneeId ?? (!task.recordId && task.assigned ? bid.ownerId : null),
+        assigneeId: source ? source.assigneeId : item?.assigneeId ?? (!task.recordId && task.assigned ? bid.ownerId : null),
         assigneeRole: source?.assigneeRole ?? item?.assigneeRole ?? '', dueAt: round.dueAt || task.due,
-        assigneeName: source?.assigneeName ?? item?.assigneeName, tenderSide: task.side,
+        assigneeName: source ? source.assigneeName : item?.assigneeName, tenderSide: task.side,
+        ...(source?.assessmentRequired !== undefined ? { assessmentRequired: source.assessmentRequired } : {}),
         priority: source?.priority ?? 'P1', status: 'todo', source: 'round-carry', carriedFrom: key,
         comments: [], result: null, completedAt: null, escalationLevel: null,
       }));
@@ -990,9 +1025,12 @@ export async function parseTenderForBid(user: User, bidId: string, input: Tender
     const roundNo = requestedRound(bidId, input.roundNo) ?? currentRoundForBid(bidId)?.roundNo ?? 1;
     assertRoundWritable(bidId, roundNo);
     const rules = getRules();
+    const priorDocs = children<BidDoc>(bid.id, 'bid_doc').filter((doc) => doc.tenderRunId)
+      .sort((a, b) => Number(a.version.slice(1)) - Number(b.version.slice(1)));
+    const clauseSources = previousClauseSources(priorDocs.map((doc) => String(doc.tenderRunId)));
     const result = input.sample
-      ? await parseSample(user.name, input.sample, onProgress, input.projectType)
-      : await parseUpload(user.name, input.upload?.name || '', input.upload?.files || [], onProgress, input.projectType);
+      ? await parseSample(user.name, input.sample, onProgress, input.projectType, clauseSources)
+      : await parseUpload(user.name, input.upload?.name || '', input.upload?.files || [], onProgress, input.projectType, clauseSources);
     const doc: BidDoc = {
       ...childBase(bid, newId('DOC'), 'bid_doc', result.packageName, roundNo), filename: result.packageName,
       category: '招标文件原件', version: 'v' + (children<BidDoc>(bid.id, 'bid_doc').filter((d) => d.tenderRunId).length + 1),
@@ -1320,22 +1358,40 @@ const pendingTenderItems = (items: BidItem[], doc: BidDoc) =>
   items.filter(item => item.tenderRunId === doc.tenderRunId && item.status === 'pending'
     && (Number(item.requirementCount) > 0 || item.submissionSlot));
 
-export function dispatchTender(user: User, bidId: string) {
+export function dispatchTender(user: User, bidId: string, assignments?: Record<string, string>) {
   return bidTransaction(() => {
     let bid = loadTenderBid(user, bidId);
     const doc = latestTenderDoc(bidId);
     assertTenderWriteAccess(user, bid, doc?.roundNo);
     const pending = doc ? pendingTenderItems(tenderItems(bidId, doc.roundNo ?? 1), doc) : [];
     if (!doc || !pending.length) throw new AppError('CONFLICT', '没有需要分发的交付物', 409);
+    const people = assignments ? teamAssignees(bidTeam(bid)) : undefined;
+    if (assignments) {
+      const ids = new Set(pending.map(item => item.id));
+      for (const [itemId, assigneeId] of Object.entries(assignments)) {
+        if (!ids.has(itemId)) throw new AppError('INVALID_ARGUMENT', '指派的交付物不在本轮待分发清单中', 400);
+        if (!people?.has(assigneeId)) throw new AppError('INVALID_ARGUMENT', '交付物负责人必须属于投标团队', 400);
+      }
+    }
     const now = stamp();
-    const assigned = new Set(children<BidTask>(bidId, 'bid_task').filter(t => t.status !== 'cancelled').map(t => t.bidItemId));
+    const assigned = new Map(children<AssignedTask>(bidId, 'bid_task')
+      .filter(t => t.status !== 'cancelled' && (t.roundNo ?? 1) === (doc.roundNo ?? 1)).map(t => [t.bidItemId, t]));
     for (const item of pending) {
-      saveChild({ ...item, status: 'dispatched', updatedAt: now });
-      if (assigned.has(item.id)) continue;
+      const person = assignments && Object.hasOwn(assignments, item.id) ? people?.get(assignments[item.id]) : undefined;
+      const owner = assignments ? { assigneeId: person?.id ?? null, assigneeName: person?.name ?? null } : {};
+      saveChild({ ...item, ...owner, status: 'dispatched', updatedAt: now });
+      const existing = assigned.get(item.id);
+      if (existing) {
+        if (assignments) saveChild({ ...existing, ...owner, assessmentRequired: true, assessment: null, updatedAt: now });
+        continue;
+      }
       const review = Number(item.reviewCount || 0);
-      const task: BidTask = {
+      const task: AssignedTask = {
         ...childBase(bid, newId('BT'), 'bid_task', item.title, item.roundNo ?? 1),
         title: item.title, bidItemId: item.id, node: item.node, assigneeId: item.assigneeId,
+        assigneeName: item.assigneeName,
+        ...owner,
+        ...(assignments ? { assessmentRequired: true } : {}),
         assigneeRole: item.assigneeRole, dueAt: item.end, priority: Number(item.mandatoryCount) ? 'P0' : 'P1',
         status: 'todo', source: 'tender-dispatch',
         comments: review ? [{ id: newId('CM'), author: 'BSPD', text: `有 ${review} 条要求待确认，处理时先核对`, at: now }] : [],

@@ -149,7 +149,7 @@ export function RedesignApp({api, user, token, initialPage, onBack, onLegacy, on
     {id: 'toolbox', label: '工具箱', icon: LayoutGrid},
   ];
 
-  return <div className="sb-root">
+  return <div className="sb-root" data-sb-readable-page={page}>
     {mobile
       ? <div className="sb-mobile"><MobileShell ctx={ctx} nav={nav} onNewChat={() => void newChat()} created={created} todoId={todoId} onSelectTodo={setTodoId}/></div>
       : <PcShell ctx={ctx} sidebar={localSidebar}/>}

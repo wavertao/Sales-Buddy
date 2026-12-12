@@ -218,7 +218,7 @@ export function AdvanceModal() {
           </div>
           <div className="p9-mf">
             <span className="p9-mf-label">推进说明<small>（选填）会写进节点日志</small></span>
-            <span className="p9-textarea"><textarea maxLength={2000} value={note} onChange={e => setNote(e.target.value)} placeholder="例如：拆标分解表已通过 BSD 审核，责任人已确认；开工会安排 10-22 14:00" /><Mic size={13} /></span>
+            <span className="p9-textarea"><textarea maxLength={2000} value={note} onChange={e => setNote(e.target.value)} placeholder="例如：拆标分解表已分发，责任人已确认；开工会安排 10-22 14:00" /><Mic size={13} /></span>
           </div>
           <p className="p9-modal-tip">推进后 {D.NODE_NO[node]} {D.NODES[node]} 转为「已完成 · 只读」；{D.NODE_NO[next]} {D.NODES[next]} 转为「进行中」，其待办 / 会议 / 澄清自动继承当前轮次 {curRound.no}</p>
           {error && <p className="p9-modal-tip" role="alert">{error}</p>}
@@ -267,7 +267,7 @@ export function RollbackModal({ to }: { to: number }) {
           </div>
           <div className="p9-mf">
             <span className="p9-mf-label is-strong">回退原因<i className="p9-req">*</i></span>
-            <span className="p9-textarea"><textarea maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} placeholder="例如：BSD 审核退回，拆标分解表需按新版招标文件重新拆解" /><Mic size={13} /></span>
+            <span className="p9-textarea"><textarea maxLength={2000} value={reason} onChange={e => setReason(e.target.value)} placeholder="例如：招标文件出了新版，拆标分解表需重新拆解" /><Mic size={13} /></span>
           </div>
           {error && <p className="p9-modal-tip" role="alert">{error}</p>}
         </div>

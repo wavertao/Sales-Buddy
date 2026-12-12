@@ -163,13 +163,37 @@ export interface TrialBid {
   bidId: string; name: string;
   counts: Record<TrialRow['kind'], number>;
   summary: string; rows: TrialRow[];
+  /** 本份标书里数值证据仍待人工复核的条款数；有值时不能直接算通过 */
+  pending?: number;
 }
 export interface TrialSuggestion { id: string; text: string; ops: ChecklistOp[] }
 export interface TrialReport {
   itemId: string; itemHash: string; at: string; durationMs: number;
+  /** 缺省为移除旧归属逻辑前的报告。 */
+  logicVersion?: number;
   mode: 'compare' | 'label'; bids: TrialBid[]; suggestions: TrialSuggestion[];
   passed: boolean; blockers: string[];
   noSample?: boolean;
+}
+
+export type TrialReportSummary = Pick<TrialReport, 'itemHash' | 'passed' | 'at' | 'noSample'> & { pending?: number };
+
+export function summarizeTrialReport(report: Omit<TrialReportSummary, 'pending'> & {
+  bids: readonly Pick<TrialBid, 'pending'>[];
+}): TrialReportSummary {
+  const pending = report.bids?.reduce((total, bid) => total + (bid.pending ?? 0), 0) ?? 0;
+  return { itemHash: report.itemHash, passed: report.passed, at: report.at, noSample: report.noSample,
+    ...(pending ? { pending } : {}) };
+}
+
+export function needsFullTrial({ enabled, itemHash, publishedHash, legacy, trial }: {
+  enabled: boolean; itemHash: string; publishedHash?: string; legacy: boolean;
+  trial?: Pick<TrialReportSummary, 'itemHash' | 'passed' | 'pending'>;
+}): boolean {
+  const current = trial?.itemHash === itemHash ? trial : undefined;
+  if (enabled && (current?.pending ?? 0) > 0) return true;
+  if (legacy) return !current?.passed;
+  return itemHash !== publishedHash && !current;
 }
 
 export type FullTrialScope = 'needed' | 'all';
@@ -177,7 +201,7 @@ export interface FullTrialSummary {
   draftRev: number; at: string; by: string; bids: { id: string; name: string }[];
   totals: { items: number; passed: number; failed: number; noSample: number };
   byModule: { moduleId: string; name: string; passed: number; failed: number; noSample: number }[];
-  issues: { itemId: string; name: string; moduleId: string; extra: number; missing: number; wrong: number }[];
+  issues: { itemId: string; name: string; moduleId: string; extra: number; missing: number; wrong: number; pending?: number }[];
   incompleteBids?: string[];
 }
 export interface FullTrialJob {
@@ -334,6 +358,8 @@ export const TENDER_REQUIREMENT_TYPE_LABEL = { confirmation: '要求确认', fil
 
 interface ClauseTableDetails {
   location?: string;
+  /** 完整父条款；仅当保存的条款正文不完整时记录。 */
+  sourceClause?: string;
   evidence?: string;
   tags?: string[];
   party?: 'bidder' | 'owner' | 'other';
@@ -365,6 +391,10 @@ export interface DecompItem extends ClauseTableDetails, RequirementConfirm {
   needsReview?: boolean; reviewReasons?: string[];
   /** 规则原本的判断，模型改过时用来对照 */
   ruleCategory?: TenderCategory; ruleStrength?: Strength;
+  /** 程序校验前的结论，交叉引用项只能用自己的这部分证据 */
+  baseStrength?: Strength; baseRisks?: { label: string; severity: Severity; advice: string }[];
+  /** 数值证据缺失或无法确认归属，发布前必须人工复核 */
+  incompleteNumericEvidence?: boolean;
   /** 人工指定的所属工作项，优先于模型归纳 */
   workItemKey?: string;
 }

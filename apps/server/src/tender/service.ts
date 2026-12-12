@@ -9,10 +9,10 @@ import { modelStatus } from '../model.ts';
 import { getRules, ruleSnapshot } from './rules.ts';
 import { parsePackage } from './pipeline.ts';
 import { makeJudge } from './judge.ts';
-import type { SourceFile } from './extract.ts';
+import { isTenderMetadataPath, type SourceFile } from './extract.ts';
+import { excludedOf } from './review.ts';
 import { collectSubmission } from './submission.ts';
 import { buildCustomerDeliverables } from './customer-deliverables.ts';
-import { excludedOf } from './review.ts';
 import { requirementRisk } from './requirements.ts';
 
 /**
@@ -81,20 +81,45 @@ type OnProgress = (p: TenderProgress) => void;
 
 /** 上传的原文件存在数据目录（和数据库同级，Git 忽略），按解析记录分目录，相对路径不变 */
 const uploadRoot = (runId: string) => join(dirname(dbPath), 'tender-uploads', runId);
-type RunSources = { files: Omit<SourceFile, 'bytes'>[]; projectType?: TenderProjectType };
-const safeSegments = (path: string) => path.split(/[\\/]/).filter((s) => s && s !== '.' && s !== '..');
+type ClauseSources = ReadonlyMap<string, string>;
+type RunSources = { files: Omit<SourceFile, 'bytes'>[]; projectType?: TenderProjectType; clauseSources?: [string, string][] };
 
-function run(by: string, name: string, files: SourceFile[], source: 'sample' | 'upload', onProgress?: OnProgress, sampleId?: string, projectType?: TenderProjectType) {
-  return runInParseStats(() => persistRun(by, name, files, source, onProgress, sampleId, projectType));
+function runClauseSources(run: TenderParseResult, stored = get<RunSources>('tender_run_sources', run.id)): ClauseSources {
+  if (stored?.clauseSources) return new Map(stored.clauseSources);
+  const sources = new Map<string, string>();
+  const paths = new Map(run.files.map(({ id, path, name }) => [id, path || name]));
+  for (const { clauseKey, fileId, manual } of [...run.items, ...excludedOf(run.id)]) {
+    const root = clauseKey?.split(':', 1)[0];
+    const path = paths.get(fileId);
+    if (!manual && root && path && !sources.has(root)) sources.set(root, path);
+  }
+  return sources;
 }
 
-async function persistRun(by: string, name: string, files: SourceFile[], source: 'sample' | 'upload', onProgress?: OnProgress, sampleId?: string, projectType?: TenderProjectType) {
+export function previousClauseSources(runIds: string[]): ClauseSources {
+  const sources = new Map<string, string>();
+  for (const id of runIds) {
+    const run = get<TenderParseResult>('tender_runs', id);
+    if (run) for (const [key, path] of runClauseSources(run)) {
+      if (!sources.has(key)) sources.set(key, path);
+    }
+  }
+  return sources;
+}
+const safeSegments = (path: string) => path.split(/[\\/]/).filter((s) => s && s !== '.' && s !== '..');
+
+function run(by: string, name: string, files: SourceFile[], source: 'sample' | 'upload', onProgress?: OnProgress, sampleId?: string, projectType?: TenderProjectType, clauseSources?: ClauseSources) {
+  return runInParseStats(() => persistRun(by, name, files, source, onProgress, sampleId, projectType, clauseSources));
+}
+
+async function persistRun(by: string, name: string, files: SourceFile[], source: 'sample' | 'upload', onProgress?: OnProgress, sampleId?: string, projectType?: TenderProjectType, clauseSources?: ClauseSources) {
   const rules = getRules();
   // 没配模型就走规则，结果上会明确标「未经模型复核」
   const judge = rules.judge.enabled && modelStatus().configured ? makeJudge() : undefined;
   const submission = collectSubmission(files);
+  let recordedSources: Map<string, string> | undefined;
   const result = await parsePackage(rules, name, files.map((file) => ({ ...file, layout: submission.layout })), source, {
-    judge, onProgress, projectType, onExcluded: (runId, excluded) => put('tender_excluded', runId, excluded),
+    judge, onProgress, projectType, clauseSources, onClauseSources: (owners) => { recordedSources = owners; }, onExcluded: (runId, excluded) => put('tender_excluded', runId, excluded),
   });
   result.submission = submission.scan();
   result.customerDeliverables = await buildCustomerDeliverables(result, judge ? undefined : null, excludedOf(result.id));
@@ -104,7 +129,7 @@ async function persistRun(by: string, name: string, files: SourceFile[], source:
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, f.bytes);
   }
-  const sources: RunSources = { files: files.map(({ name, path }) => ({ name, path })), projectType };
+  const sources: RunSources = { files: files.map(({ name, path }) => ({ name, path })), projectType, clauseSources: recordedSources ? [...recordedSources] : undefined };
   put('tender_run_sources', result.id, sources);
   finalizeParseStats(result);
   put('tender_runs', result.id, result);
@@ -113,23 +138,24 @@ async function persistRun(by: string, name: string, files: SourceFile[], source:
   return result;
 }
 
-export const parseSample = (by: string, id: string, onProgress?: OnProgress, projectType?: TenderProjectType) => {
+export const parseSample = (by: string, id: string, onProgress?: OnProgress, projectType?: TenderProjectType, clauseSources?: ClauseSources) => {
   const s = loadSample(id);
-  return run(by, s.name, s.files, 'sample', onProgress, id, projectType);
+  return run(by, s.name, s.files, 'sample', onProgress, id, projectType, clauseSources);
 };
 
 /** Reuse the complete original input, including archive containers and non-text files. */
-export function loadRunSources(run: TenderParseResult): { files: SourceFile[]; projectType?: TenderProjectType } {
+export function loadRunSources(run: TenderParseResult): { files: SourceFile[]; projectType?: TenderProjectType; clauseSources: ClauseSources } {
   const sources = get<RunSources>('tender_run_sources', run.id);
   const root = uploadRoot(run.id);
-  if (!sources && run.sampleId) return loadSample(run.sampleId);
+  const clauseSources = runClauseSources(run, sources);
+  if (!sources && run.sampleId) return { ...loadSample(run.sampleId), clauseSources };
   if (!existsSync(root)) throw new AppError('NOT_FOUND', '这份已审核标书的原文件已不在', 404);
   const files = sources?.files ?? walk(root, true).map((path) => ({
     name: path.split(sep).pop()!, path: relative(root, path).split(sep).join('/'),
   }));
   if (!files.length) throw new AppError('NOT_FOUND', '这份已审核标书没有留存原文件', 404);
   return {
-    projectType: sources?.projectType,
+    projectType: sources?.projectType, clauseSources,
     files: files.map(({ name, path }) => ({ name, path, bytes: readFileSync(join(root, ...safeSegments(path || name))) })),
   };
 }
@@ -177,9 +203,38 @@ export async function readRunFile(runId: string, fileId: string) {
   const ext = f.ext.toLowerCase();
   return { name: f.name, bytes, mime: MIME[ext] || 'application/octet-stream', inline: INLINE.has(ext) };
 }
-export const parseUpload = (by: string, name: string, files: SourceFile[], onProgress?: OnProgress, projectType?: TenderProjectType) => {
+export function tenderMultipartSources(files: { originalname: string; buffer: Buffer }[]): SourceFile[] {
+  const byPath = new Map<string, Buffer>();
+  let total = 0;
+  const sources = files.flatMap(({ originalname, buffer }) => {
+    const path = Buffer.from(originalname, 'latin1').toString('utf8').replace(/\\/g, '/');
+    const segments = path.split('/');
+    // 检查文件系统可能视为同一路径的拼写，保留用户实际上传的路径。
+    const storageSegments = segments.map((segment) => segment.normalize('NFC').toLowerCase().replace(/[. ]+$/, ''));
+    if (/^[a-z]:/i.test(path) || path.includes('\0') || storageSegments.some((segment) => !segment)) {
+      throw new AppError('INVALID_ARGUMENT', '招标文件路径必须是有效的相对路径', 400);
+    }
+    if (isTenderMetadataPath(path) || buffer.length === 0) return [];
+    total += buffer.length;
+    if (total > MAX_PACKAGE_BYTES) throw new AppError('INVALID_ARGUMENT', '整包超过 400 MB，请拆开解析', 413);
+    const storagePath = storageSegments.join('/');
+    const existing = byPath.get(storagePath);
+    if (existing && !existing.equals(buffer)) throw new AppError('INVALID_ARGUMENT', `同一路径的招标文件内容不同：${path}`, 400);
+    for (const other of byPath.keys()) {
+      if (other.startsWith(storagePath + '/') || storagePath.startsWith(other + '/')) {
+        throw new AppError('INVALID_ARGUMENT', `招标文件路径与文件夹重叠：${path}`, 400);
+      }
+    }
+    byPath.set(storagePath, buffer);
+    return { name: segments.at(-1)!, path, bytes: buffer };
+  });
+  if (!sources.length) throw new AppError('INVALID_ARGUMENT', '请至少上传一个非空文件', 400);
+  return sources;
+}
+
+export const parseUpload = (by: string, name: string, files: SourceFile[], onProgress?: OnProgress, projectType?: TenderProjectType, clauseSources?: ClauseSources) => {
   if (!files.length) throw new AppError('INVALID_ARGUMENT', '请至少上传一个文件', 400);
-  return run(by, name || files[0].name, files, 'upload', onProgress, undefined, projectType);
+  return run(by, name || files[0].name, files, 'upload', onProgress, undefined, projectType, clauseSources);
 };
 
 // ---- 后台解析任务：接入模型后大包要几分钟，不能占着一个 HTTP 请求 ----

@@ -24,14 +24,14 @@ export function DetailHeader({ right }: { right?: React.ReactNode }) {
           <span className="p9-status-pill"><i />进行中 · 节点 {D.NODE_NO[node]} {D.NODES[node]}</span>
         </div>
         <div className="p9-topbar-right">
-          {right ?? <>
+          {!bid.deliveryOnly && (right ?? <>
             <span className="p9-time-pill"><Clock3 size={11} />{daysLeft >= 0 ? `距开标 ${daysLeft} 天` : `已过开标 ${-daysLeft} 天`}</span>
             <button type="button" className={cx('p9-ai-btn', dockOpen && 'is-on')} onClick={() => setDockOpen(!dockOpen)} aria-pressed={dockOpen}><Sparkles size={13} />和纵横对话</button>
             <button type="button" className="p9-group-btn" onClick={async () => { const r = await call(`/bids/${encodeURIComponent(bid.id)}/group`, 'POST', {}); notify(r?.url ? '已建群：' + r.url : '已发起建群：SPP 团队 6 人已拉入钉钉群'); }}><Users size={13} />一键建群</button>
-          </>}
+          </>)}
         </div>
       </div>
-      <div className="p9-nodebar">
+      {!bid.deliveryOnly && <div className="p9-nodebar">
         {D.NODES.map((n, i) => {
           if (i === 0) return null;
           const state = i < node ? 'done' : i === node ? 'now' : 'todo';
@@ -47,9 +47,9 @@ export function DetailHeader({ right }: { right?: React.ReactNode }) {
             </button>
           );
         })}
-      </div>
+      </div>}
       <nav className="p9-tabs" role="tablist">
-        {TABS.map(([id, label, dot]) => (
+        {TABS.filter(([id]) => !bid.deliveryOnly || id === 'todos').map(([id, label, dot]) => (
           <button type="button" role="tab" aria-selected={tab === id} key={id} className={cx('p9-tab', tab === id && 'is-on')} onClick={() => setTab(id)}>
             {label}{dot && <i className="p9-tab-dot" />}
           </button>
