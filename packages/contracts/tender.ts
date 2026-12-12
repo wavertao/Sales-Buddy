@@ -136,6 +136,9 @@ export interface ChecklistModule {
 }
 export interface ReviewItem {
   applicability?: ChecklistApplicability[];
+  points?: string[];
+  defaultLevel?: RiskLevel;
+  firstRound?: boolean;
   id: string; moduleId: string; subcategoryId?: string;
   name: string; ask: string; owner?: TeamRole; supporters: TeamRole[];
   typicalResponses: string[]; redLines: RedLine[]; terms: string[]; enabled: boolean;
@@ -194,11 +197,12 @@ export interface ForcedChecklistPublication {
 /** 必查词：出现即必须送审，并至少标到指定档位 */
 export interface MustWord { id: string; word: string; level: 'prohibited' | 'mandatory' | 'risk'; category?: TenderCategory; source?: string; enabled: boolean }
 /** 标准与资质库：标书要求的标准号和我方证书比对 */
-export function checklistTrialInput(item: Pick<ReviewItem, 'moduleId' | 'name' | 'ask' | 'terms' | 'enabled' | 'applicability'> & { redLines: readonly Pick<RedLine, 'text' | 'level'>[] }) {
+export function checklistTrialInput(item: Pick<ReviewItem, 'moduleId' | 'name' | 'ask' | 'terms' | 'enabled' | 'applicability' | 'points'> & { redLines: readonly Pick<RedLine, 'text' | 'level'>[] }) {
   const values: unknown[] = [item.moduleId, item.name, item.ask, item.redLines.map(({ text, level }) => [text, level]), item.terms, item.enabled];
   const scope = item.applicability;
   const types = scope && !scope.includes('全部') ? [...new Set(scope)].sort() : [];
   if (types.length) values.push(types, null);
+  if (item.points?.length) values.push({ points: item.points });
   return values;
 }
 
@@ -268,31 +272,40 @@ export type Compliance = 'comply' | 'conditional' | 'partial' | 'not_comply' | '
 export const COMPLIANCE_LABEL: Record<Compliance, string> = {
   comply: '满足', conditional: '有条件满足', partial: '部分满足', not_comply: '不满足', clarify: '需澄清', unverified: '待验证', pending: '待评估',
 };
-/** 页面上给交付物主责选的顺序（待评估是默认值，不用选） */
-export const COMPLIANCE_OPTIONS: Compliance[] = ['comply', 'conditional', 'partial', 'not_comply', 'clarify', 'unverified'];
+/** 页面上给交付物主责选的顺序 */
+export const COMPLIANCE_OPTIONS: Compliance[] = ['comply', 'conditional', 'partial', 'not_comply', 'clarify', 'unverified', 'pending'];
 /** 有条件满足 / 部分满足 / 不满足写偏差说明（有条件满足写前提）；需澄清写澄清问题 */
 export const complianceNeedsNote = (c?: Compliance) => (c === 'partial' || c === 'not_comply' || c === 'conditional' ? 'deviation' : c === 'clarify' ? 'clarification' : null);
 /** 进偏差表的：有条件满足按偏差项算 */
 export const isDeviation = (c?: Compliance) => c === 'conditional' || c === 'partial' || c === 'not_comply';
-/** 审查进度：和能否达成分开管（前端先行，后端待接） */
+/** 审查进度由人填写，与能否达成独立 */
 export type ReviewProgress = 'todo' | 'reviewing' | 'wait_customer' | 'wait_internal' | 'closed';
 export const PROGRESS_LABEL: Record<ReviewProgress, string> = { todo: '未开始', reviewing: '审查中', wait_customer: '等客户', wait_internal: '等内部', closed: '已关闭' };
 /** 历史参考：其他投标里同一审查项判过满足 / 有条件满足的记录，GET /tender/history/compliance */
 export interface ComplianceHistory { bidId: string; bidName: string; clauseKey: string; refined?: string; compliance: Compliance; deviation?: string; basis?: string; complianceBy?: string; complianceAt?: string }
 /** 风险判定标准（014）：AI 只按影响面判，不判我方能不能做到 */
-export const RISK_CRITERIA: Record<'veto' | 'high' | 'medium' | 'low', string> = {
+export const RISK_CRITERIA: Record<RiskLevel, string> = {
   veto: '不满足即废标、不予评审、取消资格（红线否决级，或否决条款）',
   high: '影响核心性能指标（容量 / 寿命 / 效率 / 功率 / 可用率）、技术可行性、并网准入，或带来重大成本（违约金、无上限责任、长期担保）或交期风险',
   medium: '影响配置、成本或进度，但属于常规可处理的要求（一般技术参数、常规认证、文件交付、常规商务条款）',
   low: '一般性、程序性要求，对方案和报价影响小',
 };
-/** 按能否达成调整风险：满足降一档（否决降为高）；不满足至少高；其余不变；none 不变 */
-export function effectiveRisk(base: RiskLevel | 'none', compliance?: Compliance): RiskLevel | 'none' {
-  if (base === 'none') return 'none';
-  const order: RiskLevel[] = ['low', 'medium', 'high', 'veto'];
-  const at = order.indexOf(base);
-  if (compliance === 'comply') return order[Math.max(0, at - 1)];
-  if (compliance === 'not_comply') return order[Math.max(at, 2)];
+const RISK_ORDER = ['none', 'low', 'medium', 'high', 'veto'] as const;
+type BaseRisk = typeof RISK_ORDER[number];
+
+/** 命中否决红线或原文规定否决时优先，否则用审查项默认等级或已有判定的最高等级。 */
+export function baseRisk(item: Pick<DecompItem, 'risks' | 'checks'> & Partial<Pick<DecompItem, 'strength'>>, defaultLevel?: RiskLevel): BaseRisk {
+  const hits = (item.checks || []).filter((check) => check.hit);
+  if (item.strength === 'prohibited' || hits.some((check) => check.level === 'veto')) return 'veto';
+  if (defaultLevel) return defaultLevel;
+  const levels = [...item.risks.map((risk) => risk.severity), ...hits.map((check) => check.level)];
+  return RISK_ORDER.findLast((level) => levels.some((candidate) => candidate === level)) ?? 'none';
+}
+
+/** 满足时降低已有风险一档，最低为低；不满足时风险至少为高。 */
+export function effectiveRisk(base: BaseRisk, compliance?: Compliance): BaseRisk {
+  if (compliance === 'not_comply') return base === 'veto' ? 'veto' : 'high';
+  if (base !== 'none' && compliance === 'comply') return RISK_ORDER[Math.max(1, RISK_ORDER.indexOf(base) - 1)];
   return base;
 }
 /** 没确认过的旧数据：applicable=false 或归他方视为不适用，待确认视为待确认，其余按有效 */
@@ -305,7 +318,7 @@ export function validityOf(it: { validity?: RequirementValidity; applicable?: bo
 export interface RequirementConfirm {
   validity?: RequirementValidity; naReason?: NaReason; validityBy?: string; validityAt?: string;
   compliance?: Compliance; deviation?: string; clarification?: string; complianceBy?: string; complianceAt?: string;
-  /** 依据（选填，014）；审查进度（前端先行）；风险：基准 / 调整后 / 说明（014） */
+  /** 选填依据、审查进度、风险基准与调整结果 */
   basis?: string; reviewProgress?: ReviewProgress; riskBase?: RiskLevel | 'none'; riskLevel?: RiskLevel | 'none'; riskAdjust?: string;
   /** 整理后的要求：人可改，原文 text 永远不改；没有时用模型的中文要点 */
   refined?: string; refinedBy?: string;
@@ -341,6 +354,8 @@ export interface DecompItem extends ClauseTableDetails, RequirementConfirm {
   clauseKey?: string;
   /** 归到哪个审查项（审查项 id） */
   reviewItem?: string;
+  firstRound?: boolean;
+  missingPoints?: string[];
   /** 程序校验和兜底的结果，和 AI 结论并排展示 */
   checks?: { label: string; hit: boolean; level?: RiskLevel | ItemLevel; detail: string }[];
   /** 结论来源：模型、规则，或测试用的确定性判断 */
@@ -354,8 +369,19 @@ export interface DecompItem extends ClauseTableDetails, RequirementConfirm {
   workItemKey?: string;
 }
 export type JudgeSource = 'model' | 'rule' | 'mock' | 'human';
+export interface CustomerDeliverable {
+  id: string;
+  name: string;
+  source: 'schedule' | 'template' | 'folder' | 'itb';
+  fileName?: string;
+  section?: string;
+  customerFolder?: string;
+  customerFileName?: string;
+}
+
 /** 工作项：一组服务于同一交付物的要求。model = 模型归纳，fallback = 按「类别 + 文件」兜底分组 */
 export interface TenderWorkItem {
+  customerDeliverableId?: string;
   key: string; category: TenderCategory; title: string; deliverable: string; owner?: TeamRole;
   suggestedOwner?: TeamRole; ownerReason?: string;
   /** 包含的要求，按 clauseKey 记，改判、重排编号后仍能对上 */
@@ -419,6 +445,7 @@ export interface TenderSubmission {
 }
 
 export interface TenderParseResult {
+  customerDeliverables?: CustomerDeliverable[];
   submission?: TenderSubmission;
   modules?: { id: string; name: string; order: number }[];
   timing?: TenderParseTiming;

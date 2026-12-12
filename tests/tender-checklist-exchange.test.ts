@@ -61,6 +61,33 @@ test('助理过滤无效编号，并在回复中提示暂存与试跑', async ()
   assert.deepEqual((await runChecklistAssistant(input, null)).ops, []);
 });
 
+test('助理建议和新旧清单模板保留审查要点、默认风险、首轮必审', async () => {
+  const fields = { points: ['最低容量', '表明容量测量口径'], defaultLevel: 'high', firstRound: true } as const;
+  const patch = { ...fields, points: [...fields.points] };
+  const { next: draft } = applyOps(seed, setup);
+  const result = await runChecklistAssistant({ draft, messages: [{ role: 'user', content: '增加要点' }] }, async (system) => {
+    assert.match(system, /points.*defaultLevel.*firstRound/);
+    return JSON.stringify({ reply: '拟新增要点并标记首轮必审。', ops: [
+      { op: 'updateItem', itemId, patch },
+      { op: 'addItem', item: { ...warranty, ...patch, name: '延保' } },
+      { op: 'updateItem', itemId, patch: { points: Array(13).fill('要点') } },
+    ] });
+  });
+  assert.equal(result.ops.length, 2);
+  const updated = applyOps(draft, result.ops).next as TenderRuleSet;
+  const imported = await importChecklist('清单.xlsx', await exportChecklist(updated), draft as TenderRuleSet, null);
+  for (const { points, defaultLevel, firstRound } of imported.draft.items) {
+    assert.deepEqual({ points, defaultLevel, firstRound }, patch);
+  }
+  const legacy = Buffer.from([
+    '模块,子类别,审查项,要审什么,建议主责人,支持人,典型所需应答,红线,检索词,启用',
+    '售后,服务,质保,检查年限,,,,,质保,是',
+  ].join('\n'));
+  const { draft: legacyDraft } = await importChecklist('旧清单.csv', legacy, updated, null);
+  const { points, defaultLevel, firstRound } = legacyDraft.items[0]!;
+  assert.deepEqual({ points, defaultLevel, firstRound }, patch);
+});
+
 test('旧版助手返回的审查项属性在新增和修改建议中都会被清理', () => {
   const { next: draft } = applyOps(seed, setup);
   const legacy: ReviewItem = JSON.parse(readFileSync(new URL('../fixtures/p9/legacy-checklist-item.json', import.meta.url), 'utf8'));
@@ -82,7 +109,7 @@ test('旧版 Excel 的去重归属列可填写任意内容并在导入时忽略'
   const archive = await JSZip.loadAsync(await exportChecklist(draft));
   const sheetPath = 'xl/worksheets/sheet1.xml';
   const sheet = await archive.file(sheetPath)!.async('string');
-  const cell = (row: number, value: string) => '<c r="L' + row + '" t="inlineStr"><is><t>' + value + '</t></is></c>';
+  const cell = (row: number, value: string) => '<c r="O' + row + '" t="inlineStr"><is><t>' + value + '</t></is></c>';
   archive.file(sheetPath, sheet
     .replace(/(<row r="1">.*?)(<\/row>)/u, (_row, start, end) => start + cell(1, '去重归属') + end)
     .replace(/(<row r="2">.*?)(<\/row>)/u, (_row, start, end) => start + cell(2, '任意旧值（含不存在的关联项）') + end)
@@ -127,7 +154,7 @@ test('导出标准表格并保留禁用状态、否决红线和文本格式', as
   assert.match(sheet, /=1\+2<\/t>/);
   assert.match(sheet, /否<\/t>/);
   assert.match(sheet, /适用项目类型<\/t>/);
-  assert.doesNotMatch(sheet, /去重归属|r="L1"/);
+  assert.doesNotMatch(sheet, /去重归属/);
 });
 
 test('标准模板按表头导入，不调用模型，保留原清单和编号', async () => {

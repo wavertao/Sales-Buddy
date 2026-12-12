@@ -14,6 +14,7 @@ export interface DeliveryEditor {
   settings: React.ReactNode;
   archive: React.ReactNode;
   openTodo: (id: string) => void;
+  refresh?: () => void;
   detail: (task: DeliveryTask, stage: DeliveryStage) => React.ReactNode;
 }
 
@@ -156,7 +157,7 @@ export function Delivery({ mode, renderDocs }: { renderDocs?:(editor: DeliveryEd
 
       </details>;
     return <fieldset className="delivery-board breakdown-board" disabled={busy}>{renderDocs?.({
-      board, settings, archive:<Btn icon={Download} disabled={!board.stages.some(stage=>stage.tasks.some(t=>delivered(t) && !!t.filename))} onClick={()=>void action('archive')}>分类打包归档</Btn>,
+      board, settings, refresh: () => setRetry(value => value + 1), archive:<Btn icon={Download} disabled={!board.stages.some(stage=>stage.tasks.some(t=>delivered(t) && !!t.filename))} onClick={()=>void action('archive')}>分类打包归档</Btn>,
       openTodo:id=>{setTab('todos');setTodoId('delivery:'+id);},
       detail:(task,stage)=><TaskDetail key={task.id} t={task} stageKey={stage.key} today={board.today} action={action}/>
     })}</fieldset>;

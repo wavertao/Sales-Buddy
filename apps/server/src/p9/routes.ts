@@ -131,7 +131,7 @@ r.post('/bids/:id/assistant/chat', async (req, res) => res.json(await S.assistan
 // ---- AI 协管主链路（§8 补充接口）----
 r.post('/bids/:id/ai/plan', async (req, res) => res.json(await S.aiPlanRoute(u(req, res), req.params.id)));
 // 招标文件解析：选样本（JSON {sample}）或上传整包（multipart files）→ 后台跑标书解析流水线 → 写回分解条目；这两个接口返回任务，进度查 /tender/jobs/:id
-r.get('/bids/:id/tender', (req, res) => res.json(S.tenderForBid(u(req, res), req.params.id)));
+r.get('/bids/:id/tender', (req, res) => res.json(S.readTenderForBid(u(req, res), req.params.id)));
 r.post('/bids/:id/tender/parse', (req, res) => res.json(S.startTenderJobForBid(u(req, res), req.params.id, z.object({ sample: z.string().min(1).max(400), projectType: z.enum(TENDER_PROJECT_TYPES).optional(), roundNo: roundNoSchema.optional() }).parse(req.body))));
 r.post('/bids/:id/tender/upload', upload.array('files', 60), (req, res) => {
   const files = ((req.files as Express.Multer.File[]) || []).map((f) => {
@@ -177,8 +177,20 @@ r.get(['/bids/:id/tender/files/:fileId', '/bids/:id/files/:fileId'], async (req,
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.send(Buffer.from(f.bytes));
 });
-r.post('/bids/:id/tender/bsd/submit', (req, res) => res.json(S.submitTenderBsd(u(req, res), req.params.id, z.object({ notes: z.string().max(500).optional() }).parse(req.body || {}).notes)));
-r.post('/bids/:id/tender/bsd/review', (req, res) => res.json(S.reviewTenderBsd(u(req, res), req.params.id, z.object({ decision: z.enum(['approve', 'reject']), notes: z.string().max(500).optional() }).parse(req.body))));
+const tenderActionSchema = z.strictObject({});
+function validateTenderAction(body: unknown) {
+  if (!tenderActionSchema.safeParse(body === undefined ? {} : body).success) {
+    throw new AppError('INVALID_ARGUMENT', '请求体必须为空对象', 400);
+  }
+}
+r.post('/bids/:id/tender/dispatch', (req, res) => {
+  validateTenderAction(req.body);
+  res.json(S.dispatchTender(u(req, res), req.params.id));
+});
+r.post('/bids/:id/tender/regroup', async (req, res) => {
+  validateTenderAction(req.body);
+  res.json(await S.regroupTender(u(req, res), req.params.id));
+});
 r.get('/bids/:id/tender/excluded', (req, res) => res.json(S.tenderExcluded(u(req, res), req.params.id)));
 r.patch('/bids/:id/tender/clauses/:key', (req, res) => res.json(S.reviewTenderClause(u(req, res), req.params.id, req.params.key, parse(clauseReviewSchema, req.body))));
 r.post('/bids/:id/tender/requirements', (req, res) => res.status(201).json(S.addManualRequirement(u(req, res), req.params.id, parse(manualRequirementSchema, req.body))));

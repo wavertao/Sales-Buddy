@@ -6,7 +6,7 @@ import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
 import { addKeyword, getRules, resetRules, restoreRules, ruleHistory, ruleSetSchema, saveRules, getChecklistDraft, saveChecklistDraft, discardChecklistDraft, publishChecklistDraft, ChecklistTrialConflict, checklistTrialSummaries, checklistUnverifiedItems, reviewItemSchema, upgrade } from './rules.ts';
 import { previewText } from './pipeline.ts';
-import { getJob, getRun, listRuns, listSamples, parseSample, parseUpload } from './service.ts';
+import { getJob, getRunForDisplay, listRuns, listSamples, parseSample, parseUpload } from './service.ts';
 import { generateSuggestions, library, publish, reject, replay, suggestions, versions } from './evolve.ts';
 import { record } from '../db.ts';
 import { modelStatus } from '../model.ts';
@@ -15,6 +15,7 @@ import { riskLevelSchema } from './checklist-redlines.ts';
 import { registerChecklistExchangeRoutes } from './checklist-exchange.ts';
 import { listTrialBids, startItemTrial, getItemTrial, saveItemAnswer } from './checklist-trial.ts';
 import { cancelFullTrial, getFullTrial, getLatestFullTrial, startFullTrial } from './checklist-full-trial.ts';
+import { complianceHistory } from './compliance-history.ts';
 
 /**
  * 标书解析接口（挂在 /api 下，沿用 index.ts 的 Bearer 鉴权）：
@@ -32,6 +33,13 @@ const editor = (res: express.Response) => {
   return u;
 };
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 120 * 1024 * 1024, files: 60, fields: 4 } });
+
+const complianceHistoryQuery = z.object({ reviewItem: z.string().trim().min(1).max(60), exclude: z.string().trim().min(1).max(100).optional() });
+r.get('/tender/history/compliance', (req, res) => {
+  const query = complianceHistoryQuery.safeParse(req.query);
+  if (!query.success) throw new AppError('INVALID_ARGUMENT', '请提供有效的审查项编号和投标编号', 400);
+  res.json(complianceHistory(user(res), query.data.reviewItem, query.data.exclude));
+});
 
 r.get('/tender/rules', (_req, res) => {
   const rules = getRules();
@@ -148,6 +156,6 @@ r.get('/tender/jobs/:id', (req, res) => {
   res.json(job);
 });
 r.get('/tender/runs', (_req, res) => res.json(listRuns()));
-r.get('/tender/runs/:id', (req, res) => res.json(getRun(req.params.id)));
+r.get('/tender/runs/:id', (req, res) => res.json(getRunForDisplay(req.params.id)));
 
 export default tenderRoutes;

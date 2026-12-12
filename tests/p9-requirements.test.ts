@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import express, { type ErrorRequestHandler } from 'express';
+import JSZip from 'jszip';
 import { AppError, type User } from '../packages/contracts/index.ts';
 import type { DeliveryBoard } from '../packages/contracts/bid-delivery.ts';
 import type { DeliverySource } from '../packages/contracts/delivery-source.ts';
@@ -17,7 +18,7 @@ const temp = mkdtempSync(join(tmpdir(), 'data-test-p9-requirements-'));
 process.env.DATABASE_PATH = join(temp, 'test.sqlite');
 process.env.SALES_BUDDY_TEST_MODE = '1';
 process.env.MODEL_API_KEY = '';
-const { db, record, saveRecord } = await import('../apps/server/src/db.ts');
+const { db, get, put, record, saveRecord } = await import('../apps/server/src/db.ts');
 const { p9Routes } = await import('../apps/server/src/p9/routes.ts');
 const { tenderRoutes } = await import('../apps/server/src/tender/routes.ts');
 const admin: User = { id: 'requirements-admin', name: '需求管理员', role: 'admin', teamId: 'requirements' };
@@ -60,7 +61,12 @@ function write<T = unknown>(path: string, body: unknown, method = 'POST', status
   return request<T>(path, status, { method, headers, body: JSON.stringify(body) });
 }
 
-type Bundle = { doc: BidDoc; result: TenderParseResult; items: BidItem[] };
+type Bundle = {
+  doc: BidDoc; result: TenderParseResult; items: BidItem[];
+  canEdit: boolean; canDispatch: boolean; canReview: boolean; canBsd: boolean; readOnlyReason?: string;
+  dispatch: { at: string; by: string; dispatched: number; total: number; pending: number } | null;
+};
+const salesHeaders = { 'X-Test-Sales': '1' };
 const bundle = (bid: string) => request<Bundle>(bid + '/tender');
 const excluded = (bid: string) => request<ExcludedClause[]>(bid + '/tender/excluded');
 const clarifications = async (bid: string, key?: string) => (await request<Clarification[]>(bid + '/clarifications'))
@@ -70,8 +76,8 @@ const deliveryPath = (bid: string, id: string) => bid + '/delivery/' + encodeURI
 const sourcePath = (bid: string, task: string) => deliveryPath(bid, task) + '/sources';
 const writeCompliance = <T = DeliverySource[]>(bid: string, task: string, source: string, body: unknown, status = 200, asSales = false) =>
   write<T>(sourcePath(bid, task) + '/' + encodeURIComponent(source) + '/compliance', body, 'PATCH', status, asSales);
-const review = (bid: string, clause: DecompItem, changes: object, status = 200) => write<Bundle>(
-  bid + '/tender/clauses/' + encodeURIComponent(clause.clauseKey!), { isRequirement: true, category: clause.category, strength: clause.strength, ...changes }, 'PATCH', status);
+const review = (bid: string, clause: DecompItem, changes: object, status = 200, asSales = false) => write<Bundle>(
+  bid + '/tender/clauses/' + encodeURIComponent(clause.clauseKey!), { isRequirement: true, category: clause.category, strength: clause.strength, ...changes }, 'PATCH', status, asSales);
 const counts = (item: BidItem) => [item.validCount, item.tbcCount, item.complianceDone, item.deviationCount, item.clarifyCount];
 
 const original = '投标人必须提供 UL9540A 大规模燃烧测试报告，否则按无效投标处理。';
@@ -157,7 +163,7 @@ test('012.1–2 有效性和整理内容刷新、重传后仍生效，排除与�
   assert.equal(fireClause(cleared).refined || '', '');
 });
 
-test('012.3 人工新增必须提供正整数页码和有效交付物，重传后同组保留，BSD 待审时拦截', async () => {
+test('012.3 人工新增必须提供正整数页码和有效交付物，重传后同组保留，分发后仍可新增', async () => {
   const bid = await createBid('人工新增');
   const current = await uploadTender(bid);
   const initial = fireClause(current);
@@ -179,9 +185,9 @@ test('012.3 人工新增必须提供正整数页码和有效交付物，重传�
   const retained = next.result.items.find(row => row.clauseKey === manual.clauseKey);
   assert.ok(retained?.manual);
   assert.equal(itemFor(next, retained).tenderKey, item.tenderKey);
-  await write(bid + '/tender/bsd/submit', {});
-  const locked = await write<{ message: string }>(path, { ...draft, page: 4 }, 'POST', 409);
-  assert.match(locked.message, /BSD/);
+  await write(bid + '/tender/dispatch', {});
+  const afterDispatch = await write<Bundle>(path, { ...draft, page: 4 }, 'POST', 201);
+  assert.ok(afterDispatch.result.items.some(row => row.manual && row.page === 4));
 });
 
 test('012.4、6 主责评估、导出偏差、重传共享状态，待评估阻止上传', async () => {
@@ -197,7 +203,7 @@ test('012.4、6 主责评估、导出偏差、重传共享状态，待评估阻�
   saveRecord({ ...record(item.id), assigneeId: sales.id });
 
   const initialUpload = await uploadFile(bid, task.id, 409);
-  assert.match(initialUpload.message, /还有 1 条需求未填能否达成/);
+  assert.match(initialUpload.message, /还有 1 条需求待评估或待验证/);
   for (const compliance of ['not_comply', 'partial', 'clarify']) {
     await writeCompliance(bid, task.id, source.id, { compliance }, 400, true);
   }
@@ -232,7 +238,7 @@ test('012.4、6 主责评估、导出偏差、重传共享状态，待评估阻�
   const latestSource = await sourceFor(bid, latest.id, latestClause.clauseKey!);
   assert.deepEqual([latestSource.compliance, latestSource.deviation], ['not_comply', deviation]);
   await writeCompliance(bid, latest.id, latestSource.id, { compliance: 'pending' });
-  assert.match((await uploadFile(bid, latest.id, 409)).message, /还有 1 条需求未填能否达成/);
+  assert.match((await uploadFile(bid, latest.id, 409)).message, /还有 1 条需求待评估或待验证/);
   await writeCompliance(bid, latest.id, latestSource.id, { compliance: 'comply' });
   await uploadFile(bid, latest.id, 200);
   await write(deliveryPath(bid, latest.id) + '/review', { action: 'approve', revision: 1 });
@@ -308,4 +314,187 @@ test('012.5 改为其他符合性时取消未发送的澄清，保留已经答�
   await resolve();
   const [retained] = await clarifications(bid, clause.clauseKey);
   assert.deepEqual([retained?.id, retained?.status, retained?.answer], [sent.id, 'answered', '可以延期一天。']);
+});
+
+
+test('014 交付端联动风险、待验证门禁、偏差报表和跨版本审查进度', async () => {
+  const bid = await createBid('014 风险联动验收');
+  const initial = await uploadTender(bid);
+  const legacy = get<TenderParseResult>('tender_runs', initial.result.id)!;
+  const clause = fireClause({ ...initial, result: legacy });
+  // Simulate an old parse with an impact-only risk and a classified review item.
+  clause.strength = 'mandatory';
+  clause.validity = 'valid';
+  clause.risks = [{ severity: 'high', label: '核心性能', advice: '人工核对' }];
+  clause.checks = [];
+  clause.reviewItem = 'test-risk-review-item';
+  clause.firstRound = true;
+  clause.missingPoints = ['核对容量'];
+  delete clause.riskBase;
+  put('tender_runs', legacy.id, legacy);
+
+  const item = itemFor(initial, clause);
+  const task = await taskFor(bid, item);
+  const source = await sourceFor(bid, task.id, clause.clauseKey!);
+  assert.deepEqual([source.riskBase, source.riskLevel, source.reviewProgress, source.reviewItem, source.firstRound, source.missingPoints],
+    ['high', 'high', 'todo', clause.reviewItem, true, ['核对容量']]);
+  assert.ok(!fireClause({ ...initial, result: get<TenderParseResult>('tender_runs', legacy.id)! }).riskBase);
+  assert.equal(itemFor(await bundle(bid), clause).highRiskCount, 1);
+
+  const update = async (body: object) => (await writeCompliance(bid, task.id, source.id, body)).find(row => row.id === source.id)!;
+  const missing = await writeCompliance<{ message: string }>(bid, task.id, source.id, { compliance: 'conditional' }, 400);
+  assert.match(missing.message, /请写明满足的前提或假设/);
+  const deviation = '满足的前提是客户确认消防方案';
+  const basis = '型式试验报告 TR-2025-031';
+  await update({ compliance: 'conditional', deviation });
+  const assessed = await update({ compliance: 'conditional', deviation, basis });
+  const progress = await update({ compliance: 'conditional', reviewProgress: 'wait_customer' });
+  assert.deepEqual([progress.complianceBy, progress.complianceAt, progress.deviation, progress.basis, progress.reviewProgress],
+    [assessed.complianceBy, assessed.complianceAt, deviation, basis, 'wait_customer']);
+  await writeCompliance(bid, task.id, source.id, { compliance: 'conditional', deviation: '' }, 400);
+  assert.equal(itemFor(await bundle(bid), clause).deviationCount, 1);
+
+  const reportResponse = await fetch(origin + bid + '/files/report%3Adeviations');
+  assert.equal(reportResponse.status, 200);
+  const xlsx = await JSZip.loadAsync(await reportResponse.arrayBuffer());
+  const xml = await xlsx.file('xl/worksheets/sheet1.xml')!.async('string');
+  assert.match(xml, /r="F1"[^>]*><is><t[^>]*>类型</);
+  assert.match(xml, /r="F2"[^>]*><is><t[^>]*>有条件满足</);
+  assert.ok(xml.includes(deviation));
+  const checks = await request<{ report: { gaps: string[] } }>(bid + '/checks');
+  assert.ok(checks.report.gaps.some(gap => gap.includes('客户要求偏差') && gap.includes(clause.title)));
+
+  await update({ compliance: 'unverified', basis });
+  assert.equal((await sourceFor(bid, task.id, clause.clauseKey!)).basis, undefined);
+  assert.match((await uploadFile(bid, task.id, 409)).message, /还有 1 条需求待评估或待验证/);
+  assert.equal(itemFor(await bundle(bid), clause).complianceDone, 0);
+
+  const comply = await update({ compliance: 'comply', basis, reviewProgress: 'reviewing' });
+  assert.deepEqual([comply.riskBase, comply.riskLevel, comply.riskAdjust], ['high', 'medium', '已满足，降一档']);
+  const current = await bundle(bid);
+  const reviewed = fireClause(current);
+  assert.deepEqual([reviewed.riskBase, reviewed.riskLevel, reviewed.riskAdjust], ['high', 'medium', '已满足，降一档']);
+  assert.equal(itemFor(current, clause).highRiskCount, 0);
+  const next = await uploadTender(bid, '带审查进度的新版');
+  const retained = fireClause(next);
+  assert.deepEqual([retained.clauseKey, retained.compliance, retained.basis, retained.reviewProgress],
+    [clause.clauseKey, 'comply', basis, 'reviewing']);
+});
+
+test('014 人工改判覆盖解析风险，实际风险与汇总随之更新', async () => {
+  const bid = await createBid('人工风险改判');
+  const initial = await uploadTender(bid);
+  const run = get<TenderParseResult>('tender_runs', initial.result.id)!;
+  const clause = fireClause({ ...initial, result: run });
+  clause.reviewItem = 'test-risk-review-item';
+  clause.validity = 'valid';
+  clause.riskBase = 'veto';
+  put('tender_runs', run.id, run);
+  // Trial evaluation uses historically approved documents as reference data.
+  saveRecord({ ...record(initial.doc.id), bsd: { status: 'approved', reviewedAt: '2027-01-12T08:00:00.000Z' } });
+  const item = itemFor(await bundle(bid), clause);
+  const task = (await board(bid)).find(row => row.bidItemId === item.id);
+  assert.ok(task);
+  assert.equal((await sourceFor(bid, task.id, clause.clauseKey!)).riskLevel, 'veto');
+
+  await write('/tender/rules/items/' + clause.reviewItem + '/answers', {
+    bidId: bid.slice('/bids/'.length), clauseKey: clause.clauseKey, correct: true, level: 'low',
+  });
+  const source = await sourceFor(bid, task.id, clause.clauseKey!);
+  assert.deepEqual([source.riskBase, source.riskLevel], ['low', 'low']);
+  assert.equal(itemFor(await bundle(bid), clause).highRiskCount, 0);
+});
+
+test('015.4 投标负责人可编辑和分发，非负责人仅可查看', async () => {
+  const bid = await createBid('按投标负责人授权');
+  const first = await uploadTender(bid);
+  const clause = fireClause(first);
+  const path = bid + '/tender';
+  const getAsSales = () => request<Bundle>(path, 200, { headers: salesHeaders });
+  const readOnly = await getAsSales();
+  assert.deepEqual([readOnly.canEdit, readOnly.canDispatch, readOnly.canReview, readOnly.canBsd], [false, false, false, false]);
+  assert.equal(readOnly.readOnlyReason, '你不是这个投标的负责人，只能查看');
+  await review(bid, clause, { validity: 'valid' }, 403, true);
+  await write(path + '/dispatch', {}, 'POST', 403, true);
+
+  const recordId = bid.split('/').at(-1)!;
+  saveRecord({ ...record(recordId), ownerId: sales.id });
+  const editable = await getAsSales();
+  assert.deepEqual([editable.canEdit, editable.canDispatch, editable.canReview, editable.canBsd], [true, true, true, true]);
+  const to = first.items.find(item => item.tenderKey !== itemFor(first, clause).tenderKey);
+  assert.ok(to);
+  const updated = await review(bid, clause, { validity: 'valid', refined: '消防测试要求', workItemKey: to.tenderKey }, 200, true);
+  assert.deepEqual([fireClause(updated).validity, fireClause(updated).refined, itemFor(updated, clause).id], ['valid', '消防测试要求', to.id]);
+  await write(path + '/dispatch', { notes: '多余参数' }, 'POST', 400, true);
+  const sent = await write<Bundle>(path + '/dispatch', {}, 'POST', 200, true);
+  assert.equal(sent.dispatch?.by, sales.name);
+  assert.equal(sent.canEdit, true);
+});
+
+test('015.5 分发后转移需求更新双向计数，只分发新交付物', async () => {
+  const bid = await createBid('分发后调整');
+  const first = await uploadTender(bid);
+  const clause = fireClause(first);
+  const from = itemFor(first, clause);
+  const to = first.items.find(item => item.id !== from.id);
+  assert.ok(to && Number(from.requirementCount) === 1);
+  const { children } = await import('../apps/server/src/p9/store.ts');
+  const bidId = first.doc.bidId;
+  const tasks = () => children<BidTask>(bidId, 'bid_task').filter(task => task.source === 'tender-dispatch');
+  const action = bid + '/tender/dispatch';
+  const sent = await write<Bundle>(action, {});
+  assert.deepEqual([sent.dispatch?.dispatched, sent.dispatch?.total, sent.dispatch?.pending], [first.items.length, first.items.length, 0]);
+  const previous = tasks();
+  assert.equal(previous.length, first.items.length);
+
+  const moved = await review(bid, clause, { workItemKey: to.tenderKey });
+  const oldState = moved.items.find(item => item.id === from.id)!;
+  const newState = moved.items.find(item => item.id === to.id)!;
+  assert.deepEqual([oldState.requirementIds, oldState.requirementCount, oldState.mandatoryCount], [[], 0, 0]);
+  assert.deepEqual([oldState.title, oldState.status, oldState.assigneeId, oldState.end], [from.title, 'dispatched', from.assigneeId, from.end]);
+  assert.equal(newState.requirementCount, Number(to.requirementCount) + 1);
+  assert.ok((newState.requirementIds as string[]).includes(clause.id));
+  const emptiedTask = tasks().find(task => task.bidItemId === from.id)!;
+  const comment = '这个交付物下的需求已全部改到其他交付物，请确认是否还需要';
+  assert.equal(emptiedTask.comments.filter(entry => entry.text === comment).length, 1);
+  assert.equal(emptiedTask.status, 'todo');
+  await review(bid, clause, { workItemKey: to.tenderKey, refined: '继续整理' });
+  assert.equal(tasks().find(task => task.id === emptiedTask.id)!.comments.filter(entry => entry.text === comment).length, 1);
+  const none = await write<{ message: string }>(action, {}, 'POST', 409);
+  assert.equal(none.message, '没有需要分发的交付物');
+
+  // Reclassify the requirement without a work item override to place it in a new group.
+  const newCategory = moved.result.modules!.find(module => !moved.result.items.some(item => item.category === module.id))!;
+  const added = await review(bid, clause, { category: newCategory.id });
+  assert.equal(added.dispatch?.pending, 1);
+  const again = await write<Bundle>(action, {});
+  assert.deepEqual([again.dispatch?.dispatched, again.dispatch?.total, again.dispatch?.pending], [1, previous.length + 1, 0]);
+  assert.equal(tasks().length, previous.length + 1);
+  assert.ok(previous.every(old => tasks().some(task => task.id === old.id)));
+});
+
+test('015.6 删除审核接口，兼容旧审批并一次性取消遗留待办', async () => {
+  const bid = await createBid('保留历史审批结果');
+  const first = await uploadTender(bid);
+  const path = bid + '/tender';
+  for (const url of ['/bsd/submit', '/bsd/review']) {
+    const response = await fetch(origin + path + url, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } });
+    assert.equal(response.status, 404);
+  }
+  const reviewedAt = '2027-01-12T08:00:00.000Z';
+  saveRecord({ ...record(first.doc.id), bsd: { status: 'approved', reviewedAt, reviewedBy: admin.name, dispatched: 2 } });
+  for (const source of ['tender-bsd', 'tender-bsd-rework']) {
+    saveRecord({ id: source, name: source, type: 'bid_task', entityId: first.doc.bidId,
+      bidId: first.doc.bidId, customerId, source, status: 'todo', comments: [] });
+  }
+  const current = await bundle(bid);
+  assert.deepEqual(current.dispatch, { at: reviewedAt, by: admin.name, dispatched: 2, total: 2, pending: first.items.length });
+  assert.ok(!('bsd' in current) && !('bsd' in current.doc));
+  await bundle(bid);
+  for (const source of ['tender-bsd', 'tender-bsd-rework']) {
+    const task = record(source) as BidTask;
+    assert.equal(task.status, 'cancelled');
+    assert.equal(task.result?.note, '流程调整：拆解后直接分发，不再审核');
+    assert.equal(task.comments.length, 1);
+  }
 });

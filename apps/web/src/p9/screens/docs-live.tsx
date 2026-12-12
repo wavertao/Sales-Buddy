@@ -3,7 +3,7 @@ import type { DeliveryEditor } from './delivery';
 // P9.4 标书拆解（接后端）：空态（上传整包 / 选样本）→ 解析中（后台任务真实进度）→ 已解析。
 // 已解析分三个子 Tab：拆标分解表（默认，列表 / 左右两种视图，复核在表内完成）、解析概况、已排除。
 import React, { useEffect, useRef, useState } from 'react';
-import { CircleCheck, Download, FileArchive, FileUp, FolderInput, FolderOpen, Globe, HardDrive, Info, Loader, Send, Upload } from 'lucide-react';
+import { CircleCheck, Download, FileArchive, FileUp, FolderInput, FolderOpen, Globe, HardDrive, Info, Loader, RotateCw, Send, Upload } from 'lucide-react';
 import type { ExcludedClause, TenderJob, TenderParseResult, TenderProgress } from '../../../../../packages/contracts/tender';
 import { Coverage, ExcludedCard, FieldsCard, FilesCard, JudgeNote, ReviewSummary, Kpi, OverridesCard, fmtSize, type ReviewFn } from '../../tender/TenderResult';
 import { TenderBreakdown, type AddRequirementFn, type WorkItem } from '../../tender/TenderBreakdown';
@@ -14,8 +14,19 @@ import { useP9 } from '../store';
 import { Btn } from '../ui';
 
 type Sample = { id: string; name: string; kind: 'single' | 'package'; files: number; size: number };
-type Bundle = { doc: { filename: string; version: string; size: string } | null; result: TenderParseResult | null; items: WorkItem[]; job?: TenderJob | null; canReview?: boolean; canBsd?: boolean; bsd?: Bsd | null };
-type Bsd = { status: 'pending' | 'approved' | 'rejected'; version: string; submittedBy: string; submittedAt: string; reviewedBy?: string; reviewedAt?: string; notes?: string; dispatched?: number };
+type TenderAction = 'dispatch' | 'regroup';
+type Dispatch = { at: string; by: string; dispatched: number; total: number; pending: number };
+type TenderWorkItem = WorkItem & { tenderRunId?: string; submissionSlot?: boolean };
+type Bundle = {
+  doc: { filename: string; version: string; size: string } | null;
+  result: TenderParseResult | null;
+  items: TenderWorkItem[];
+  job?: TenderJob | null;
+  canEdit?: boolean;
+  canDispatch?: boolean;
+  readOnlyReason?: string;
+  dispatch?: Dispatch | null;
+};
 const at = (s?: string) => (s ? s.slice(5, 16).replace('T', ' ') : '');
 const STEPS: [TenderProgress['stage'], string, string][] = [['extract', '文件抽取', '读取正文 / 规范 / 修订 / 澄清 / 报价表 / 图纸'], ['judge', '条款判断', '配置了模型时逐批判断，否则按规则打标'], ['summary', '归纳交付物', '模型把需求归到交付物下，写回投标']];
 const POLL_MS = 1500;
@@ -53,7 +64,7 @@ export function Empty({ onSample, onUpload, listSamples }: { onSample: (s: Sampl
         </div>
       )}
       <div className="p9-steps3">
-        {[['上传招标整包', 'PDF / Word / Excel，可一次传多份'], ['AI 解析并拆解', '按「标书解析规则」生成条目、责任人与截止'], ['BSD 审核后派发', '审核通过自动建任务、发钉钉、建群']].map(([t, s], i) => (
+        {[['上传招标整包', 'PDF / Word / Excel，可一次传多份'], ['AI 解析并拆解', '按「标书解析规则」生成条目、责任人与截止'], ['BSPD 拆完直接分发', '按交付物生成主责待办']].map(([t, s], i) => (
           <div key={t}><span className="p9-num tone-blue">{i + 1}</span><div><b>{t}</b><small>{s}</small></div></div>
         ))}
       </div>
@@ -95,8 +106,8 @@ export function LiveDocs({ delivery }: {delivery: DeliveryEditor}) {
   const [job, setJob] = useState<TenderJob | null>(null);
   const [sub, setSub] = useState<Sub>('breakdown');
   const [excluded, setExcluded] = useState<ExcludedClause[]>([]);
-  const [bsdBusy, setBsdBusy] = useState(false);
-  const [rejectNote, setRejectNote] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<TenderAction | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
   const [uploading, setUploading] = useState('');
   const reupload = useRef<HTMLInputElement>(null);
   const base = '/bids/' + encodeURIComponent(bid.id);
@@ -174,17 +185,31 @@ export function LiveDocs({ delivery }: {delivery: DeliveryEditor}) {
   const workItems = deliveryWorkItems(delivery, data.items);
   const r = data.result;
   const s = r.stats;
-  const onReview = data.canReview ? review : undefined;
-  const bsd = data.bsd || null;
+  const onReview = data.canEdit && !actionBusy ? review : undefined;
+  const dispatch = data.dispatch;
+  const pendingCount = dispatch?.pending ?? data.items.filter(item =>
+    item.tenderRunId === r.id && item.status === 'pending' && ((item.requirementCount ?? 0) > 0 || item.submissionSlot)
+  ).length;
+  const canConfirm = confirming === 'dispatch' ? data.canDispatch && pendingCount > 0 : data.canEdit;
   const refreshPlan = () => void api(base + '/plan').then((p: { items?: Record<string, unknown>[] }) => { if (p?.items?.length) setPlan(mapPlan(p.items, today)); }).catch(() => undefined);
-  const bsdCall = async (path: string, body: Record<string, unknown>, done: (b: Bundle) => string) => {
-    setBsdBusy(true);
-    try { const b: Bundle = await api(base + '/tender/bsd/' + path, { method: 'POST', body }); setData(b); notify(done(b)); refreshPlan(); }
-    catch (e) { notify((e as Error).message); } finally { setBsdBusy(false); }
+  const runAction = async (action: TenderAction) => {
+    if (!canConfirm || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const updated: Bundle = await api(base + '/tender/' + action, { method: 'POST', body: {} });
+      setData(updated);
+      setConfirming(null);
+      delivery.refresh?.();
+      refreshPlan();
+      notify(action === 'dispatch'
+        ? `已分发 ${updated.dispatch?.dispatched ?? 0} 个交付物`
+        : `已重新归纳，当前共 ${updated.items.length} 个交付物`);
+    } catch (e) {
+      notify((action === 'dispatch' ? '分发失败：' : '重新归纳失败：') + (e as Error).message);
+    } finally {
+      setActionBusy(false);
+    }
   };
-  const submitBsd = () => void bsdCall('submit', {}, () => '已提交 BSD 审核：这一版已锁定，BSD 收到审核待办');
-  const approveBsd = () => void bsdCall('review', { decision: 'approve' }, (b) => `已通过 BSD 审核，下发 ${b.bsd?.dispatched ?? 0} 个任务到计划和待办`);
-  const rejectBsd = () => { if (!rejectNote?.trim()) { notify('请写明修改意见'); return; } void bsdCall('review', { decision: 'reject', notes: rejectNote.trim() }, () => '已退回，PM 收到修改待办').then(() => setRejectNote(null)); };
   const excludedCount = r.judge?.excluded ?? 0;
   const addWord = async (kind: string, word: string) => {
     const label = { prohibited: '否决词', mandatory: '强制词', required: '一般要求词', risk: '风险词' }[kind];
@@ -203,27 +228,32 @@ export function LiveDocs({ delivery }: {delivery: DeliveryEditor}) {
         <div className="tb-subtabs-right">
           <span className="tb-subtabs-meta"><FileArchive size={12} /> {r.packageName} · {data.doc?.version} · {r.createdAt.slice(5, 10)} 解析 · {r.judge?.mode === 'model' ? '模型判断' : '规则判断'}</span>
           <input ref={reupload} type="file" hidden multiple onChange={e => upload(e.target.files)} />
-          <Btn kind="outline" size="sm" icon={Upload} disabled={bsd?.status === 'pending'} onClick={() => reupload.current?.click()}>上传新版</Btn>
+          <Btn kind="outline" size="sm" icon={Upload} disabled={!data.canEdit || actionBusy} title={data.readOnlyReason} onClick={() => reupload.current?.click()}>上传新版</Btn>
           <Btn kind="outline" size="sm" icon={Download} onClick={() => { void api(base + '/tender/excluded').catch(() => []).then((ex: ExcludedClause[]) => exportBreakdownXlsx(r, data.items, ex)).then(() => notify('已导出拆标分解表（Excel：工作项、要求明细、已排除）')).catch((e: Error) => notify('导出失败：' + e.message)); }}>导出</Btn>
-          <Btn kind="primary" size="sm" icon={Send} disabled={bsdBusy || bsd?.status === 'pending' || bsd?.status === 'approved'} onClick={submitBsd}>{bsd?.status === 'pending' ? 'BSD 审核中' : bsd?.status === 'approved' ? '已通过 BSD' : bsd?.status === 'rejected' ? '重新提交 BSD' : '提交 BSD 审核'}</Btn>
+          {sub === 'breakdown' && data.canEdit && <Btn kind="outline" size="sm" icon={RotateCw} disabled={!!confirming} onClick={() => setConfirming('regroup')}>重新归纳</Btn>}
+          {data.canDispatch && <Btn kind="primary" size="sm" icon={Send} disabled={!!confirming || pendingCount === 0} onClick={() => setConfirming('dispatch')}>{dispatch ? (pendingCount ? `分发新增（${pendingCount}）` : '已全部分发') : '分发'}</Btn>}
         </div>
       </div>
-      {bsd && (
-        <div className={'tb-bsd is-' + bsd.status}>
-          {bsd.status === 'pending' && <><b>BSD 审核中</b><span>{bsd.version} · {bsd.submittedBy} {at(bsd.submittedAt)} 提交，审核完成前分解表只读</span></>}
-          {bsd.status === 'approved' && <><b>已通过 BSD 审核</b><span>{bsd.reviewedBy} {at(bsd.reviewedAt)} 通过，下发 {bsd.dispatched ?? 0} 个任务{bsd.notes ? `；意见：${bsd.notes}` : ''}。如需修改请上传新版</span><button type="button" className="tb-linkbtn" onClick={() => setTab('plan')}>去计划查看</button></>}
-          {bsd.status === 'rejected' && <><b>BSD 已退回</b><span>{bsd.reviewedBy} {at(bsd.reviewedAt)}：{bsd.notes}。改完后重新提交</span></>}
-          {bsd.status === 'pending' && data.canBsd && (
-            <span className="tb-bsd-actions">
-              {rejectNote === null
-                ? <><Btn kind="primary" size="sm" disabled={bsdBusy} onClick={approveBsd}>通过并下发</Btn><Btn kind="outline" size="sm" disabled={bsdBusy} onClick={() => setRejectNote('')}>退回</Btn></>
-                : <><input autoFocus value={rejectNote} maxLength={500} placeholder="写明修改意见" onChange={e => setRejectNote(e.target.value)} /><Btn kind="primary" size="sm" disabled={bsdBusy} onClick={rejectBsd}>确认退回</Btn><Btn kind="ghost" size="sm" onClick={() => setRejectNote(null)}>取消</Btn></>}
-            </span>
-          )}
+      {data.readOnlyReason && <div className="tb-bsd" role="status"><b>只读</b><span>{data.readOnlyReason}</span></div>}
+      {confirming && (
+        <div className="tb-bsd is-pending" role="group" aria-label={confirming === 'dispatch' ? '分发确认' : '重新归纳确认'} aria-busy={actionBusy}>
+          <b>{confirming === 'dispatch' ? `分发 ${pendingCount} 个交付物` : '重新归纳交付物'}</b>
+          <span>{confirming === 'dispatch' ? '将按现有主责生成待办，分发后仍可继续修改拆解。' : '将更新交付物目录和需求归属，保留原解析版本及人工复核结论。'}</span>
+          <span className="tb-bsd-actions">
+            <Btn kind="ghost" size="sm" disabled={actionBusy} onClick={() => setConfirming(null)}>取消</Btn>
+            <Btn kind="primary" size="sm" disabled={!canConfirm || actionBusy} onClick={() => void runAction(confirming)}>{confirming === 'dispatch' ? '确认分发' : '确认重新归纳'}</Btn>
+          </span>
+        </div>
+      )}
+      {dispatch && (
+        <div className="tb-bsd is-approved">
+          <b>已分发 {dispatch.total} 个交付物</b>
+          <span>{dispatch.by} {at(dispatch.at)} 最近一次分发 {dispatch.dispatched} 个{dispatch.pending ? `，还有 ${dispatch.pending} 个新增交付物待分发` : ''}。</span>
+          <button type="button" className="tb-linkbtn" onClick={() => setTab('plan')}>去计划查看</button>
         </div>
       )}
       <div className="tb-tabbody">
-        {sub === 'breakdown' && <TenderBreakdown result={r} items={workItems} onReview={onReview} onAddRequirement={onReview && bsd?.status !== 'pending' ? addRequirement : undefined} excludedCount={excludedCount} onAddWord={data.canBsd ? addWord : undefined} />}
+        {sub === 'breakdown' && <TenderBreakdown result={r} items={workItems} onReview={onReview} onAddRequirement={onReview ? addRequirement : undefined} excludedCount={excludedCount} onAddWord={onReview ? addWord : undefined} />}
         {sub === 'overview' && (
           <div className="tb-overview">
             <section className="p9-card">

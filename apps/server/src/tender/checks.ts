@@ -33,6 +33,11 @@ function convert(value: number, from: string, to: string): number | null {
   return null;
 }
 
+export function matchingStandards(text: string, standards: StandardEntry[]): StandardEntry[] {
+  const normalized = code(text);
+  return standards.filter(standard => normalized.includes(code(standard.code)));
+}
+
 export function programChecks(text: string, item: ReviewItem | undefined, values: Value[], standards: StandardEntry[], matchedRedLines: string[] = []): CheckResult {
   const out: CheckResult = { risks: [], reasons: [], checks: [] };
   const raise = (level: RiskLevel, label: string, detail: string) => {
@@ -63,9 +68,7 @@ export function programChecks(text: string, item: ReviewItem | undefined, values
     else out.checks.push({ label: `${item!.name}：${c.field} ${n}${unit}`, hit: false, detail: `${c.field} ${n}${unit}，未触碰红线（${c.op} ${t}${unit}）` });
   }
 
-  const t = code(text);
-  for (const s of standards) {
-    if (!t.includes(code(s.code))) continue;
+  for (const s of matchingStandards(text, standards)) {
     if (s.status === 'have') { out.checks.push({ label: `资质：${s.code}`, hit: false, detail: `我方已有${s.expires ? `，有效期至 ${s.expires}` : ''}` }); continue; }
     const why = s.status === 'missing' ? '我方没有' : `版本不符${s.note ? `（${s.note}）` : ''}`;
     raise('high', `资质缺口：${s.code}`, `标书要求 ${s.code}，${why}`);

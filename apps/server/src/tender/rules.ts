@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db, get, list, now, put } from '../db.ts';
 import { AppError } from '../../../../packages/contracts/index.ts';
 import type { User } from '../../../../packages/contracts/index.ts';
-import { checklistApplicabilitySchema, checklistRoleEntrySchema, checklistRoleSchema, checklistRolesInUse } from '../../../../packages/contracts/checklist-ops.ts';
+import { checklistApplicabilitySchema, checklistItemFields, checklistRoleEntrySchema, checklistRoleSchema, checklistRolesInUse } from '../../../../packages/contracts/checklist-ops.ts';
 import { DEFAULT_BIDDER_ALIASES } from '../../../../packages/contracts/tender.ts';
 import type { ChecklistModule, OwnerRule, ReviewItem, TenderRuleSet, TrialReport } from '../../../../packages/contracts/tender.ts';
 import { DEFAULT_RULES } from './default-rules.ts';
@@ -37,6 +37,7 @@ export const reviewItemSchema = z.object({
   id, moduleId: id, subcategoryId: id.optional(), name: label, ask: z.string().max(4000),
   owner: role.optional(), supporters: z.array(role).max(10), typicalResponses: words, terms: words, enabled: z.boolean(),
   applicability: checklistApplicabilitySchema.optional(),
+  ...checklistItemFields.pick({ points: true, defaultLevel: true, firstRound: true }).shape,
   redLines: z.array(z.object({ id, text: z.string().min(1).max(600).refine((text) => Boolean(text.trim()), '红线描述不能为空'), level: riskLevelSchema,
     compiled: compiledRedLineSchema.optional(), compiledText: z.string().max(600).optional() })).max(50),
 });

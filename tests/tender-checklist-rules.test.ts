@@ -135,13 +135,19 @@ test('试跑摘要与浏览器的规则内容指纹一致', async () => {
   const scopedHash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(scopedInput))).toString('hex').slice(0, 12);
   assert.equal(checklistItemHash({ ...item, applicability: ['EPC'] }), scopedHash);
   assert.notEqual(scopedHash, browserHash);
+  assert.equal(checklistItemHash({ ...item, points: [], defaultLevel: 'high', firstRound: true }), browserHash);
+  const withPoints = { ...item, points: ['质保期限'] };
+  assert.notEqual(checklistItemHash(withPoints), browserHash);
+  assert.notEqual(checklistItemHash({ ...withPoints, points: ['质保起算日'] }), checklistItemHash(withPoints));
+  assert.equal(checklistItemHash({ ...withPoints, defaultLevel: 'veto', firstRound: false }), checklistItemHash(withPoints));
 });
 
 test('共享草稿阻止并发覆盖，发布校验承接、重名、试跑及例外理由', async () => {
   const active = getRules();
   const { draftRev } = getChecklistDraft();
   const proposal = structuredClone(active);
-  proposal.items[0].ask += ' 检查有效期。';
+  const fields = { points: ['检查有效期'], defaultLevel: 'high', firstRound: true } as const;
+  Object.assign(proposal.items[0], fields);
   const revisions = await Promise.allSettled([
     saveChecklistDraft(admin, { baseVersion: active.version, draftRev, rules: proposal }),
     saveChecklistDraft(admin, { baseVersion: active.version, draftRev, rules: proposal }),
@@ -150,6 +156,7 @@ test('共享草稿阻止并发覆盖，发布校验承接、重名、试跑及�
   const rejected = revisions.find((p) => p.status === 'rejected');
   assert.match(String(rejected?.reason), /草稿已被别人改过/);
   const rev = getChecklistDraft().draftRev;
+  assert.deepEqual(getChecklistDraft().draft?.items[0]?.points, fields.points);
   assert.throws(() => publishChecklistDraft(admin, { draftRev: rev }), /请先试跑/);
   const item = proposal.items[0];
   put('tender_item_trials', item.id, { itemId: item.id, itemHash: checklistItemHash(active.items[0]), passed: true });
@@ -171,6 +178,10 @@ test('共享草稿阻止并发覆盖，发布校验承接、重名、试跑及�
   assert.match(published.changeNote ?? '', /复核人已确认适用范围/);
   assert.equal(getChecklistDraft().draft, null);
   assert.deepEqual(ruleSnapshot(published.version), JSON.parse(JSON.stringify(published)));
+  for (const rules of [published, getRules(), ruleSnapshot(published.version)!]) {
+    const { points, defaultLevel, firstRound } = rules.items[0]!;
+    assert.deepEqual({ points, defaultLevel, firstRound }, fields);
+  }
 });
 
 test('只允许替换导入明确移除历史审查项，发布仍须试跑且旧版本可读取', async () => {

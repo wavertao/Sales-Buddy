@@ -1,4 +1,4 @@
-import type { Compliance, RequirementValidity, ReviewProgress, RiskLevel } from './tender.ts';
+import type { Compliance, RequirementValidity, ReviewProgress, RiskLevel, StandardEntry } from './tender.ts';
 
 export interface DeliverySource {
   id: string; name: string; section: string; text: string; page?: number; version?: string;
@@ -8,5 +8,6 @@ export interface DeliverySource {
   compliance?: Compliance; deviation?: string; clarification?: string; complianceBy?: string; complianceAt?: string;
   basis?: string; reviewProgress?: ReviewProgress; riskBase?: RiskLevel | 'none'; riskLevel?: RiskLevel | 'none'; riskAdjust?: string;
   /** 所属审查项，查历史参考用 */
-  reviewItem?: string;
+  reviewItem?: string; firstRound?: boolean; missingPoints?: string[];
+  standards?: StandardEntry[];
 }

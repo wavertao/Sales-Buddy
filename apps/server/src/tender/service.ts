@@ -11,6 +11,9 @@ import { parsePackage } from './pipeline.ts';
 import { makeJudge } from './judge.ts';
 import type { SourceFile } from './extract.ts';
 import { collectSubmission } from './submission.ts';
+import { buildCustomerDeliverables } from './customer-deliverables.ts';
+import { excludedOf } from './review.ts';
+import { requirementRisk } from './requirements.ts';
 
 /**
  * 样本目录：默认是仓库上一级的「招标文件样本」（D:\AICRM\招标文件样本），可用 TENDER_SAMPLE_DIR 覆盖。
@@ -94,6 +97,7 @@ async function persistRun(by: string, name: string, files: SourceFile[], source:
     judge, onProgress, projectType, onExcluded: (runId, excluded) => put('tender_excluded', runId, excluded),
   });
   result.submission = submission.scan();
+  result.customerDeliverables = await buildCustomerDeliverables(result, judge ? undefined : null, excludedOf(result.id));
   if (sampleId) result.sampleId = sampleId;
   for (const f of files) {
     const target = join(uploadRoot(result.id), ...safeSegments(f.path || f.name));
@@ -207,4 +211,21 @@ export function getRun(id: string): TenderParseResult {
   if (r.modules) return r;
   const snapshot = ruleSnapshot(r.ruleVersion);
   return snapshot ? { ...r, modules: snapshot.modules.map(({ id, name, order }) => ({ id, name, order })) } : r;
+}
+
+/** 独立解析结果兼容旧记录，读取时补齐风险与审查标记。 */
+export function getRunForDisplay(id: string): TenderParseResult {
+  const run = getRun(id);
+  const snapshot = run.items.some((item) => item.reviewItem && (item.riskBase === undefined || item.firstRound === undefined))
+    ? ruleSnapshot(run.ruleVersion) : undefined;
+  const reviewItems = new Map(snapshot?.items.map((item) => [item.id, item]));
+  const defaults = new Map(snapshot?.items.map((item) => [item.id, item.defaultLevel]));
+  return {
+    ...run,
+    items: run.items.map((item) => ({
+      ...item,
+      ...requirementRisk(undefined, item, defaults),
+      firstRound: item.firstRound ?? (item.reviewItem ? reviewItems.get(item.reviewItem)?.firstRound : undefined),
+    })),
+  };
 }

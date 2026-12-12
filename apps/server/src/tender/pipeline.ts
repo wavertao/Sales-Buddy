@@ -5,7 +5,7 @@ import type {
   DecompItem, ExcludedClause, FieldHit, FieldSummary, FileRole, JudgeSummary, OverrideLink, ParsedFile, RulePreviewClause, Severity, Strength,
   TenderCategory, TenderParseResult, TenderProgress, TenderProjectType, TenderRuleSet, ReviewItem,
 } from '../../../../packages/contracts/tender.ts';
-import { BUILTIN_MODULES, DEFAULT_BIDDER_ALIASES, keywordsPattern, rulePattern } from '../../../../packages/contracts/tender.ts';
+import { baseRisk, BUILTIN_MODULES, DEFAULT_BIDDER_ALIASES, keywordsPattern, rulePattern } from '../../../../packages/contracts/tender.ts';
 import { missingChecks, programChecks } from './checks.ts';
 import { extOf, extractFile, HEADING_MARK, newDedupe, type Extracted, type SourceFile } from './extract.ts';
 import type { StructuredRow } from './structured-tables.ts';
@@ -115,9 +115,12 @@ function groupRequirements(
       ? reviewHits(items, text).find(({ item }) => selectedIds.has(item.id))?.item.id
         || (preferredId && selectedIds.has(preferredId) ? preferredId : undefined) || selectedIds.values().next().value
       : selectedIds.values().next().value;
+    const reviewItem = selectedId ? reviewById.get(selectedId) : undefined;
+    const reportedPoints = new Set(entries.filter((req) => req.reviewItem === selectedId).flatMap((req) => req.missingPoints || []));
+    const missingPoints = [...new Set(reviewItem?.points?.filter((point) => reportedPoints.has(point)))];
     return {
       text, category: (entries.find((req) => req.reviewItem === selectedId)?.category ?? entries[0].category) ?? undefined,
-      reviewItem: selectedId ? reviewById.get(selectedId) : undefined,
+      reviewItem, missingPoints: missingPoints.length ? missingPoints : undefined,
       alsoInvolved: selectedId ? [...ids].filter((id) => id !== selectedId) : [],
     };
   });
@@ -649,10 +652,10 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
     const fallback = ruleRequirement(cl.text, itemHits);
     const selectedId = verdict?.reviewItem && reviewById.has(verdict.reviewItem) ? verdict.reviewItem : undefined;
     const requirements = matched.length ? matched : [verdict?.isRequirement && (!decision || selectedId)
-      ? { text: cl.text, reviewItem: selectedId, alsoInvolved: verdict.alsoInvolved }
+      ? { text: cl.text, reviewItem: selectedId, alsoInvolved: verdict.alsoInvolved, missingPoints: verdict.missingPoints }
       : fallback];
     const groups = groupRequirements(requirements, reviewById, c.items, selectedId);
-    for (const { text, category, reviewItem, alsoInvolved } of groups) {
+    for (const { text, category, reviewItem, alsoInvolved, missingPoints } of groups) {
       const itemKey = groups.length > 1 ? key + ':req:' + clauseKey((reviewItem?.id || asModule(category) || '') + ':' + text) : key;
       const fragmentTag = ruleRequirements.length && !decision ? tagClause(c, text, cl.section.title) : undefined;
       const m = {
@@ -686,6 +689,7 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
         needsReview: m.needsReview || undefined, reviewReasons: m.reviewReasons.length ? m.reviewReasons : undefined,
         ruleCategory: tag.category, ruleStrength: fragmentTag ? fragmentTag.strength : tag.strength,
         reviewItem: reviewItem?.id, applicable, alsoInvolved: alsoInvolved.length ? alsoInvolved : undefined, checks: pc.checks.length ? pc.checks : undefined,
+        firstRound: reviewItem?.firstRound, missingPoints,
       });
       if (verdict && !decision) valuesOf.set(items[items.length - 1], values);
     }
@@ -699,7 +703,12 @@ async function parsePackageWithStats(rules: TenderRuleSet, packageName: string, 
       it.needsReview = true; it.reviewReasons = [...(it.reviewReasons || []), ...r.reasons];
     },
   })), reviewItems);
-  items.forEach((it, i) => { it.no = i + 1; it.id = `R${String(i + 1).padStart(4, '0')}`; });
+  items.forEach((it, i) => {
+    it.no = i + 1;
+    it.id = `R${String(i + 1).padStart(4, '0')}`;
+    it.riskBase = baseRisk(it, it.reviewItem ? reviewById.get(it.reviewItem)?.defaultLevel : undefined);
+    it.riskLevel = it.riskBase;
+  });
 
   if (!deadlineIso) warnings.push('没有识别到投标截止时间，分解表的倒排截止日留空');
 

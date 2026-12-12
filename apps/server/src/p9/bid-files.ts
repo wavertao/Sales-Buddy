@@ -2,7 +2,7 @@ import type { DeliveryTask } from '../../../../packages/contracts/bid-delivery.t
 import { archiveFolders } from '../../../../packages/contracts/delivery-archive.ts';
 import { bidDocumentFolders, FOLDER_ROOTS, roundFolder, safeName } from '../../../../packages/contracts/delivery-folders.ts';
 import { AppError, type User } from '../../../../packages/contracts/index.ts';
-import { COMPLIANCE_LABEL, validityOf } from '../../../../packages/contracts/tender.ts';
+import { COMPLIANCE_LABEL, isDeviation, validityOf } from '../../../../packages/contracts/tender.ts';
 import { db, get, now, put, uid } from '../db.ts';
 import { writeSingleSheetXlsx } from '../tender/write-xlsx.ts';
 import { board } from './deliveries.ts';
@@ -30,7 +30,7 @@ const uploads = (bid: string) => db.prepare(`
 const folderRows = (bid: string) => (db.prepare('SELECT data FROM documents WHERE collection=? AND object_id=? ORDER BY rowid')
   .all(folderCollection, bid) as { data: string }[]).map(({ data }) => JSON.parse(data) as FolderRow);
 const reports = {
-  'report:deviations': { title: '偏差表', head: ['编号', '交付物', '客户需求', '原文', '能否达成', '偏差说明', '风险', '出处', '主责', '填写人'] },
+  'report:deviations': { title: '偏差表', head: ['编号', '交付物', '客户需求', '原文', '能否达成', '类型', '偏差说明', '风险', '出处', '主责', '填写人'] },
   'report:clarifications': { title: '澄清清单', head: ['编号', '交付物', '客户需求', '原文', '澄清问题', '出处', '主责', '提出人'] },
 } as const;
 type ReportId = keyof typeof reports;
@@ -144,9 +144,9 @@ async function generatedReport(user: User, bid: string, id: ReportId) {
     const where = `${requirement.fileName} · ${requirement.location || requirement.section}${requirement.location ? '' : ' · 第 ' + requirement.page + ' 页'}`;
     const prefix = [requirement.id, item?.deliverable?.trim() || item?.title || '', requirement.refined?.trim() || requirement.summary || requirement.title, requirement.text];
     const suffix = [where, item?.assigneeRole || requirement.owner, requirement.complianceBy || ''];
-    if (id === 'report:deviations' && (requirement.compliance === 'partial' || requirement.compliance === 'not_comply')) {
+    if (id === 'report:deviations' && requirement.compliance && isDeviation(requirement.compliance)) {
       const risks = requirement.risks.map(risk => `${severity[risk.severity]}·${risk.label}`).join('；');
-      rows.push([...prefix, COMPLIANCE_LABEL[requirement.compliance], requirement.deviation || '', risks, ...suffix]);
+      rows.push([...prefix, COMPLIANCE_LABEL[requirement.compliance], COMPLIANCE_LABEL[requirement.compliance], requirement.deviation || '', risks, ...suffix]);
     }
     if (id === 'report:clarifications' && requirement.compliance === 'clarify') {
       rows.push([...prefix, requirement.clarification || '', ...suffix]);

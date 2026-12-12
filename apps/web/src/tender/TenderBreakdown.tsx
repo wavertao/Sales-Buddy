@@ -197,7 +197,9 @@ export function ClauseDetail({ it, workItems, current, onReview, onDone, layout 
       onDone?.();
     } finally { setBusy(false); }
   };
-  const sameCat = workItems.filter((w) => w.tenderKey && (w.category === catLabel(null, category) || w.tenderKey === current?.tenderKey));
+  const eligibleWorkItems = workItems.filter(w => w.tenderKey && (
+    w.tenderKey.startsWith('cust|') || w.category === catLabel(null, category) || w.tenderKey === current?.tenderKey
+  ));
   const tags = [...(it.manual ? ['人工新增'] : []), ...(it.refined ? ['人工整理'] : []), ...clauseTags(it)].map((tag) => <span className="tb-src-tag is-purple" key={tag}>{tag}</span>);
   const why = v0 === 'tbc' && it.reviewReasons?.length ? <div className="tb-why"><Dot label={it.reviewReasons.join('；')} /></div> : null;
   const evidence = it.evidence && <p className="tb-reason"><span>依据</span>{it.evidence}</p>;
@@ -241,7 +243,7 @@ export function ClauseDetail({ it, workItems, current, onReview, onDone, layout 
   const fields = (
     <div className="tb-fields">
       <label><span>所属交付物</span>
-        <select disabled={ro} value={wi} onChange={(e) => setWi(e.target.value)}>{sameCat.map((w) => <option key={w.id} value={w.tenderKey}>{deliverableName(w)}</option>)}</select></label>
+        <select disabled={ro} value={wi} onChange={(e) => setWi(e.target.value)}>{eligibleWorkItems.map((w) => <option key={w.id} value={w.tenderKey}>{deliverableName(w)}</option>)}</select></label>
       {more && <>
         <label><span>类别{it.ruleCategory && it.source !== 'rule' && <em>规则：{catLabel(null, it.ruleCategory)}</em>}</span>
           <select disabled={ro} value={category} onChange={(e) => setCategory(e.target.value as TenderCategory)}>{categoryOptions(null, category).map((c) => <option key={c.key} value={c.key}>{c.label}{c.legacy ? '（旧类别）' : ''}</option>)}</select></label>

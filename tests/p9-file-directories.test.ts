@@ -309,7 +309,7 @@ test('013 与 012 联动：客户目录重新归纳后人工需求保留，文�
     [true, manual, 'tbc', original.category]);
   const mapped = itemFor(grouped, retained[0].id);
   assert.notEqual(mapped.tenderKey, originalItem.tenderKey);
-  assert.ok(mapped.customerFolder?.startsWith(ROOT));
+  assert.equal(mapped.customerFolder, ROOT + '/' + HSE);
 
   const warranty = clauseFor(grouped, 'UL9540A');
   const deposit = clauseFor(grouped, '500000');
@@ -388,7 +388,7 @@ test('013 没有 ZIP 时从正文识别客户约定文件名并记录原文出�
   assert.ok(current.items.some(row => row.customerFileName === 'Official-HSE-Response.xlsx'));
 });
 
-test('013 重分组后没有同类别交付物的人工需求归入「未归类」', async () => {
+test('015 客户目录重分组后没有同类别交付物的人工需求归入同一待 BSPD 归类项', async () => {
   const bid = await createBid('人工需求无同类别');
   const baseline = await uploadTender(bid);
   const deposit = clauseFor(baseline, '500000');
@@ -400,5 +400,7 @@ test('013 重分组后没有同类别交付物的人工需求归入「未归类�
   const regrouped = await uploadTender(bid, { archive: true, text: rfp.split('第五章 商务条款')[0] });
   const retained = regrouped.result.items.find(row => row.clauseKey === key);
   assert.ok(retained?.manual);
-  assert.equal(itemFor(regrouped, retained.id).title, '未归类');
+  const unmapped = itemFor(regrouped, retained.id);
+  assert.equal(unmapped.title, '未对应客户交付物（待 BSPD 归类）');
+  assert.equal(regrouped.items.filter(({ title }) => title === unmapped.title).length, 1);
 });

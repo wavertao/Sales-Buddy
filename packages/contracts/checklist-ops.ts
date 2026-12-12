@@ -11,10 +11,12 @@ export const checklistApplicabilitySchema = z.array(z.enum(['全部', 'EPC', '�
 export const checklistRiskSchema = z.enum(['veto', 'high', 'medium', 'low']);
 const list = z.array(z.string().trim().min(1).max(150)).max(100);
 const lineText = z.string().trim().min(1).max(2000);
+const reviewPoint = z.string().max(200).refine((point) => point.trim().length > 0 && !/[\r\n]/.test(point), '每条审查要点须单独填写一行');
 export const checklistItemFields = z.object({
   name, ask: z.string().trim().max(12000), owner: checklistRoleSchema.optional(),
   supporters: z.array(checklistRoleSchema).max(10), typicalResponses: list,
   applicability: checklistApplicabilitySchema.optional(),
+  points: z.array(reviewPoint).max(12).optional(), defaultLevel: checklistRiskSchema.optional(), firstRound: z.boolean().optional(),
   redLines: z.array(z.object({ id, text: lineText, level: checklistRiskSchema })).max(100),
   terms: list, enabled: z.boolean(),
 });

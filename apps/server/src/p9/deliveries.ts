@@ -7,7 +7,7 @@ import { deliverySources, sourceOptions, linkSource, deliveryOriginal, pendingDe
 import express from 'express';
 import JSZip from 'jszip';
 import { z } from 'zod';
-import { complianceNeedsNote } from '../../../../packages/contracts/tender.ts';
+import { COMPLIANCE_LABEL, PROGRESS_LABEL, type Compliance, type ReviewProgress } from '../../../../packages/contracts/tender.ts';
 import { db, get, put } from '../db.ts';
 import { AppError, type User } from '../../../../packages/contracts/index.ts';
 import { type BidItem, type BidTask } from '../../../../packages/contracts/p9.ts';
@@ -177,15 +177,12 @@ deliveryRoutes.post(root + '/:task/sources', (req,res) => {
   res.json(deliverySources(bid,task));
 });
 const complianceSchema = z.object({
-  compliance: z.enum(['comply', 'partial', 'not_comply', 'clarify', 'pending'], { error: '请选择有效的达成状态' }),
+  compliance: z.enum(Object.keys(COMPLIANCE_LABEL) as Compliance[], { error: '请选择有效的达成状态' }),
   deviation: z.string({ error: '偏差说明必须是文字' }).trim().max(2000, '偏差说明不能超过 2000 字').optional(),
   clarification: z.string({ error: '澄清问题必须是文字' }).trim().max(2000, '澄清问题不能超过 2000 字').optional(),
-}, { error: '请填写能否达成的信息' }).superRefine((body, ctx) => {
-  const required = complianceNeedsNote(body.compliance);
-  if (required && !body[required]) {
-    ctx.addIssue({ code: 'custom', path: [required], message: required === 'deviation' ? '请填写偏差说明' : '请填写澄清问题' });
-  }
-});
+  basis: z.string({ error: '依据必须是文字' }).trim().max(500, '依据不能超过 500 字').optional(),
+  reviewProgress: z.enum(Object.keys(PROGRESS_LABEL) as ReviewProgress[], { error: '请选择有效的审查进度' }).optional(),
+}, { error: '请填写能否达成的信息' });
 
 deliveryRoutes.patch(root + '/:task/sources/:source/compliance', (req, res) => {
   const user = res.locals.user as User;
@@ -250,7 +247,7 @@ deliveryRoutes.post(root + '/:task/file', express.raw({ type: 'application/octet
   const t = taskFor(res.locals.user, bid, task);
   assertRoundWritable(bid, t.roundNo);
   const pending = pendingDeliveryRequirements(bid, t);
-  if (pending) throw new AppError('CONFLICT', `还有 ${pending} 条需求未填能否达成`, 409);
+  if (pending) throw new AppError('CONFLICT', `还有 ${pending} 条需求待评估或待验证`, 409);
   if (!Buffer.isBuffer(req.body) || !req.body.length) throw new AppError('INVALID_ARGUMENT', '请选择非空文件', 400);
   if (Number(req.get('X-Delivery-Revision')) !== t.revision || (t.filename && t.state !== '审核驳回')) throw new AppError('CONFLICT','交付状态已变化，请刷新',409);
   db.prepare(`INSERT INTO p9_delivery_file VALUES (?,?,?,?,'待审核',?,'')

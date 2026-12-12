@@ -1,3 +1,4 @@
+import { isDeviation, validityOf, type DecompItem } from '../../../../packages/contracts/tender.ts';
 import type { BidTask, ChecklistItem, Clarification, CustomerRequirement } from '../../../../packages/contracts/p9.ts';
 
 /**
@@ -36,7 +37,7 @@ export function isOverdue(task: BidTask, today: string): boolean {
 
 export function runChecks(
   tasks: BidTask[], clarifications: Clarification[], checklist: ChecklistItem[],
-  requirements: CustomerRequirement[], today: string,
+  customerRequirements: CustomerRequirement[], today: string, parsedRequirements: DecompItem[] = [],
 ): CheckReport {
   const openTasks = tasks.filter((t) => t.status !== 'done' && t.status !== 'cancelled');
   const overdue = tasks.filter((t) => isOverdue(t, today));
@@ -44,6 +45,15 @@ export function runChecks(
   const staleClars = clarifications.filter((c) => c.status !== 'closed' && c.dueAt && hoursOverdue(c.dueAt, today) >= 48);
   const missingChecks = checklist.filter((c) => c.status !== 'done');
   const requiredMissing = missingChecks.filter((c) => c.required);
+  const requirements: CustomerRequirement[] = [
+    ...customerRequirements,
+    ...parsedRequirements.filter(requirement => validityOf(requirement) !== 'na').map(requirement => ({
+      id: requirement.clauseKey ?? requirement.id,
+      requirement: requirement.refined || requirement.summary || requirement.title,
+      status: isDeviation(requirement.compliance) ? 'deviation'
+        : !requirement.compliance || requirement.compliance === 'pending' || requirement.compliance === 'unverified' ? 'pending' : 'met',
+    } as const)),
+  ];
   const deviated = requirements.filter((r) => r.status === 'deviation');
   const pendingReq = requirements.filter((r) => r.status === 'pending');
   const sources: CheckSourceResult[] = [

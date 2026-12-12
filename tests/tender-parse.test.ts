@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import JSZip from 'jszip';
+import { baseRisk, effectiveRisk, RISK_CRITERIA, type Compliance } from '../packages/contracts/tender.ts';
 
 process.env.DATABASE_PATH = join(mkdtempSync(join(process.cwd(), 'data-test-tender-')), 'test.sqlite');
 process.env.TENDER_JUDGE_RETRY_MS = '0';
@@ -162,6 +163,91 @@ const verdict = (over: Record<string, unknown> = {}) => ({ isRequirement: true, 
 /** 假模型：按条款内容给结论，引用取原文前 12 个字。 */
 const fakeModel = (rule: (text: string) => Record<string, unknown>) => async (_s: string, user: string) => JSON.stringify({ results: (JSON.parse(user) as { key: string; text: string }[]).map((c) => ({ key: c.key, isRequirement: true, category: 'technical', strength: 'required', risks: [], summary: '中文要点', quote: c.text.slice(0, 12), reason: '测试理由', confidence: 0.9, ...rule(c.text) })) });
 
+test('风险基准与能否达成联动：否决优先，满足降档，不满足至少为高', () => {
+  const low = { label: '程序要求', severity: 'low' as const, advice: '' };
+  const medium = { label: '常规红线', hit: true, level: 'medium' as const, detail: '' };
+  const veto = { label: '否决红线', hit: true, level: 'veto' as const, detail: '' };
+  assert.equal(baseRisk({ risks: [low], checks: [medium] }), 'medium');
+  assert.equal(baseRisk({ risks: [low], checks: [medium] }, 'high'), 'high');
+  assert.equal(baseRisk({ risks: [], checks: [{ ...veto, hit: false }] }), 'none');
+  assert.equal(baseRisk({ risks: [low], checks: [veto] }, 'medium'), 'veto');
+  assert.equal(baseRisk({ risks: [], strength: 'prohibited' }, 'medium'), 'veto');
+  assert.equal(effectiveRisk('high', 'comply'), 'medium');
+  assert.equal(effectiveRisk('medium', 'comply'), 'low');
+  assert.equal(effectiveRisk('low', 'comply'), 'low');
+  assert.equal(effectiveRisk('veto', 'comply'), 'high');
+  assert.equal(effectiveRisk('none', 'comply'), 'none');
+  assert.equal(effectiveRisk('medium', 'not_comply'), 'high');
+  assert.equal(effectiveRisk('none', 'not_comply'), 'high');
+  assert.equal(effectiveRisk('veto', 'not_comply'), 'veto');
+  const unchanged: (Compliance | undefined)[] = ['conditional', 'partial', 'clarify', 'unverified', 'pending', undefined];
+  for (const status of unchanged) assert.equal(effectiveRisk('medium', status), 'medium');
+});
+
+test('审查要点和风险标准进入自定义锁定段后的判定指令，解析只保留要点原文', async () => {
+  const custom = rules();
+  custom.judge.locked = '管理员自定义锁定段';
+  const item = custom.items.find((entry) => entry.id === 'ri-om')!;
+  item.terms = ['验收退场安排'];
+  item.points = ['写明退场时限', '写明退场人员资质'];
+  item.defaultLevel = 'high';
+  item.firstRound = true;
+  item.redLines = [{ id: 'test-veto', text: '缺少验收退场安排将取消资格', level: 'veto' }];
+  const text = '第四章 技术要求\n4.1 投标人须提交验收退场安排，车辆按双方书面约定的路线退场，施工期间出入场车辆应提前向现场管理方预约，退场之后由客户代表和我方代表共同确认交接资料并登记归档。';
+  const input = [txt('招标文件正文.txt', text)];
+  const prompts: string[] = [];
+  const run = makeJudge(async (system, user) => {
+    prompts.push(system);
+    return fakeModel(() => ({
+      category: item.moduleId,
+      reviewItem: item.id,
+      missingPoints: ['写明退场时限', '写明退场时限', '写明退场人员资质 ', '自行改写的要点', 42],
+      risks: [{ label: '常规安排', severity: 'low' }],
+    }))(system, user);
+  }, 'mock', '014-points');
+  const result = await parsePackage(custom, '测试包', input, 'upload', { judge: run });
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /管理员自定义锁定段[^]*\n\n## 风险等级判定标准/);
+  for (const criteria of Object.values(RISK_CRITERIA)) assert.ok(prompts[0].includes(criteria));
+  assert.match(prompts[0], /审查要点：\n    1\. 写明退场时限\n    2\. 写明退场人员资质/);
+  const requirement = result.items.find((entry) => entry.reviewItem === item.id);
+  assert.equal(requirement?.riskBase, 'high');
+  assert.equal(requirement?.riskLevel, 'high');
+  assert.equal(requirement?.firstRound, true);
+  assert.deepEqual(requirement?.missingPoints, ['写明退场时限']);
+
+  item.defaultLevel = 'medium';
+  item.firstRound = false;
+  const cached = await parsePackage(custom, '测试包', input, 'upload', { judge: run });
+  assert.equal(prompts.length, 1);
+  assert.equal(cached.items.find((entry) => entry.reviewItem === item.id)?.riskBase, 'medium');
+  assert.equal(cached.items.find((entry) => entry.reviewItem === item.id)?.firstRound, false);
+
+  const veto = await parsePackage(custom, '测试包', input, 'upload', {
+    judge: makeJudge(fakeModel(() => ({ category: item.moduleId, reviewItem: item.id, redLines: ['test-veto'] })), 'mock', '014-veto'),
+  });
+  assert.equal(veto.items.find((entry) => entry.reviewItem === item.id)?.riskBase, 'veto');
+
+  const { getRun, getRunForDisplay } = await import('../apps/server/src/tender/service.ts');
+  const { db } = await import('../apps/server/src/db.ts');
+  const legacy = { ...result, ruleVersion: 1400, items: [
+    { ...requirement!, riskBase: undefined, riskLevel: undefined, firstRound: undefined, compliance: 'comply' as const },
+  ] };
+  putFixture('tender_runs', legacy.id, legacy);
+  putFixture('tender_rules_history', 'v1400', { ...custom, version: 1400, items: [{ ...item, defaultLevel: 'high', firstRound: true }] });
+  try {
+    const [display] = getRunForDisplay(legacy.id).items;
+    assert.equal(display.riskBase, 'high');
+    assert.equal(display.riskLevel, 'medium');
+    assert.equal(display.riskAdjust, '已满足，降一档');
+    assert.equal(display.firstRound, true);
+    assert.equal(getRun(legacy.id).items[0].riskBase, undefined);
+  } finally {
+    db.prepare('DELETE FROM documents WHERE collection = ? AND id = ?').run('tender_rules_history', 'v1400');
+    db.prepare('DELETE FROM documents WHERE collection = ? AND id = ?').run('tender_runs', legacy.id);
+  }
+});
+
 test('TENDER-07 模型回复校验：引用对不上、编号不在本批、格式错误都不采纳', () => {
   const c = { key: 'k1', text: 'The Bidder must submit the report.', section: 's', fileName: 'f', fileRole: 'itb' as const, hint: { risks: [] } };
   const good = { key: 'k1', isRequirement: true, category: 'technical', strength: 'mandatory', quote: 'must  submit the report', confidence: 0.9 };
@@ -293,7 +379,7 @@ test('TENDER-12 旧规则补默认 judge；后台任务完成写入、失败如�
   assert.equal(getJob('orphan').status, 'failed', '进程里没有的运行中任务算中断');
 });
 
-test('TENDER-13 人工复核：改判、排除、捞回同步分解条目，重传后保留，且只给主管和管理员', async () => {
+test('TENDER-13 人工复核：改判、排除、捞回同步分解条目，重传后保留，投标负责人可编辑', async () => {
   seedLegacyChecklist();
   const { seed } = await import('../apps/server/src/seed.ts');
   const { seedP9 } = await import('../apps/server/src/p9/seed-p9.ts');
@@ -347,7 +433,7 @@ test('TENDER-13 人工复核：改判、排除、捞回同步分解条目，重�
   assert.equal(get<{ before: { category: string } }>('tender_feedback', `${bid.id}:${fire.clauseKey}`)?.before.category, 'technical');
 
   assert.throws(() => S.reviewTenderClause(adminUser, bid.id, 'nope', { isRequirement: false }), /不在本次解析结果/);
-  assert.throws(() => S.reviewTenderClause(adminUser, bid.id, fire.clauseKey!, { isRequirement: true }), /必须选类别/);
+  assert.throws(() => S.reviewTenderClause(adminUser, bid.id, liab.clauseKey!, { isRequirement: true }), /必须选类别/);
   // 移到其他工作项、归他方
   now = S.tenderForBid(adminUser, bid.id);
   const keys = now.items.map((x) => String(x.tenderKey));
@@ -361,10 +447,11 @@ test('TENDER-13 人工复核：改判、排除、捞回同步分解条目，重�
   assert.ok(!now.result!.items.some((i) => i.clauseKey === victim.clauseKey));
   assert.ok(S.tenderExcluded(adminUser, bid.id).some((e) => e.clauseKey === victim.clauseKey && e.reason.includes('其他承包商')), '归他方写明归谁');
 
-  const { users } = await import('../apps/server/src/crm.ts');
-  const rep = (users() as (typeof adminUser)[]).filter((x) => x.role === 'sales').map((x) => ({ x, b: S.listBids(x, {}).records[0] })).find((v) => v.b)!;
-  assert.equal(S.tenderForBid(rep.x, rep.b.id).canReview, false);
-  assert.throws(() => S.reviewTenderClause(rep.x, rep.b.id, 'any', { isRequirement: false }), /主管或管理员/);
+  const owner = C.user(bid.ownerId);
+  assert.equal(owner.role, 'sales');
+  assert.equal(S.tenderForBid(owner, bid.id).canEdit, true);
+  const edited = S.reviewTenderClause(owner, bid.id, fire.clauseKey!, { isRequirement: true, refined: '提交消防试验报告' });
+  assert.equal(edited.result!.items.find((item) => item.clauseKey === fire.clauseKey)?.refined, '提交消防试验报告');
 });
 
 test('TENDER-14 真实整包的坑：压缩包重复、纯数字数据表、文件夹定角色、序数日期、引导语列表、目录行', async () => {
@@ -511,40 +598,6 @@ test('TENDER-17 原文件：上传的文件另存，可按文件编号取回，�
   const inner = r.files.find((f) => f.path.endsWith('技术规范.txt'))!;
   assert.match(new TextDecoder().decode((await readRunFile(r.id, inner.id)).bytes), /UL9540A/);
   await assert.rejects(() => readRunFile(r.id, 'F99'), /没有这个文件/);
-});
-
-test('TENDER-18 BSD 审核：提交即锁定，退回要写意见并解锁，通过后按条目下发任务、流水线进入已下发', async () => {
-  const { seed } = await import('../apps/server/src/seed.ts');
-  const { seedP9 } = await import('../apps/server/src/p9/seed-p9.ts');
-  const C = await import('../apps/server/src/crm.ts');
-  const S = await import('../apps/server/src/p9/service.ts');
-  const { children } = await import('../apps/server/src/p9/store.ts');
-  seed(); seedP9();
-  const admin = C.user('U-ADMIN');
-  const bid = S.listBids(admin, {}).records[3];
-  await S.parseTenderForBid(admin, bid.id, { upload: { name: '包', files: [txt('招标文件正文.txt', RFP)] } });
-  const key = S.tenderForBid(admin, bid.id).result!.items[0].clauseKey!;
-  const sub = S.submitTenderBsd(admin, bid.id);
-  assert.equal(sub.bsd?.status, 'pending');
-  assert.equal(sub.canReview, false, '提交后分解表只读');
-  assert.ok(children(bid.id, 'bid_task').some((t: any) => t.source === 'tender-bsd' && t.assigneeRole === 'BSD'), '给 BSD 发了审核待办');
-  assert.throws(() => S.reviewTenderClause(admin, bid.id, key, { isRequirement: true, category: 'technical' }), /BSD 审核/);
-  assert.throws(() => S.submitTenderBsd(admin, bid.id), /已经提交/);
-  assert.throws(() => S.reviewTenderBsd(admin, bid.id, { decision: 'reject' }), /修改意见/);
-  const back = S.reviewTenderBsd(admin, bid.id, { decision: 'reject', notes: '强制项再核一遍' });
-  assert.equal(back.bsd?.status, 'rejected');
-  assert.ok(children(bid.id, 'bid_task').some((t: any) => t.source === 'tender-bsd-rework' && t.assigneeRole === 'PM'));
-  S.reviewTenderClause(admin, bid.id, key, { isRequirement: true, category: 'technical' }); // 退回后可以再改
-  S.submitTenderBsd(admin, bid.id);
-  const ok = S.reviewTenderBsd(admin, bid.id, { decision: 'approve' });
-  assert.equal(ok.bsd?.status, 'approved');
-  const items = ok.items.filter((x: any) => Number(x.requirementCount));
-  const tasks = children(bid.id, 'bid_task').filter((t: any) => t.source === 'tender-dispatch');
-  assert.equal(tasks.length, items.length, '每个分解条目下发一个任务');
-  assert.equal(ok.bsd?.dispatched, items.length);
-  assert.ok(items.every((x: any) => x.status === 'dispatched'));
-  assert.equal(S.aiStatus(admin, bid.id).pipeline, 'dispatched', '流水线进入已下发');
-  assert.throws(() => S.reviewTenderClause(admin, bid.id, key, { isRequirement: true, category: 'technical' }), /上传新版/);
 });
 
 test('TENDER-19 自进化：改进库标冲突；建议分示例 / 口径 / 放宽否决；回放拦截退步；示例回放通过自动生效；口径人工发布出新版本', async () => {
